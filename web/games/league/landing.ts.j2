@@ -1,0 +1,305 @@
+/* UltimateLegue landing — page behaviour. No dependencies, no tracking.
+ *
+ * story.json follows schemaVersion 1 (board 191): campaign, world,
+ * champions, chapters, features. Any invalid or missing file leaves the
+ * HTML draft copy untouched. */
+
+// story.json is loose JSON: loadStory mirrors its producer's schemaVersion 1
+// document and validates the fields this page uses at each application point.
+type UnknownRecord = Record<string, unknown>;
+const isRecord = (value: unknown): value is UnknownRecord =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const $ = (s: string): HTMLElement | null => document.querySelector<HTMLElement>(s);
+function required<T extends HTMLElement>(selector: string, constructor: { new(): T }): T {
+  const found = document.querySelector(selector);
+  if (!(found instanceof constructor)) throw new Error(`missing ${selector}`);
+  return found;
+}
+function requiredChild(parent: HTMLElement, selector: string): HTMLElement {
+  const found = parent.querySelector(selector);
+  if (!(found instanceof HTMLElement)) throw new Error(`missing ${selector}`);
+  return found;
+}
+
+// ---- hero art: media/hero.webp, falling back to the v2 arena picture ----
+
+const heroArt = required('#hero-art', HTMLImageElement);
+heroArt.addEventListener('error', () => {
+  if (!heroArt.dataset['fb']) {
+    heroArt.dataset['fb'] = '1';
+    heroArt.src = './v2/art/arena.webp';
+  } else {
+    heroArt.remove();
+  }
+});
+
+// ---- trailer: poster-first, never a fake play control ----
+
+const video = required('#trailer-video', HTMLVideoElement);
+const trailerNote = required('#trailer-note', HTMLElement);
+
+function toPoster() {
+  if (video.dataset['posterized']) return;
+  video.dataset['posterized'] = '1';
+  const img = document.createElement('img');
+  img.src = video.poster || './media/trailer-poster.webp';
+  img.alt = 'Trailer poster: the Crystalforge lane at dusk';
+  img.className = 'trailer-poster';
+  img.onerror = () => { img.remove(); trailerNote.hidden = false; };
+  video.replaceWith(img);
+  trailerNote.hidden = false;
+}
+
+video.addEventListener('error', toPoster, true);
+(async () => {
+  try {
+    const r = await fetch('./media/trailer.mp4', { method: 'HEAD' });
+    if (r.status === 404 || r.status === 403 || r.status === 410) toPoster();
+  } catch {
+    // Network failure: assume the file may exist; the error event covers it.
+  }
+})();
+
+// ---- reveal on scroll (skipped for reduced motion and when JS is off) ----
+
+if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+  document.documentElement.classList.add('reveal');
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+    }
+  }, { rootMargin: '0px 0px -8% 0px' });
+  document.querySelectorAll('.fade').forEach((n) => io.observe(n));
+}
+
+// ---- champion reader ----
+
+const reader = required('#reader', HTMLElement);
+const readerClose = required('#reader-close', HTMLElement);
+let activeCard: HTMLElement | null = null;
+
+const text = (id: string, value: unknown): void => { const el = $(id); if (el && typeof value === 'string') el.textContent = value; };
+const showIf = (id: string, value: unknown): void => {
+  const el = $(id);
+  if (!el) return;
+  const has = typeof value === 'string' && value.trim().length > 0;
+  el.hidden = !has;
+  if (has) el.textContent = value;
+};
+
+function fillOrigin(value: unknown): void {
+  const box = $('#reader-origin');
+  if (!box) return;
+  box.innerHTML = '';
+  if (typeof value !== 'string') return;
+  for (const part of value.split('\n\n')) {
+    if (part.trim()) box.append(Object.assign(document.createElement('p'), { textContent: part.trim() }));
+  }
+}
+
+function fillReader(card: HTMLElement): void {
+  const d = card.dataset;
+  text('#reader-name', d['name']);
+  text('#reader-title', d['title']);
+  showIf('#reader-quote', d['quote']);
+  showIf('#reader-role', d['role']);
+  fillOrigin(d['origin']);
+  text('#reader-motive', d['motive']);
+  text('#reader-flaw', d['flaw']);
+  text('#reader-bond', d['relationship']);
+  const src = d['storyImage'] || d['portrait'] || (card.querySelector<HTMLImageElement>('.c-art img')?.src);
+  if (src) {
+    const image = required('#reader-img', HTMLImageElement);
+    image.src = src;
+    image.alt = `Story art for ${d['name']}`;
+    image.style.display = '';
+  }
+  const emb = card.querySelector('.c-emb');
+  text('#reader-emb', emb ? emb.textContent : '');
+  reader.style.setProperty('--accent', getComputedStyle(card).getPropertyValue('--accent'));
+}
+
+function openReader(card: HTMLElement): void {
+  fillReader(card);
+  reader.classList.remove('hidden');
+  activeCard = card;
+  document.querySelectorAll<HTMLElement>('.champ').forEach((c) => c.setAttribute('aria-expanded', String(c === card)));
+  reader.focus({ preventScroll: true });
+  required('#reader-name', HTMLElement).scrollIntoView({ behavior: 'instant', block: 'center' });
+}
+
+function closeReader(): void {
+  if (reader.classList.contains('hidden')) return;
+  reader.classList.add('hidden');
+  const back = activeCard;
+  activeCard = null;
+  document.querySelectorAll<HTMLElement>('.champ').forEach((c) => c.setAttribute('aria-expanded', 'false'));
+  if (back) {
+    back.focus({ preventScroll: true });
+    back.scrollIntoView({ behavior: 'instant', block: 'center' });
+  }
+}
+
+document.querySelectorAll<HTMLElement>('.champ').forEach((card) => {
+  card.addEventListener('click', () => {
+    if (activeCard === card && !reader.classList.contains('hidden')) closeReader();
+    else openReader(card);
+  });
+});
+readerClose.addEventListener('click', closeReader);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !reader.classList.contains('hidden') && !e.defaultPrevented) closeReader();
+});
+
+// ---- story.json (schemaVersion 1) ----
+
+const isStr = (v: unknown, max = 4000): v is string =>
+  typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+const isStrArr = (v: unknown, max = 4000): v is string[] =>
+  Array.isArray(v) && v.length > 0 && v.every((x: unknown) => isStr(x, max));
+const KEYS = ['swarm', 'emberknight', 'hallow', 'bogmaw', 'tessera'];
+const FEATURE_ICONS = ['dagger', 'swarm-q', 'crystal', 'coin', 'storm', 'aegis'];
+
+const el = <T extends keyof HTMLElementTagNameMap>(tag: T, cls: string | null = null, value?: string): HTMLElementTagNameMap[T] => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (typeof value === 'string') n.textContent = value;
+  return n;
+};
+
+function applyCampaign(c: unknown): void {
+  if (!isRecord(c)) return;
+  if (isStr(c['eyebrow'])) required('.hero .eyebrow', HTMLElement).textContent = c['eyebrow'].trim();
+  if (isStr(c['headline'])) required('#hero-title', HTMLElement).textContent = c['headline'].trim();
+  showIf('#campaign-tagline', c['tagline']);
+  if (isStr(c['description'])) required('#hero-lede', HTMLElement).textContent = c['description'].trim();
+}
+
+function applyWorld(w: unknown): void {
+  if (!isRecord(w)) return;
+  if (isStr(w['title'])) required('#world-title', HTMLElement).textContent = w['title'].trim();
+  showIf('#world-subtitle', w['subtitle']);
+  const box = required('#world-para', HTMLElement);
+  if (isStrArr(w['paragraphs'])) {
+    box.innerHTML = '';
+    for (const p of w['paragraphs']) box.append(el('p', null, p.trim()));
+  }
+}
+
+function applyChampions(list: unknown): void {
+  if (!Array.isArray(list) || !list.length) return;
+  const names: Record<string, string> = {};
+  for (const c of list) if (isRecord(c) && isStr(c['id']) && isStr(c['name'])) names[c['id'].trim()] = c['name'].trim();
+  const cards: Record<string, HTMLElement> = {};
+  document.querySelectorAll<HTMLElement>('.champ').forEach((c) => {
+    const key = c.dataset['key'];
+    if (key) cards[key] = c;
+  });
+  list.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const key = isStr(entry['id']) && cards[entry['id'].trim()] ? entry['id'].trim() : (KEYS[i] ?? '');
+    const card = cards[key];
+    if (!card || !isStr(entry['name'])) return;
+    const d = card.dataset;
+    d['name'] = entry['name'].trim();
+    if (isStr(entry['epithet'])) d['title'] = entry['epithet'].trim();
+    if (isStr(entry['hook'])) d['desc'] = entry['hook'].trim();
+    if (isStr(entry['quote'])) d['quote'] = entry['quote'].trim();
+    if (isStr(entry['role'])) d['role'] = entry['role'].trim();
+    if (isStrArr(entry['origin'])) d['origin'] = entry['origin'].join('\n\n');
+    if (isStr(entry['motivation'])) d['motive'] = entry['motivation'].trim();
+    if (isStr(entry['flaw'])) d['flaw'] = entry['flaw'].trim();
+    if (isRecord(entry['bond'])) {
+      const bond = entry['bond'];
+      const who = isStr(bond['champion']) && names[bond['champion'].trim()]
+        ? names[bond['champion'].trim()]
+        : '';
+      d['relationship'] = isStr(bond['text']) ? bond['text'].trim() : who;
+    }
+    requiredChild(card, '.c-name').textContent = d['name'] ?? '';
+    requiredChild(card, '.c-title').textContent = d['title'] ?? '';
+    requiredChild(card, '.c-desc').textContent = d['desc'] ?? '';
+    const img = card.querySelector<HTMLImageElement>('.c-art img');
+    if (img) {
+      img.alt = `Painted portrait of ${d['name']}, ${d['title']}`;
+      if (isStr(entry['portrait'], 200)) {
+        d['portrait'] = entry['portrait'].trim();
+        img.src = d['portrait'];
+      }
+    }
+    if (isStr(entry['storyImage'], 200)) d['storyImage'] = entry['storyImage'].trim();
+    else if (img) d['storyImage'] = d['portrait'] || img.src;
+  });
+  if (activeCard) fillReader(activeCard);
+}
+
+function applyChapters(list: unknown): void {
+  if (!Array.isArray(list) || !list.length) return;
+  const ol = required('#chapters', HTMLOListElement);
+  ol.innerHTML = '';
+  list.slice(0, 5).forEach((c, i) => {
+    if (!isRecord(c)) return;
+    const li = el('li', 'chapter');
+    li.id = isStr(c['id'], 60) ? c['id'].trim() : `chapter-${i + 1}`;
+    const num = typeof c['number'] === 'number' && Number.isFinite(c['number']) ? Math.floor(c['number']) : i + 1;
+    li.append(el('span', 'cnum', String(num).padStart(2, '0')));
+    const body = el('div', 'cbody');
+    if (isStr(c['image'], 200)) {
+      const img = el('img', 'cimg');
+      img.src = c['image'].trim();
+      img.alt = '';
+      img.loading = 'lazy';
+      img.onerror = () => img.remove();
+      body.append(img);
+    }
+    if (isStr(c['title'])) body.append(el('h3', null, c['title'].trim()));
+    if (isStr(c['subtitle'])) body.append(el('p', 'csub', c['subtitle'].trim()));
+    const paras = isStrArr(c['body']) ? c['body'] : [];
+    paras.forEach((p, j) => {
+      const last = j === paras.length - 1 && paras.length > 1;
+      body.append(el('p', last ? 'hook' : null, p.trim()));
+    });
+    li.append(body);
+    ol.append(li);
+  });
+}
+
+function applyFeatures(list: unknown): void {
+  if (!Array.isArray(list) || !list.length) return;
+  const ul = required('#features .features', HTMLUListElement);
+  ul.innerHTML = '';
+  list.slice(0, 8).forEach((f, i) => {
+    if (!isRecord(f) || !isStr(f['title']) || !isStr(f['text'])) return;
+    const li = el('li', 'feature');
+    if (FEATURE_ICONS[i]) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'ficon');
+      svg.setAttribute('viewBox', '0 0 64 64');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', `./v2/art/icons.svg#${FEATURE_ICONS[i]}`);
+      svg.append(use);
+      li.append(svg);
+    }
+    li.append(el('h3', null, f['title'].trim()));
+    li.append(el('p', null, f['text'].trim()));
+    ul.append(li);
+  });
+}
+
+async function loadStory(): Promise<void> {
+  try {
+    const r = await fetch('./story.json', { cache: 'no-cache' });
+    if (!r.ok) return;
+    const s: unknown = await r.json();
+    if (!isRecord(s)) return;
+    applyCampaign(s['campaign']);
+    applyWorld(s['world']);
+    applyChampions(s['champions']);
+    applyChapters(s['chapters']);
+    applyFeatures(s['features']);
+  } catch {
+    // story.json missing or invalid: the draft copy in the HTML stays.
+  }
+}
+loadStory();

@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "0180176283e631da5beaf8d60d47f9d853dc7fd203e3b1aec6b999ffbeb6de79";
+const TEMPLATE_HASH: &str = "ebb75745a905559c188b2cbc460fcb2141c06ae10ac34e6aad30e6662d76ebb0";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -324,7 +324,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 132);
+    assert_eq!(manifest.files.len(), 138);
     assert!(
         manifest
             .files
@@ -571,6 +571,26 @@ const BEHAVIOUR_TEMPLATES: &[(&str, &str, &str)] = &[
 #[test]
 fn behaviour_inputs_have_exact_bodies_and_adjacent_template_line_maps() {
     let bundle = bundle();
+    let added_templates = [
+        (
+            "ts/hub.ts",
+            "web/hub.ts.j2",
+            "// Generated from web/hub.ts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook } from './ember-boundary.js';\nimport type { LobbyInfoOutput as ArenaLobby } from './arena-core.js';\nimport type { LobbyInfoOutput as FireLobby } from './fire-core.js';\nimport type { LobbyInfoOutput as KingsLobby } from './kings-core.js';\nimport type { LobbyInfoOutput as LeagueLobby } from './league-core.js';\n\n",
+        ),
+        (
+            "ts/games/arena/landing.ts",
+            "web/games/arena/landing.ts.j2",
+            "// Generated from web/games/arena/landing.ts.j2 at golden. Do not edit.\n\n",
+        ),
+        (
+            "ts/games/league/landing.ts",
+            "web/games/league/landing.ts.j2",
+            "// Generated from web/games/league/landing.ts.j2 at golden. Do not edit.\n\n",
+        ),
+    ];
+    for (rendered_path, template_path, expected_preamble) in added_templates {
+        assert_behaviour_input(&bundle, rendered_path, template_path, expected_preamble);
+    }
     for &(rendered_path, template_path, expected_preamble) in BEHAVIOUR_TEMPLATES {
         assert_behaviour_input(&bundle, rendered_path, template_path, expected_preamble);
     }

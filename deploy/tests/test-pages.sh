@@ -111,7 +111,8 @@ PY
 cp "$DEPLOY/../web/games.json" "$REPO/web/games.json"
 printf '[{"name":"lundi","url":"https://source.example/lundi.json"}]\n' > "$REPO/web/mirrors.json"
 printf 'root hosts test template\n' > "$REPO/web/hosts.test.mts.j2"
-printf 'hub\n' > "$REPO/web/index.html"
+printf 'hub<script type="module" src="./hub.js"></script>\n' > "$REPO/web/index.html"
+printf 'export const hubTemplate = true;\n' > "$REPO/web/hub.ts.j2"
 printf 'export const hostsTemplate = true;\n' > "$REPO/web/hosts.ts.j2"
 printf 'export function loaderTemplate() {}\n' > "$REPO/web/loader.ts.j2"
 printf '{}\n' > "$REPO/web/version.json"
@@ -422,10 +423,11 @@ contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/main.js")" "./rumble.js?v=$STAMP" "
 # The shared loader: one copy at the root, one bundle under the root pkg, and
 # the page's single cache token rewritten to the same stamp as everything else.
 if cmp -s "$REPO/target/web-generated/js/loader.js" "$SHIM_PUBLISHED/loader.js" \
-    && cmp -s "$REPO/target/web-generated/js/hosts.js" "$SHIM_PUBLISHED/hosts.js"; then
-    ok "the emitted host picker and shared loader ship at the pages root"
+    && cmp -s "$REPO/target/web-generated/js/hosts.js" "$SHIM_PUBLISHED/hosts.js" \
+    && cmp -s "$REPO/target/web-generated/js/hub.js" "$SHIM_PUBLISHED/hub.js"; then
+    ok "the emitted hub, host picker and shared loader ship at the pages root"
 else
-    bad "the root host picker or loader did not come from compiler output"
+    bad "a root browser module did not come from compiler output"
 fi
 FIRE_EXPECTED="$TMP/fire-emitted-expected"
 verify_fire_modules() {

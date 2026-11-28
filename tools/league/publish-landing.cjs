@@ -7,10 +7,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const ts = require('typescript');
 const { safeRelative, safePath, collectFiles, treeFiles, hash, gameVersion } = require('./publish.cjs');
 
 const ENTRY = 'games/league';
 const FIXED = ['index.html', 'landing.css', 'landing.js', 'story.json'];
+const SOURCE_FIXED = ['index.html', 'landing.css', 'story.json'];
+const HUB_MODULE_TAG = '<script type="module" src="./hub.js"></script>';
 const ANCHOR = 'card.append(h, tag, desc, update, row);';
 const MARKER = '/* league-story-link:v1 */';
 const HUB_LINK = `
@@ -29,6 +32,10 @@ const text = (cwd, ...args) => git(cwd, ...args).toString().trim();
 
 function patchHub(html) {
   assert.equal(typeof html, 'string', 'Hub must be UTF-8 text');
+  if (html.includes(HUB_MODULE_TAG)) {
+    assert.equal(html.split(HUB_MODULE_TAG).length - 1, 1, 'Duplicate typed hub module');
+    return html;
+  }
   assert.equal(html.split(ANCHOR).length - 1, 1, 'Expected exactly one known hub card anchor');
   if (html.includes(MARKER)) {
     assert.equal(html.split(MARKER).length - 1, 1, 'Duplicate League hub marker');
@@ -36,6 +43,13 @@ function patchHub(html) {
     return html;
   }
   return html.replace(ANCHOR, ANCHOR + HUB_LINK);
+}
+function proveTypedHub(cwd, revision, html) {
+  if (!html.includes(HUB_MODULE_TAG)) return;
+  const module = utf8(git(cwd, 'show', `${revision}:hub.js`));
+  assert(module.includes("g.id === 'league'") && module.includes("story.href = 'games/league/'")
+    && module.includes("story.textContent = 'Story & trailer'"),
+  'Published typed hub has no League story link');
 }
 
 function landingPath(file) {
@@ -88,6 +102,7 @@ function proveLandingScope(cwd, base, candidate) {
   assert(baseHub.type === 'blob' && ['100644', '100755'].includes(baseHub.mode), 'Published hub link refused');
   assert.equal(nextHub.mode, baseHub.mode, 'Hub file mode changed');
   const before = git(cwd, 'show', `${base}:index.html`);
+  proveTypedHub(cwd, base, utf8(before));
   assert.equal(hash(git(cwd, 'show', `${candidate}:index.html`)), hash(Buffer.from(patchHub(utf8(before)))), 'Hub change exceeds the exact League discovery patch');
   return { changes, frozen, unchangedOutsideRelease: true };
 }
@@ -96,11 +111,30 @@ function landingFiles(root) {
   const directory = safePath(root, `web/${ENTRY}`);
   const committed = treeFiles(root, 'HEAD', `web/${ENTRY}`).filter(row => landingPath(row.file.slice(4)));
   const files = new Map();
-  for (const name of FIXED) files.set(`${ENTRY}/${name}`, fs.readFileSync(safePath(directory, name)));
+  for (const name of SOURCE_FIXED) files.set(`${ENTRY}/${name}`, fs.readFileSync(safePath(directory, name)));
+  const commit = text(root, 'rev-parse', 'HEAD');
+  const manifest = JSON.parse(fs.readFileSync(safePath(root, `target/web-generated/${commit}/manifest.json`)));
+  assert.equal(manifest.source_sha, commit, 'Landing compiler inputs belong to a different source commit');
+  assert(manifest.files?.some(file => file.path === `target/web-generated/${commit}/ts/games/league/landing.ts`),
+    'Landing template is absent from the generated manifest');
+  const rendered = fs.readFileSync(safePath(root, `target/web-generated/${commit}/ts/games/league/landing.ts`));
+  const compilerInput = fs.readFileSync(safePath(root, 'target/web-generated/ts/games/league/landing.ts'));
+  assert(rendered.equals(compilerInput), 'Landing compiler input differs from its source-commit rendering');
+  const config = JSON.parse(fs.readFileSync(safePath(root, 'tsconfig.web.json'), 'utf8'));
+  const options = ts.convertCompilerOptionsFromJson(config.compilerOptions, root);
+  assert.equal(options.errors.length, 0, 'Landing compiler options are invalid');
+  const expected = ts.transpileModule(compilerInput.toString('utf8'), {
+    fileName: 'landing.ts', compilerOptions: options.options,
+  }).outputText;
+  const emitted = fs.readFileSync(safePath(root, 'target/web-generated/js/games/league/landing.js'));
+  assert(emitted.length > 0, 'Checked League landing output is empty');
+  assert.equal(utf8(emitted), expected, 'Landing emission is stale or differs from this checkout compiler input');
+  files.set(`${ENTRY}/landing.js`, emitted);
   const media = collectFiles(safePath(directory, 'media'));
   assert(media.size > 0, 'Landing media is missing; finish and commit the trailer artifacts first');
   for (const [name, bytes] of media) files.set(`${ENTRY}/media/${name}`, bytes);
-  assert.deepEqual([...files.keys()].sort(), committed.map(row => row.file.slice(4)).sort(), 'Landing release contains untracked, ignored or missing source files');
+  assert.deepEqual([...files.keys()].filter(name => name !== `${ENTRY}/landing.js`).sort(),
+    committed.map(row => row.file.slice(4)).sort(), 'Landing release contains untracked, ignored or missing source files');
   for (const row of committed) assert.equal(hash(files.get(row.file.slice(4))), hash(git(root, 'show', `HEAD:${row.file}`)), `Landing bytes differ from committed source: ${row.file}`);
   const story = JSON.parse(utf8(files.get(`${ENTRY}/story.json`)));
   assert(story && typeof story === 'object' && !Array.isArray(story), 'story.json must be an object');
@@ -139,6 +173,7 @@ function main({ root = process.cwd(), args = process.argv.slice(2) } = {}) {
   const hubObject = objectAt(root, base, 'index.html');
   assert(hubObject.type === 'blob' && ['100644', '100755'].includes(hubObject.mode), 'Published hub link refused');
   const baseHub = git(root, 'show', `${base}:index.html`);
+  proveTypedHub(root, base, utf8(baseHub));
   files.set('index.html', Buffer.from(patchHub(utf8(baseHub))));
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-league-landing-'));
   const worktree = path.join(temporary, 'pages');
@@ -172,7 +207,7 @@ function main({ root = process.cwd(), args = process.argv.slice(2) } = {}) {
   fs.writeFileSync(safePath(root, 'target/league-landing-publish/results.json'), JSON.stringify(report, null, 2) + '\n');
   return report;
 }
-module.exports = { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK };
+module.exports = { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK, HUB_MODULE_TAG };
 if (require.main === module) {
   try { console.log(JSON.stringify(main(), null, 2)); }
   catch (error) { console.error(error); process.exitCode = 1; }

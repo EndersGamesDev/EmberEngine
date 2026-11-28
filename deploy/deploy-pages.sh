@@ -75,7 +75,7 @@ timed_step() {
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_DIR"
-for module in hosts loader; do
+for module in hosts loader hub; do
     if git ls-files -z -- "web/$module.js" | grep -q .; then
         die "web/$module.js is tracked; converted browser modules must come from TypeScript emission"
     fi
@@ -300,6 +300,7 @@ timed_step typescript-worker mapped_tsc -p tsconfig.worker.json
 EMITTED_WEB_MODULES=(
     hosts.js
     loader.js
+    hub.js
     games/arena/v31/settings.js
     games/arena/v31/rumble.js
     games/arena/v31/main.js

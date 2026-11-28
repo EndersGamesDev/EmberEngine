@@ -825,8 +825,8 @@ test('games.json: every launcher entry has a three-grade semantic version', () =
 });
 
 test('launcher labels use semantic versions rather than directory slots', () => {
-  const launcher = readFileSync(new URL('../../../web/index.html', import.meta.url), 'utf8');
-  assert.match(launcher, /const versionLabel = \(entry\) => `Version /);
+  const launcher = readFileSync(new URL('../../../web/hub.ts.j2', import.meta.url), 'utf8');
+  assert.match(launcher, /const versionLabel = \(entry: GameRelease\): string => `Version /);
   assert.doesNotMatch(launcher, /latest update · \$\{live\.v\}/);
   assert.doesNotMatch(launcher, /Play \$\{live \? live\.v/);
 });
