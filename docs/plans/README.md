@@ -12,4 +12,5 @@ This table is the complete index of active studies; implementation plans and com
 
 |Study|Decision surface|
 |-----|----------------|
+|[Pointer release](pointer-release.md)|A common Escape release gesture, native and browser control suspension, and live-versus-archived rollout choices.|
 |[Typed web generation](typed-web-study.md)|How Rust-generated declarations make pedantic browser and Node TypeScript templates fail on boundary drift before selective Rust ownership, with frozen publication bytes treated explicitly.|
