@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
-const { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK } = require('./publish-landing.cjs');
+const { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK, HUB_MODULE_TAG } = require('./publish-landing.cjs');
 const { hash } = require('./publish.cjs');
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', cwd, ...args], {
@@ -43,12 +43,21 @@ function pages(root) {
   return git(root, 'rev-parse', 'HEAD');
 }
 function source(root) {
+  write(root, 'tsconfig.web.json', JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ES2022' } }));
   for (const [file, bytes] of Object.entries({
     'index.html': '<a href="./v3/">Play</a>', 'landing.css': 'body{color:jade}',
-    'landing.js': 'console.log("landing");', 'story.json': '{"chapters":[]}',
+    'landing.ts.j2': 'console.log("landing");', 'story.json': '{"chapters":[]}',
     'media/trailer.webm': 'fixture video bytes', 'media/poster.webp': 'fixture poster bytes',
   })) write(root, `web/games/league/${file}`, bytes);
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'Landing source fixture');
+  const commit = git(root, 'rev-parse', 'HEAD');
+  write(root, 'target/web-generated/js/games/league/landing.js', 'console.log("landing");\n');
+  write(root, `target/web-generated/${commit}/ts/games/league/landing.ts`, 'console.log("landing");');
+  write(root, 'target/web-generated/ts/games/league/landing.ts', 'console.log("landing");');
+  write(root, `target/web-generated/${commit}/manifest.json`, JSON.stringify({
+    source_sha: commit,
+    files: [{ path: `target/web-generated/${commit}/ts/games/league/landing.ts` }],
+  }));
 }
 function staged(root) { git(root, 'add', '--all'); return git(root, 'write-tree'); }
 function patchCandidate(root) {
@@ -64,6 +73,26 @@ test('hub insertion preserves every unrelated byte and is idempotent', () => {
   assert.equal(after.split(MARKER).length - 1, 1);
   assert(after.includes("story.href = 'games/league/'"));
   assert(after.includes("story.textContent = 'Story & trailer'"));
+});
+
+test('typed hub is recognized through its emitted module without widening landing publication', t => {
+  const root = fixture(t), base = pages(root);
+  const typed = HUB.replace(/<script>[\s\S]*?<\/script>/, HUB_MODULE_TAG);
+  write(root, 'index.html', typed);
+  write(root, 'hub.js', "if (g.id === 'league') { story.href = 'games/league/'; story.textContent = 'Story & trailer'; }");
+  git(root, 'add', '.'); git(root, 'commit', '-qm', 'Typed hub fixture');
+  const typedBase = git(root, 'rev-parse', 'HEAD');
+  assert.equal(patchHub(typed), typed);
+  write(root, 'games/league/index.html', 'new landing');
+  const scope = proveLandingScope(root, typedBase, staged(root));
+  assert(scope.unchangedOutsideRelease);
+  assert(scope.changes.every(change => change.file.startsWith('games/league/')));
+  assert.equal(git(root, 'rev-parse', `${typedBase}:index.html`), git(root, 'rev-parse', ':index.html'));
+  write(root, 'hub.js', 'missing story link');
+  git(root, 'add', 'hub.js');
+  git(root, 'commit', '-qm', 'Broken typed hub fixture');
+  assert.throws(() => proveLandingScope(root, 'HEAD', staged(root)), /Published typed hub has no League story link/);
+  assert.notEqual(base, typedBase);
 });
 
 test('hub link is conditional on League and creates only a plain anchor', () => {
@@ -98,11 +127,18 @@ test('CLI is explicit and landing paths cannot reach game versions or peer files
 test('source manifest is exact, committed and refuses ignored media', t => {
   const root = fixture(t); source(root);
   const files = landingFiles(root); assert.equal(files.size, 6);
+  assert.equal(files.get('games/league/landing.js').toString(), 'console.log("landing");\n');
   write(root, 'web/games/league/media/untracked.webp', 'not committed');
   assert.throws(() => landingFiles(root), /untracked, ignored or missing/);
   fs.unlinkSync(path.join(root, 'web/games/league/media/untracked.webp'));
   write(root, 'web/games/league/landing.css', 'dirty bytes');
   assert.throws(() => landingFiles(root), /differ from committed/);
+});
+
+test('stale League landing emission is refused even with a matching source manifest', t => {
+  const root = fixture(t); source(root);
+  write(root, 'target/web-generated/js/games/league/landing.js', 'console.log("old landing");\n');
+  assert.throws(() => landingFiles(root), /emission is stale/);
 });
 
 test('source media links are refused by Git mode on every platform', t => {
@@ -178,5 +214,11 @@ test('prepare uses a sparse manifest without publishing or changing frozen Pages
   const hub = fs.readFileSync(path.join(report.worktree, 'index.html'), 'utf8'); assert.equal(hub, patchHub(HUB));
   for (const file of report.files) assert.equal(hash(fs.readFileSync(path.join(report.worktree, file.file))), file.sha256);
   write(root, 'web/games/league/landing.css', 'new local revision'); git(root, 'add', '.'); git(root, 'commit', '-qm', 'Not published to main');
-  assert.throws(() => main({ root, args: [`--source-commit=${git(root, 'rev-parse', 'HEAD')}`] }), /current main only/);
+  const changed = git(root, 'rev-parse', 'HEAD');
+  write(root, `target/web-generated/${changed}/manifest.json`, JSON.stringify({
+    source_sha: changed,
+    files: [{ path: `target/web-generated/${changed}/ts/games/league/landing.ts` }],
+  }));
+  write(root, `target/web-generated/${changed}/ts/games/league/landing.ts`, 'console.log("landing");');
+  assert.throws(() => main({ root, args: [`--source-commit=${changed}`] }), /current main only/);
 });

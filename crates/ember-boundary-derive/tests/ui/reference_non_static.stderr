@@ -1,0 +1,17 @@
+error: unsupported boundary field type
+ --> tests/ui/reference_non_static.rs:6:12
+  |
+6 |     label: &str,
+  |            ^^^^
+
+error[E0106]: missing lifetime specifier
+ --> tests/ui/reference_non_static.rs:6:12
+  |
+6 |     label: &str,
+  |            ^ expected named lifetime parameter
+  |
+help: consider introducing a named lifetime parameter
+  |
+5 ~ struct NonStaticReference<'a> {
+6 ~     label: &'a str,
+  |

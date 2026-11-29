@@ -99,18 +99,7 @@ impl ComparatorWork {
     }
 }
 
-/// Stable equality gate required before Mode C versus layer timing is publishable.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub struct EqualWorkSignature {
-    /// Hash of the exact shared author kernel bytes.
-    pub kernel_hash: u64,
-    /// Hash of sampled CPU edge-pose f32 bits.
-    pub pose_hash: u64,
-    /// Hash of the common 36-index box sequence.
-    pub index_hash: u64,
-    /// Submitted edges represented by the signature.
-    pub submitted_edges: u64,
-}
+pub use ember_lab_heap_boundary::signature::EqualWorkSignature;
 
 fn hash_bytes(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -128,35 +117,37 @@ fn hash_f32(hash: u64, value: f32) -> u64 {
         })
 }
 
-impl EqualWorkSignature {
-    /// Samples deterministic indices through the CPU kernel oracle.
-    #[must_use]
-    pub fn for_work(object: &Prism, axes: [u32; 5], time: f32) -> Self {
-        let work = ComparatorWork::for_axes(axes);
-        let indices = [
-            0,
-            work.edges.saturating_div(3),
-            work.edges.saturating_div(2),
-            work.edges.saturating_sub(1),
-        ];
-        let mut pose_hash = 0xcbf2_9ce4_8422_2325;
-        for index in indices.into_iter().filter(|index| *index < work.edges) {
-            let pose = mode_c_pose(object, axes, time, index);
-            for value in pose
-                .midpoint
-                .into_iter()
-                .chain(pose.direction)
-                .chain([pose.length, pose.hue])
-            {
-                pose_hash = hash_f32(pose_hash, value);
-            }
+/// Samples deterministic indices through the CPU kernel oracle.
+#[must_use]
+pub fn equal_work_signature_for_work(
+    object: &Prism,
+    axes: [u32; 5],
+    time: f32,
+) -> EqualWorkSignature {
+    let work = ComparatorWork::for_axes(axes);
+    let indices = [
+        0,
+        work.edges.saturating_div(3),
+        work.edges.saturating_div(2),
+        work.edges.saturating_sub(1),
+    ];
+    let mut pose_hash = 0xcbf2_9ce4_8422_2325;
+    for index in indices.into_iter().filter(|index| *index < work.edges) {
+        let pose = mode_c_pose(object, axes, time, index);
+        for value in pose
+            .midpoint
+            .into_iter()
+            .chain(pose.direction)
+            .chain([pose.length, pose.hue])
+        {
+            pose_hash = hash_f32(pose_hash, value);
         }
-        Self {
-            kernel_hash: hash_bytes(LATTICE_EDGE_KERNEL.as_bytes()),
-            pose_hash,
-            index_hash: hash_bytes(bytemuck::cast_slice(&crate::BOX_INDICES)),
-            submitted_edges: work.edges,
-        }
+    }
+    EqualWorkSignature {
+        kernel_hash: hash_bytes(LATTICE_EDGE_KERNEL.as_bytes()),
+        pose_hash,
+        index_hash: hash_bytes(bytemuck::cast_slice(&crate::BOX_INDICES)),
+        submitted_edges: work.edges,
     }
 }
 
@@ -297,8 +288,9 @@ mod tests {
     use ember_lab_layer::kernels::LATTICE_EDGE_KERNEL;
 
     use super::{
-        ComparatorWork, EqualWorkSignature, ModeCFrameUniform, layer_comparator_draw_shader,
-        layer_comparator_kernel, mode_c_pose, mode_c_register, mode_c_shader,
+        ComparatorWork, ModeCFrameUniform, equal_work_signature_for_work,
+        layer_comparator_draw_shader, layer_comparator_kernel, mode_c_pose, mode_c_register,
+        mode_c_shader,
     };
     use crate::{DialectLimits, mode_a_shader};
 
@@ -341,12 +333,12 @@ mod tests {
     fn equal_work_signature_is_identical_for_heap_and_layer_labels() {
         let object = prism();
         let axes = [3; 5];
-        let heap = EqualWorkSignature::for_work(&object, axes, 1.25);
-        let layer = EqualWorkSignature::for_work(&object, axes, 1.25);
+        let heap = equal_work_signature_for_work(&object, axes, 1.25);
+        let layer = equal_work_signature_for_work(&object, axes, 1.25);
         assert_eq!(heap, layer);
         assert_ne!(
             heap.pose_hash,
-            EqualWorkSignature::for_work(&object, axes, 1.5).pose_hash
+            equal_work_signature_for_work(&object, axes, 1.5).pose_hash
         );
         let pose = mode_c_pose(&object, axes, 1.25, 728_999);
         assert!(pose.length.is_finite());

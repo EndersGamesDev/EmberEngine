@@ -136,6 +136,13 @@ echo "== converted modules have no tracked JavaScript twin =="
 converted_javascript=(
     web/hosts.js
     web/loader.js
+    web/hub.js
+    web/games/arena/landing.js
+    web/games/league/landing.js
+    web/labs/heap/index.js
+    web/labs/heap/bench.js
+    web/labs/heap/spike.js
+    web/labs/layer/index.js
     web/hosts.test.mjs
     web/loader.test.mjs
     deploy/check-hosts.mjs
@@ -195,11 +202,16 @@ done < <(git ls-files '*.js' '*.mjs' '*.cjs')
 ok "converted names are absent and the phase allowlist preserves $frozen_javascript frozen files"
 
 no_inline_pages=(
+    "web/index.html|  <script type=\"module\" src=\"./hub.js\"></script>"
     "web/games/kings/v1/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/league/v4/index.html|  <script type=\"module\">import './ui.js?v=1';</script>"
     "web/games/arena/v31/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/what-is-this/v1/index.html|  <script type=\"module\">import \"./main.js?v=1\";</script>"
     "web/labs/julibrot/drive.html|  <script type=\"module\" src=\"./drive.js?v=1\"></script>"
+    "web/labs/heap/index.html|  <script type=\"module\" src=\"./index.js?v=10\"></script>"
+    "web/labs/heap/bench.html|  <script type=\"module\" src=\"./bench.js?v=3\"></script>"
+    "web/labs/heap/spike.html|  <script type=\"module\" src=\"./spike.js?v=spike-1\"></script>"
+    "web/labs/layer/index.html|  <script type=\"module\" src=\"./index.js?v=5\"></script>"
 )
 for specification in "${no_inline_pages[@]}"; do
     page="${specification%%|*}"
@@ -1104,6 +1116,18 @@ ok "all eleven emitted Arena legacy tools pass Node syntax checks"
 node target/web-generated/node-js/deploy/tests/fixtures/julibrot-main-boot.mjs \
     target/web-generated/js/labs/julibrot/main.js web/labs/julibrot/index.html
 ok "emitted Julibrot control page binds every control through its first frame"
+for module in \
+    target/web-generated/js/hub.js \
+    target/web-generated/js/games/arena/landing.js \
+    target/web-generated/js/games/league/landing.js \
+    target/web-generated/js/labs/heap/index.js \
+    target/web-generated/js/labs/heap/bench.js \
+    target/web-generated/js/labs/heap/spike.js \
+    target/web-generated/js/labs/layer/index.js
+do
+    [ -s "$module" ] || bad "converted page module is missing: $module"
+done
+ok "hub, both scoped landings and all four developer lab modules are emitted"
 end_game_modules=(
     target/web-generated/js/games/end-game/v12/main.js
     target/web-generated/js/games/end-game/v12/dialogue.js

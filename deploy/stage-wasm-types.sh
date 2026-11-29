@@ -28,6 +28,8 @@ WASM_TYPE_CRATES=(
     "what-is-this:what_is_this:web/pkg"
     "end-game:end_game:web/pkg"
     "ember-julibrot-app:ember_lab_julibrot:web/labs/julibrot/pkg"
+    "ember-lab-heap:ember_lab_heap:web/labs/heap/pkg"
+    "ember-lab-layer:ember_lab_layer:web/labs/layer/pkg"
 )
 
 fail() {

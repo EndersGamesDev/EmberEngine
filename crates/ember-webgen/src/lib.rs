@@ -22,6 +22,13 @@ const WASM_BINDGEN_COMPAT_TEMPLATE: &str = include_str!("../templates/wasm-bindg
 const HOSTS_TEMPLATE: &str = include_str!("../../../web/hosts.ts.j2");
 const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.d.ts.j2");
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
+const HUB_TEMPLATE: &str = include_str!("../../../web/hub.ts.j2");
+const ARENA_LANDING_TEMPLATE: &str = include_str!("../../../web/games/arena/landing.ts.j2");
+const LEAGUE_LANDING_TEMPLATE: &str = include_str!("../../../web/games/league/landing.ts.j2");
+const LAYER_INDEX_TEMPLATE: &str = include_str!("../../../web/labs/layer/index.ts.j2");
+const HEAP_INDEX_TEMPLATE: &str = include_str!("../../../web/labs/heap/index.ts.j2");
+const HEAP_BENCH_TEMPLATE: &str = include_str!("../../../web/labs/heap/bench.ts.j2");
+const HEAP_SPIKE_TEMPLATE: &str = include_str!("../../../web/labs/heap/spike.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
 const WHAT_IS_THIS_MAIN_TEMPLATE: &str =
@@ -123,7 +130,54 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 59] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 66] = [
+    BehaviourTemplate {
+        name: "hub",
+        source_path: "web/hub.ts.j2",
+        output_path: "ts/hub.ts",
+        source: HUB_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "./ember-boundary.js",
+                names: &["GameCatalog", "GameRelease", "HostBook"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "./arena-core.js",
+                names: &["LobbyInfoOutput as ArenaLobby"],
+            },
+            BoundaryImport {
+                module: "fire-core",
+                specifier: "./fire-core.js",
+                names: &["LobbyInfoOutput as FireLobby"],
+            },
+            BoundaryImport {
+                module: "kings-core",
+                specifier: "./kings-core.js",
+                names: &["LobbyInfoOutput as KingsLobby"],
+            },
+            BoundaryImport {
+                module: "league-core",
+                specifier: "./league-core.js",
+                names: &["LobbyInfoOutput as LeagueLobby"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "arena-landing",
+        source_path: "web/games/arena/landing.ts.j2",
+        output_path: "ts/games/arena/landing.ts",
+        source: ARENA_LANDING_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-landing",
+        source_path: "web/games/league/landing.ts.j2",
+        output_path: "ts/games/league/landing.ts",
+        source: LEAGUE_LANDING_TEMPLATE,
+        imports: &[],
+    },
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -822,6 +876,55 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 59] = [
         source: V29_SETTINGS_TEST_TEMPLATE,
         imports: &[],
     },
+    BehaviourTemplate {
+        name: "layer-index",
+        source_path: "web/labs/layer/index.ts.j2",
+        output_path: "ts/labs/layer/index.ts",
+        source: LAYER_INDEX_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-layer",
+            specifier: "../../ember-lab-layer.js",
+            names: &["DemoFactsOutput", "StepReportOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-index",
+        source_path: "web/labs/heap/index.ts.j2",
+        output_path: "ts/labs/heap/index.ts",
+        source: HEAP_INDEX_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &[
+                "BatchReportOutput",
+                "ConformanceReportOutput",
+                "InitReportOutput",
+                "SelectionReportOutput",
+            ],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-bench",
+        source_path: "web/labs/heap/bench.ts.j2",
+        output_path: "ts/labs/heap/bench.ts",
+        source: HEAP_BENCH_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &["DrawReportOutput", "MeasurementOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-spike",
+        source_path: "web/labs/heap/spike.ts.j2",
+        output_path: "ts/labs/heap/spike.ts",
+        source: HEAP_SPIKE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &["SpikeReportOutput"],
+        }],
+    },
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1236,7 +1339,7 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 9] {
+const fn feeds() -> [Feed; 11] {
     [
         Feed {
             module: "arena",
@@ -1261,6 +1364,14 @@ const fn feeds() -> [Feed; 9] {
         Feed {
             module: "ember-loader",
             descriptions: ember_loader::boundary_descriptions(),
+        },
+        Feed {
+            module: "ember-lab-layer",
+            descriptions: ember_lab_layer_boundary::boundary_descriptions(),
+        },
+        Feed {
+            module: "ember-lab-heap",
+            descriptions: ember_lab_heap_boundary::boundary_descriptions(),
         },
         Feed {
             module: "ember-boundary",
@@ -1383,7 +1494,8 @@ fn validate_behaviour_template(template: &BehaviourTemplate, feeds: &[Feed]) -> 
             .ok_or_else(|| format!("unknown boundary module {}", boundary_import.module))?;
         let available = available_import_names(feed);
         for name in boundary_import.names {
-            if !available.contains(*name) {
+            let source_name = name.split_once(" as ").map_or(*name, |(source, _)| source);
+            if !available.contains(source_name) {
                 return Err(format!(
                     "{} cannot import unknown {} type {name}",
                     template.source_path, boundary_import.module

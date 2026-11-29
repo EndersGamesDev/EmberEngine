@@ -14,13 +14,15 @@ Use [`retag.sh`](retag.sh) for the completed historical tag migration and [`gith
 
 Before it copies tracked page sources, the assembler keeps wasm-bindgen declarations under the SHA-scoped `target/web-generated` tree, runs `ember-webgen`, refreshes the fixed browser and Node compiler-input trees and invokes the repository-pinned TypeScript compiler. Compiler diagnostics pass through the generated line-map printer, which keeps rendered coordinates and adds the tracked template path and line. Generated declarations are mandatory inputs to the behavior templates, but neither those declarations nor wasm-bindgen declarations enter the Pages tree or archive. Install the exact JavaScript toolchain with `npm ci`; deployment never performs a network install.
 
-`stage-wasm-types.sh` owns the append-only list of converted games whose wasm-bindgen declarations are required by typed browser templates, builds those wasm crates and stages their declarations identically for CI, the required TypeScript gate and Pages assembly.
+`stage-wasm-types.sh` owns the append-only list of converted games and labs whose wasm-bindgen declarations are required by typed browser templates, builds those wasm crates and stages their declarations identically for CI, the required TypeScript gate and Pages assembly. The lab declarations are compiler inputs; this does not publish the lab wasm bundles.
 
 The assembler copies named emitted modules verbatim, stamps only modules in its adjacent stamped-module list inside the Pages tree, never rewrites the emitted tree and verifies assembled bytes against the corresponding stamped or unstamped compiler output.
 
 The Julibrot source graph contributes four emitted modules: `lab.js`, `main.js` and `drive.js` from the DOM project, and `worker.js` from the separate WebWorker project. The page bootstraps and the module cache keys are stamped with the rest of the live Julibrot tree; the worker ABI and wasm declarations are compiler inputs, not published declaration files.
 
 End Game v12 contributes the exact emitted import closure `main.js`, `dialogue.js`, `castle-audio.js`, `castle-ui.js`, `quality.js` and `voice-lines.js`; the closure check follows literal sibling specifiers and deliberately skips computed specifiers, while only `main.js` is stamp-adjusted because its checked computed loader hand-off retains `loader.js?v=1`.
+
+The emitted `hub.js` enters the assembler's named copy list. Arena's landing and the Heap and Layer lab modules are compiled but remain outside the Pages tree; League's separate landing publisher reads its emitted module and proves its narrow destination scope. The converted HTML pages retain only their permitted module bootstraps.
 
 The source-AST gate scans every rendered production source. For wasm declarations, a named import scans every overload of those exports and the declarations they reference, while namespace, default, dynamic and re-export imports scan the whole declaration file. An unresolved referenced name can be ambient, so only an unresolved directly imported name falls back to a whole-file scan; same-file global and module augmentations are scanned even under named imports. An observable `any` is rejected in either path.
 

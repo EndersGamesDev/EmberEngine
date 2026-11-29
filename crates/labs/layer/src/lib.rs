@@ -6,6 +6,10 @@
 pub mod compute;
 pub mod geometry;
 pub mod kernels;
+pub mod page_reports;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use ember_lab_layer_boundary::boundary_descriptions;
 
 #[cfg(target_arch = "wasm32")]
 mod demo;

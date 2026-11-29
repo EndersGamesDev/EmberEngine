@@ -1320,6 +1320,7 @@ name = "ember-lab-heap"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "ember-lab-heap-boundary",
  "ember-lab-layer",
  "js-sys",
  "naga",
@@ -1333,10 +1334,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-lab-heap-boundary"
+version = "0.1.0"
+dependencies = [
+ "ember-boundary",
+ "serde",
+]
+
+[[package]]
 name = "ember-lab-layer"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "ember-lab-layer-boundary",
  "naga",
  "serde",
  "serde_json",
@@ -1345,6 +1355,14 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+]
+
+[[package]]
+name = "ember-lab-layer-boundary"
+version = "0.1.0"
+dependencies = [
+ "ember-boundary",
+ "serde",
 ]
 
 [[package]]
@@ -1421,6 +1439,8 @@ dependencies = [
  "arena-core",
  "ember-boundary",
  "ember-julibrot-boundary",
+ "ember-lab-heap-boundary",
+ "ember-lab-layer-boundary",
  "ember-loader",
  "fire-core",
  "jsonschema",

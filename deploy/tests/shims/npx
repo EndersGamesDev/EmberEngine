@@ -19,6 +19,8 @@ case " $* " in
                 > target/web-generated/js/hosts.js
             printf 'export function emberLoad() { return "npx-emitted-loader"; }\n' \
                 > target/web-generated/js/loader.js
+            printf 'export const generatedHub = "npx-emitted-hub";\n' \
+                > target/web-generated/js/hub.js
             printf 'import { emberLoad } from "../../../loader.js?v=1"; export const generatedKings = emberLoad;\n' \
                 > target/web-generated/js/games/kings/v1/main.js
             mkdir -p target/web-generated/js/games/league/v4

@@ -1,6 +1,7 @@
-//! Native source-level guards for the self-contained browser page contract.
+//! Native source-level guards for the browser page and compiled template contract.
 
-const PAGE: &str = include_str!("../../../../web/labs/heap/index.html");
+const PAGE: &str = include_str!("../../../../web/labs/heap/index.ts.j2");
+const REPORT: &str = include_str!("../boundary/src/reports.rs");
 const BROWSER_ERROR: &str = include_str!("browser_error.rs");
 const EXECUTOR: &str = include_str!("executor.rs");
 const LIB: &str = include_str!("lib.rs");
@@ -163,7 +164,7 @@ fn every_measurement_reports_bounded_poll_evidence() {
         "recordFenceObservation(label, measured)",
     ] {
         assert!(
-            PAGE.contains(required) || RUNTIME.contains(required),
+            PAGE.contains(required) || RUNTIME.contains(required) || REPORT.contains(required),
             "missing poll evidence contract: {required}"
         );
     }

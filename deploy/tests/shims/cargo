@@ -25,6 +25,7 @@ if [[ " $* " == *" run "* ]] && [[ " $* " == *" -p ember-webgen "* ]]; then
         mkdir -p "$root/games/fire/v2" "$root/games/kings/v1" "$root/games/league/v4" "$root/games/arena/v31" "$root/labs/julibrot"
         printf 'export const renderedHosts = true;\n' > "$root/hosts.ts"
         printf 'export const renderedLoader = true;\n' > "$root/loader.ts"
+        printf 'export const renderedHub = true;\n' > "$root/hub.ts"
         cp web/games/fire/v2/race.ts.j2 "$root/games/fire/v2/race.ts"
         cp web/games/fire/v2/garage.ts.j2 "$root/games/fire/v2/garage.ts"
         printf 'export const renderedKings = true;\n' > "$root/games/kings/v1/main.ts"

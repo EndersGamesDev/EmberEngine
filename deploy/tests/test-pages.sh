@@ -111,7 +111,8 @@ PY
 cp "$DEPLOY/../web/games.json" "$REPO/web/games.json"
 printf '[{"name":"lundi","url":"https://source.example/lundi.json"}]\n' > "$REPO/web/mirrors.json"
 printf 'root hosts test template\n' > "$REPO/web/hosts.test.mts.j2"
-printf 'hub\n' > "$REPO/web/index.html"
+printf 'hub<script type="module" src="./hub.js"></script>\n' > "$REPO/web/index.html"
+printf 'export const hubTemplate = true;\n' > "$REPO/web/hub.ts.j2"
 printf 'export const hostsTemplate = true;\n' > "$REPO/web/hosts.ts.j2"
 printf 'export function loaderTemplate() {}\n' > "$REPO/web/loader.ts.j2"
 printf '{}\n' > "$REPO/web/version.json"
@@ -212,6 +213,40 @@ mkdir -p "$SEED/games/end-game/v1/pkg"
 printf 'original end game page\n' > "$SEED/games/end-game/v1/index.html"
 printf 'original end game bundle\n' > "$SEED/games/end-game/v1/pkg/end_game_bg.wasm"
 export SHIM_PAGES_SEED="$SEED"
+
+echo "== fresh prebuilt fixture requires the lab declarations before any build-mode run =="
+FRESH_REPO="$TMP/fresh-prebuilt"
+cp -a "$REPO" "$FRESH_REPO"
+mkdir -p "$FRESH_REPO/web/pkg"
+for bundle in fire arena kings league what_is_this end_game ember_loader; do
+    for artifact in "$bundle.js" "${bundle}_bg.wasm" "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do
+        printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/pkg/$artifact"
+    done
+done
+for artifact in ember_lab_julibrot.js ember_lab_julibrot_bg.wasm ember_lab_julibrot.d.ts ember_lab_julibrot_bg.wasm.d.ts; do
+    printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/labs/julibrot/pkg/$artifact"
+done
+if (cd "$FRESH_REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/fresh-missing.log" 2>&1; then
+    bad "fresh prebuilt mode accepted missing Heap and Layer packages"
+else
+    ok "fresh prebuilt mode refused missing Heap and Layer packages"
+fi
+contains "$(cat "$TMP/fresh-missing.log")" "web/labs/heap/pkg/ember_lab_heap.d.ts" "fresh prebuilt failure names Heap declarations"
+contains "$(cat "$TMP/fresh-missing.log")" "web/labs/layer/pkg/ember_lab_layer.d.ts" "fresh prebuilt failure names Layer declarations"
+contains "$(cat "$TMP/fresh-missing.log")" "PREBUILT=1 requires six game bundles" "fresh prebuilt failure occurs at the package precondition"
+for lab in heap layer; do
+    bundle="ember_lab_$lab"
+    mkdir -p "$FRESH_REPO/web/labs/$lab/pkg"
+    for artifact in "$bundle.js" "${bundle}_bg.wasm" "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do
+        printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/labs/$lab/pkg/$artifact"
+    done
+done
+if (cd "$FRESH_REPO" && SHIM_PUBLISHED="$TMP/fresh-published" SHIM_GIT_INDEX="$TMP/fresh-index" EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/fresh-complete.log" 2>&1; then
+    ok "fresh prebuilt mode assembled with all three lab packages"
+else
+    bad "fresh prebuilt mode failed with complete lab packages"
+    tail -40 "$TMP/fresh-complete.log" >&2
+fi
 
 echo "== ordinary build assembles all live games and the Julibrot lab =="
 : > "$SHIM_LOG"
@@ -422,10 +457,11 @@ contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/main.js")" "./rumble.js?v=$STAMP" "
 # The shared loader: one copy at the root, one bundle under the root pkg, and
 # the page's single cache token rewritten to the same stamp as everything else.
 if cmp -s "$REPO/target/web-generated/js/loader.js" "$SHIM_PUBLISHED/loader.js" \
-    && cmp -s "$REPO/target/web-generated/js/hosts.js" "$SHIM_PUBLISHED/hosts.js"; then
-    ok "the emitted host picker and shared loader ship at the pages root"
+    && cmp -s "$REPO/target/web-generated/js/hosts.js" "$SHIM_PUBLISHED/hosts.js" \
+    && cmp -s "$REPO/target/web-generated/js/hub.js" "$SHIM_PUBLISHED/hub.js"; then
+    ok "the emitted hub, host picker and shared loader ship at the pages root"
 else
-    bad "the root host picker or loader did not come from compiler output"
+    bad "a root browser module did not come from compiler output"
 fi
 FIRE_EXPECTED="$TMP/fire-emitted-expected"
 verify_fire_modules() {

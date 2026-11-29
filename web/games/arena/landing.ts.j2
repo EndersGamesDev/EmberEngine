@@ -9,10 +9,11 @@
   var targets = document.querySelectorAll('.band-head, .grid > article, .trailer, .endcta');
   if (!('IntersectionObserver' in window) || !targets.length) return;
 
-  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var reduced = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduced) return;
 
-  Array.prototype.forEach.call(targets, function (el) { el.classList.add('reveal'); });
+  targets.forEach(function (el) { el.classList.add('reveal'); });
 
   var seen = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
@@ -22,23 +23,24 @@
     });
   }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
 
-  Array.prototype.forEach.call(targets, function (el) { seen.observe(el); });
+  targets.forEach(function (el) { seen.observe(el); });
 
   // Safety net. The reveal is decoration, but hiding is the default state, so
   // anything that stops the observer from firing — a prerender, a background
   // tab that never paints, a browser quirk — would leave the page blank rather
   // than un-animated. After two seconds, show everything regardless.
   window.setTimeout(function () {
-    Array.prototype.forEach.call(targets, function (el) { el.classList.add('in'); });
+    targets.forEach(function (el) { el.classList.add('in'); });
   }, 2000);
 
   // Pause the trailer when it scrolls out of view: a video that keeps talking
   // from off-screen is the single most irritating thing a landing page can do.
   var video = document.getElementById('trailer-video');
-  if (!video) return;
+  if (!(video instanceof HTMLVideoElement)) return;
+  const trailerVideo = video;
   new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
-      if (!entry.isIntersecting && !video.paused) video.pause();
+      if (!entry.isIntersecting && !trailerVideo.paused) trailerVideo.pause();
     });
-  }, { threshold: 0.15 }).observe(video);
+  }, { threshold: 0.15 }).observe(trailerVideo);
 })();

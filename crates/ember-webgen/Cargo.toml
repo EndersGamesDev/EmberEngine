@@ -12,6 +12,8 @@ arena-core = { path = "../arena-core" }
 ember-boundary = { workspace = true, features = ["models", "schema"] }
 ember-loader = { path = "../ember-loader" }
 ember-julibrot-boundary = { path = "../labs/julibrot/boundary" }
+ember-lab-heap-boundary = { path = "../labs/heap/boundary" }
+ember-lab-layer-boundary = { path = "../labs/layer/boundary" }
 fire-core = { path = "../fire-core" }
 kings-core = { path = "../kings-core" }
 league-core = { path = "../league-core" }

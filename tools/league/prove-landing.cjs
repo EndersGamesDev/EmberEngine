@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { safeRelative, safePath, hash, gameVersion } = require('./publish.cjs');
-const { landingFiles, patchHub } = require('./publish-landing.cjs');
+const { landingFiles, patchHub, HUB_MODULE_TAG } = require('./publish-landing.cjs');
 
 const BASE = 'https://endersgamesdev.github.io/EmberEngine/';
 const ENTRY = 'games/league/';
@@ -33,9 +33,15 @@ function officialUrl(value, base = BASE) {
     && !url.username && !url.password, `URL escapes the official EmberEngine site: ${url.href}`);
   return url;
 }
-function verifyLinks(html, hub, catalog, selectedVersion = 'v3') {
+function verifyLinks(html, hub, catalog, selectedVersion = 'v3', hubModule = '') {
   selectedVersion = gameVersion(selectedVersion);
   assert.equal(patchHub(hub), hub, 'Public hub is missing the exact League Story & trailer link');
+  if (hub.includes(HUB_MODULE_TAG)) {
+    assert(hubModule.includes("g.id === 'league'")
+      && hubModule.includes("story.href = 'games/league/'")
+      && hubModule.includes("story.textContent = 'Story & trailer'"),
+    'Public typed hub module is missing the League story link');
+  }
   const landingUrl = officialUrl(ENTRY), playUrl = officialUrl(`${ENTRY}${selectedVersion}/`);
   const anchors = [...html.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)];
   assert(anchors.length > 0, 'Landing has no links');
@@ -113,8 +119,12 @@ async function main({ root = process.cwd(), args = process.argv.slice(2), fetchI
     // These are the frozen published discovery and destination bytes, not a local rebuild.
     expected.set('games.json', published('games.json'));
     expected.set(`${ENTRY}${selected}/index.html`, published(`${ENTRY}${selected}/index.html`));
+    if (expected.get('index.html').toString('utf8').includes(HUB_MODULE_TAG)) {
+      expected.set('hub.js', published('hub.js'));
+    }
     assert(expected.size <= 128, 'Landing proof exceeds the bounded 128-file manifest');
-    verifyLinks(local.get(`${ENTRY}index.html`).toString('utf8'), expected.get('index.html').toString('utf8'), JSON.parse(expected.get('games.json')), selected);
+    verifyLinks(local.get(`${ENTRY}index.html`).toString('utf8'), expected.get('index.html').toString('utf8'), JSON.parse(expected.get('games.json')), selected,
+      expected.get('hub.js')?.toString('utf8') || '');
     const downloads = new Map(), queue = [...expected];
     let cursor = 0;
     // Three reads at a time; no sleeps or retries can hide an incomplete deployment.

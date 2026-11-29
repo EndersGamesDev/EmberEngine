@@ -1,0 +1,315 @@
+    import type { InitInput } from '../../wasm/ember_lab_layer/ember_lab_layer.js';
+    type LayerWasm = Pick<typeof import('../../wasm/ember_lab_layer/ember_lab_layer.js'),
+      | 'layer_package_version' | 'probe_layer_frame' | 'render_layer_frame'
+      | 'set_layer_step' | 'start_layer'> & {
+        default: (input: { module_or_path: InitInput }) => Promise<unknown>;
+      };
+    const wasmSpecifier: string = './pkg/ember_lab_layer.js?v=5';
+    const wasmModule: unknown = await import(wasmSpecifier);
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value);
+    const isLayerWasm = (value: unknown): value is LayerWasm =>
+      isRecord(value) && (['default', 'layer_package_version', 'probe_layer_frame',
+        'render_layer_frame', 'set_layer_step', 'start_layer'] satisfies Array<keyof LayerWasm>)
+        .every(name => typeof value[name] === 'function');
+    if (!isLayerWasm(wasmModule)) throw new Error('Layer wasm module has missing exports');
+    const { default: init, layer_package_version, probe_layer_frame, render_layer_frame, set_layer_step, start_layer } = wasmModule;
+    const element = <T extends Element>(selector: string, constructor: { new(): T }): T => {
+      const found = document.querySelector(selector);
+      if (!(found instanceof constructor)) throw new Error(`missing ${selector}`);
+      return found;
+    };
+    type CapacityView = Partial<DemoFactsOutput['steps'][number]> & Pick<DemoFactsOutput['steps'][number], 'axes'>;
+    type DemoView = Omit<Partial<DemoFactsOutput>, 'steps'> & { steps: CapacityView[] };
+    type StepView = Partial<StepReportOutput> & Pick<StepReportOutput, 'shown_axes'>;
+    const isAxes = (value: unknown): value is number[] =>
+      Array.isArray(value) && value.every(axis => typeof axis === 'number');
+    const isStep = (value: unknown): value is CapacityView =>
+      isRecord(value) && isAxes(value['axes']);
+    const isDemoFacts = (value: unknown): value is DemoView =>
+      isRecord(value) && Array.isArray(value['steps']) && value['steps'].every(isStep);
+    const isStepReport = (value: unknown): value is StepView =>
+      isRecord(value) && isAxes(value['shown_axes']);
+    const parseReport = <T>(json: string, guard: (value: unknown) => value is T, name: string): T => {
+      const value: unknown = JSON.parse(json);
+      if (!guard(value)) throw new Error(`invalid ${name} report`);
+      return value;
+    };
+
+    const status = element('#status', HTMLElement);
+    const facts = element('#facts', HTMLElement);
+    const requested = element('#requested', HTMLElement);
+    const delivered = element('#delivered', HTMLElement);
+    const shown = element('#shown', HTMLElement);
+    const mode = element('#mode', HTMLElement);
+    const frameCount = element('#frames', HTMLElement);
+    const median = element('#median', HTMLElement);
+    const p95 = element('#p95', HTMLElement);
+    const slider = element('#step', HTMLInputElement);
+    const selection = element('#selection', HTMLElement);
+    const wall = element('#wall', HTMLElement);
+    const probe = element('#probe', HTMLButtonElement);
+    const scaling = element('#scaling', HTMLElement);
+    const canvas = element('#layer-canvas', HTMLCanvasElement);
+    const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+    type Measurement = { median: number; p95: number; kind: string; edges: number | undefined };
+    const measurements = new Map<number, Measurement>();
+    const attempts = new Map<number, StepView>();
+    let deviceFacts: DemoView;
+    let currentReport: StepView | undefined;
+    let started = performance.now();
+    let animationEpoch = 0;
+    let baselineThreshold: number | undefined;
+    let samples: number[] = [];
+    let frames = 0;
+    let previous: number | undefined;
+    let currentMode = 'init';
+
+    const formatInteger = (value: number | undefined) => integer.format(Number(value));
+    const formatAxes = (axes: readonly number[]) => `(${axes.join(',')})`;
+    const formatBytes = (value: number | undefined) => {
+      if (!value) return '0 B';
+      const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+      let amount = Number(value);
+      let unit = 0;
+      while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit += 1; }
+      return `${amount.toFixed(amount >= 100 ? 0 : amount >= 10 ? 1 : 2)} ${units[unit]}`;
+    };
+    const statistics = (values: number[]) => {
+      const sorted = values.slice().sort((left, right) => left - right);
+      const middle = Math.floor(sorted.length / 2);
+      return {
+        median: sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) * 0.5,
+        p95: sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)]!,
+      };
+    };
+    const failureText = (error: unknown) => error instanceof Error ? error.message : String(error);
+    const failure = (error: unknown) => {
+      animationEpoch += 1;
+      status.className = 'failed';
+      status.textContent = `refused: ${failureText(error)}`;
+      currentMode = 'refused';
+      mode.textContent = currentMode;
+      probe.disabled = true;
+    };
+    addEventListener('error', event => failure(event.error || event.message));
+    addEventListener('unhandledrejection', event => failure(event.reason));
+
+    const timingText = (step: number) => {
+      const value = measurements.get(step);
+      return value ? `${value.median.toFixed(2)} / ${value.p95.toFixed(2)} ms (${value.kind})` : 'requires visible replay';
+    };
+    const drawTable = () => {
+      scaling.replaceChildren(...deviceFacts.steps.map(step => {
+        const row = document.createElement('tr');
+        if (currentReport?.shown_step === step.step) row.classList.add('active');
+        if (!step.arithmetically_deliverable) row.classList.add('refused');
+        const attempted = attempts.get(step.step!);
+        const cells = [
+          step.step,
+          formatAxes(step.axes),
+          formatInteger(step.copies),
+          formatInteger(step.requested_edges),
+          attempted ? formatInteger(attempted.delivered_edges) : 'not attempted',
+          currentReport?.shown_step === step.step ? formatInteger(currentReport!.shown_edges) : '—',
+          attempted ? formatInteger(attempted.delivered_edges) : '—',
+          attempted ? String(Number(Number(attempted.delivered_edges) > 0)) : '—',
+          attempted ? formatBytes(Number(attempted.delivered_edges) > 0 ? 64 : 0) : '—',
+          timingText(step.step!),
+          attempted?.refusal || step.refusal || (attempted ? 'delivered exactly' : 'within arithmetic wall'),
+        ];
+        for (const value of cells) {
+          const cell = document.createElement('td');
+          cell.textContent = String(value);
+          row.append(cell);
+        }
+        return row;
+      }));
+    };
+    const refreshTelemetry = () => {
+      frameCount.textContent = String(frames);
+      if (!samples.length) {
+        median.textContent = 'requires visible replay';
+        p95.textContent = 'requires visible replay';
+        return;
+      }
+      const value = statistics(samples);
+      median.textContent = `${value.median.toFixed(2)} ms`;
+      p95.textContent = `${value.p95.toFixed(2)} ms`;
+    };
+    const recordMeasurement = (kind: string, step = currentReport?.shown_step, edges = currentReport?.shown_edges) => {
+      if (!samples.length || !currentReport) return;
+      const value = { ...statistics(samples), kind, edges };
+      measurements.set(step!, value);
+      drawTable();
+      refreshTelemetry();
+    };
+    const resetWindow = () => {
+      samples = [];
+      frames = 0;
+      previous = undefined;
+      refreshTelemetry();
+    };
+    const setMode = (value: string) => {
+      currentMode = value;
+      mode.textContent = value;
+    };
+
+    const beginAnimation = (autoAdvanceBaseline: boolean, retained = false) => {
+      const epoch = ++animationEpoch;
+      const animationStep = currentReport!.shown_step;
+      const animationEdges = currentReport!.shown_edges;
+      probe.disabled = true;
+      setMode(retained ? 'retaining previous step' : animationStep === 0 ? 'measuring zero baseline' : 'animated');
+      const frame = (timestamp: number) => {
+        if (epoch !== animationEpoch) return;
+        if (document.hidden) {
+          previous = undefined;
+          requestAnimationFrame(frame);
+          return;
+        }
+        if (previous !== undefined) {
+          samples.push(timestamp - previous);
+          if (samples.length > 180) samples.shift();
+        }
+        previous = timestamp;
+        render_layer_frame((timestamp - started) / 1000);
+        frames += 1;
+        if (samples.length && frames % 15 === 0) recordMeasurement(animationStep === 0 ? 'zero rAF' : 'animated rAF', animationStep, animationEdges);
+        if (!retained && animationStep === 0 && samples.length >= 30) {
+          recordMeasurement('zero rAF', animationStep, animationEdges);
+          baselineThreshold = statistics(samples).p95 * 1.5;
+          wall.textContent = `${wall.dataset['hard']} Animate budget = 1.5 × visible zero-work p95 = ${baselineThreshold.toFixed(2)} ms; higher-step mode is derived progressively from measured lower steps.`;
+          if (autoAdvanceBaseline) {
+            animationEpoch += 1;
+            void selectIndex(1, false).catch(failure);
+            return;
+          }
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    };
+
+    const lowerPrediction = (report: StepView) => {
+      const candidates = [...measurements.entries()]
+        .filter(([step, value]) => step < Number(report.requested_step) && Number(value.edges) > 0)
+        .sort((left, right) => right[0] - left[0]);
+      if (!candidates.length || baselineThreshold === undefined) return undefined;
+      const [lowerStep, value] = candidates[0]!;
+      const zeroMedian = measurements.get(0)?.median;
+      if (zeroMedian === undefined) return undefined;
+      return {
+        lowerStep,
+        milliseconds: zeroMedian + Math.max(0, value.median - zeroMedian) * Number(report.delivered_edges) / Number(value.edges),
+      };
+    };
+
+    const selectIndex = async (index: number, autoAdvanceBaseline: boolean) => {
+      animationEpoch += 1;
+      probe.disabled = true;
+      slider.disabled = true;
+      slider.value = String(index);
+      resetWindow();
+      const step = deviceFacts.steps[index]!;
+      status.className = '';
+      status.textContent = `registering step ${step.step} ${formatAxes(step.axes)} through the layer dialect…`;
+      currentReport = parseReport(await set_layer_step(step.step!), isStepReport, 'step');
+      attempts.set(step.step!, currentReport);
+      requested.textContent = formatInteger(currentReport.requested_edges);
+      delivered.textContent = formatInteger(currentReport.delivered_edges);
+      shown.textContent = formatInteger(currentReport.shown_edges);
+      selection.innerHTML = `step <strong>${step.step}</strong> ${formatAxes(step.axes)} · ${formatInteger(step.copies)} copies · requested <strong>${formatInteger(currentReport.requested_edges)}</strong> · delivered <strong>${formatInteger(currentReport.delivered_edges)}</strong> · shown/submitted <strong>${formatInteger(currentReport.shown_edges)}</strong> at ${formatAxes(currentReport.shown_axes)} · output request ${formatBytes(currentReport.output_bytes)} · requested hue range ±${step.fifth_range!.toFixed(3)}`;
+      drawTable();
+      slider.disabled = false;
+      if (currentReport.refusal) {
+        slider.value = String(currentReport.shown_step);
+        status.className = 'failed';
+        status.textContent = `requested step ${step.step} ${formatAxes(step.axes)}: ${formatInteger(currentReport.requested_edges)} edges · delivered 0 · retaining shown step ${currentReport.shown_step} ${formatAxes(currentReport.shown_axes)}: ${formatInteger(currentReport.shown_edges)} submitted edges · ${currentReport.refusal}`;
+        if (Number(currentReport.shown_edges) > 0) {
+          beginAnimation(false, true);
+        } else {
+          render_layer_frame((performance.now() - started) / 1000);
+          setMode('retaining empty step');
+        }
+        return;
+      }
+      status.className = 'ready';
+      status.textContent = `delivered/shown/submitted ${formatInteger(currentReport.shown_edges)} edges at ${formatAxes(step.axes)} · ${currentReport.compute_passes} compute pass · ${currentReport.draw_calls} draw · projection-valid visible subset is not read back`;
+      if (step.step === 0) {
+        beginAnimation(autoAdvanceBaseline);
+        return;
+      }
+      if (step.step === 1) {
+        beginAnimation(false);
+        return;
+      }
+      const prediction = lowerPrediction(currentReport);
+      if (prediction && prediction.milliseconds <= baselineThreshold!) {
+        status.textContent += ` · animated from step ${prediction.lowerStep} measured incremental-work prediction ${prediction.milliseconds.toFixed(2)} ms ≤ ${baselineThreshold!.toFixed(2)} ms budget`;
+        beginAnimation(false);
+      } else {
+        const reason = prediction
+          ? `step ${prediction.lowerStep} measured incremental-work scaling predicts ${prediction.milliseconds.toFixed(2)} ms > ${baselineThreshold!.toFixed(2)} ms budget`
+          : 'lower-step visible measurement is incomplete';
+        setMode('single-frame-on-demand');
+        probe.disabled = false;
+        status.textContent += ` · ${reason}; press “render one measured frame”`;
+      }
+    };
+
+    probe.addEventListener('click', async () => {
+      if (!currentReport || currentReport.refusal) return;
+      animationEpoch += 1;
+      probe.disabled = true;
+      slider.disabled = true;
+      setMode('measuring one fenced frame');
+      const before = performance.now();
+      try {
+        await probe_layer_frame((before - started) / 1000);
+        const elapsed = performance.now() - before;
+        samples = [elapsed];
+        frames = 1;
+        recordMeasurement('fenced probe');
+        setMode('single-frame-on-demand');
+        status.className = 'ready';
+        const budgetResult = baselineThreshold === undefined
+          ? 'animate budget still awaits the visible zero-work baseline'
+          : `${elapsed <= baselineThreshold ? 'within' : 'above'} measured animate budget ${baselineThreshold.toFixed(2)} ms`;
+        status.textContent = `one true submit→mapped-fence frame: ${elapsed.toFixed(2)} ms · shown/submitted ${formatInteger(currentReport.shown_edges)} at ${formatAxes(currentReport.shown_axes)} · ${budgetResult}`;
+      } catch (error) {
+        setMode('probe refused');
+        status.className = 'failed';
+        status.textContent = `single-frame probe refused: ${failureText(error)}`;
+      } finally {
+        probe.disabled = false;
+        slider.disabled = false;
+      }
+    });
+    slider.addEventListener('change', () => {
+      void selectIndex(Number(slider.value), false).catch(failure);
+    });
+
+    try {
+      await init({ module_or_path: './pkg/ember_lab_layer_bg.wasm?v=5' });
+      const packageVersion = layer_package_version();
+      const versionLabel = `Version ${packageVersion.split('.')[0]}`;
+      element('#release-version', HTMLElement).textContent = versionLabel;
+      element('#release-version', HTMLElement).title = `Full version ${packageVersion}`;
+      document.title = `ember fragment-compute lattice · ${versionLabel}`;
+      deviceFacts = parseReport(await start_layer(canvas), isDemoFacts, 'device facts');
+      facts.textContent = JSON.stringify({ version: packageVersion, ...deviceFacts }, null, 2);
+      const lastDeliverable = deviceFacts.steps.filter(step => step.arithmetically_deliverable).at(-1)!;
+      const firstRefused = deviceFacts.steps.find(step => !step.arithmetically_deliverable);
+      const hard = firstRefused
+        ? `Runtime arithmetic wall: step ${lastDeliverable.step} ${formatAxes(lastDeliverable.axes)} is the last admitted rung; step ${firstRefused.step} ${formatAxes(firstRefused.axes)} requests ${formatInteger(firstRefused.requested_edges)} edges and is refused because ${firstRefused.refusal}.`
+        : 'Every offered step is within this device/layer arithmetic wall.';
+      wall.dataset['hard'] = hard;
+      wall.textContent = `${hard} Animate budget awaits 30 visible zero-work rAF samples.`;
+      slider.max = String(deviceFacts.steps.length - 1);
+      drawTable();
+      started = performance.now();
+      await selectIndex(0, true);
+    } catch (error) {
+      failure(error);
+    }

@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use crate::page_reports::*;
 use bytemuck::{Pod, Zeroable};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -136,79 +137,6 @@ struct Scene {
 struct TraditionalMaterial {
     _texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
-}
-
-#[derive(Serialize)]
-struct StepFact {
-    requested_draws: u32,
-    delivered_draws: u32,
-    requested_distinct_resources: u32,
-    delivered_distinct_resources: u32,
-    repeated_resource_draws: u32,
-    traditional_frame_bytes: u64,
-    heap_frame_bytes: u64,
-    arithmetic: String,
-}
-
-#[derive(Serialize)]
-struct LabFacts {
-    adapter_name: String,
-    backend: String,
-    max_texture_dimension_2d: u32,
-    max_texture_array_layers: u32,
-    max_uniform_buffer_binding_size: u32,
-    rgba32f_usages: String,
-    timestamp_query_exposed: bool,
-    timestamp_query_used: bool,
-    heap_side: u16,
-    heap_layers: u16,
-    data_heap_bytes: u64,
-    image_heap_bytes: u64,
-    descriptor_capacity: u32,
-    permanently_missing_descriptors: u32,
-    benchmark_a_data_descriptors: u32,
-    delivered_material_capacity: u32,
-    max_draws_per_instance_buffer: u32,
-    free_descriptor_count: usize,
-    data_free_buddy_blocks: usize,
-    image_free_buddy_blocks: usize,
-    scene_setup_cpu_to_gpu_bytes: u64,
-    benchmark_a_workload: String,
-    benchmark_b_workload: String,
-    completion: &'static str,
-    generation_validation: &'static str,
-    steps: Vec<StepFact>,
-}
-
-#[derive(Serialize)]
-struct DrawReport {
-    generation: u64,
-    mode: &'static str,
-    requested_draws: u32,
-    delivered_draws: u32,
-    requested_distinct_resources: u32,
-    delivered_distinct_resources: u32,
-    repeated_resource_draws: u32,
-    per_frame_cpu_to_gpu_bytes: u64,
-    scene_setup_cpu_to_gpu_bytes: u64,
-    wall_arithmetic: String,
-    timing_status: &'static str,
-}
-
-#[derive(Serialize)]
-struct Measurement {
-    generation: u64,
-    benchmark: &'static str,
-    mode: &'static str,
-    repeats: u32,
-    elapsed_ms: f64,
-    normalized_ms: f64,
-    per_draw_microseconds: Option<f64>,
-    requested_draws: Option<u32>,
-    delivered_draws: Option<u32>,
-    per_frame_cpu_to_gpu_bytes: u64,
-    timing_method: &'static str,
-    gpu_timestamp_ms: Option<f64>,
 }
 
 struct PendingFence {
@@ -840,9 +768,9 @@ impl Lab {
             benchmark_a_data_descriptors: 1,
             delivered_material_capacity: delivered_materials,
             max_draws_per_instance_buffer,
-            free_descriptor_count: allocator.free_descriptor_count(),
-            data_free_buddy_blocks: allocator.free_block_count(HeapKind::Data),
-            image_free_buddy_blocks: allocator.free_block_count(HeapKind::Image),
+            free_descriptor_count: u32::try_from(allocator.free_descriptor_count()).map_err(|_| LabError::Capability("descriptor count exceeds u32".into()))?,
+            data_free_buddy_blocks: u32::try_from(allocator.free_block_count(HeapKind::Data)).map_err(|_| LabError::Capability("data block count exceeds u32".into()))?,
+            image_free_buddy_blocks: u32::try_from(allocator.free_block_count(HeapKind::Image)).map_err(|_| LabError::Capability("image block count exceeds u32".into()))?,
             scene_setup_cpu_to_gpu_bytes: scene_setup_bytes,
             benchmark_a_workload: format!(
                 "{FETCH_WIDTH}x{FETCH_HEIGHT} fragments x {FETCHES_PER_FRAGMENT} nearest RGBA32F loads = {} loads per base invocation",
