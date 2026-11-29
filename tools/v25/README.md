@@ -4,12 +4,14 @@ These scripts do not build the game, change production source, restart a server,
 
 ## Real eight-player server check
 
-`network-harbor.cjs` uses Node 22+ built-in WebSocket against a separately started protocol-20 server. It creates password-protected disposable Harbor lobbies in FFA, team deathmatch and king of the hill, joins eight peers, checks finite state and distinct non-overlapping spawn positions, requires four players on each TDM team, checks TDM leave/rejoin, and verifies a ninth peer is rejected. All test sockets leave and close afterward. No existing player or lobby is touched.
+`network-harbor.cts.j2` emits a Node 22+ WebSocket tool for a separately started protocol-20 server. It creates password-protected disposable Harbor lobbies in FFA, team deathmatch and king of the hill, joins eight peers, checks finite state and distinct non-overlapping spawn positions, requires four players on each TDM team, checks TDM leave/rejoin, and verifies a ninth peer is rejected. All test sockets leave and close afterward. No existing player or lobby is touched.
+
+Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the checkout root first to render and compile the tool.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/harbor-network'
-node tools/v25/network-harbor.cjs ws://127.0.0.1:17925
+node target/web-generated/node-js/tools/v25/network-harbor.cjs ws://127.0.0.1:17925
 ```
 
 In the FFA lobby, the first player follows the authored northern spawn-pocket exit `[-37,42] → [-37,45.4] → [-31,45.4]`, then measures grounded walking, crouching and sprinting south along the clear outer lane. Expected speeds are 4, 2.2 and 6.4 m/s, measured from authoritative positions and server ticks, with 0.16 m/s tolerance for transport batching. It finishes at `[-31,32]`. This proves actual movement outside the old ±24 boundary; it is not a pathfinding implementation or a complete map-connectivity proof. The server alone resolves collisions. ADS/crouch accuracy, settled ADS, real Shot events, recovering spread and protocol-19 join rejection are also checked. Partial ADS is recorded rather than required because a tunnel may batch that brief transition away.

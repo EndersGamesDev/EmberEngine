@@ -144,6 +144,9 @@ const TRAILER_CAPTIONS_TEMPLATE: &str = include_str!("../../../tools/trailer/mak
 const TRAILER_TITLE_TEMPLATE: &str = include_str!("../../../tools/trailer/title-card.cts.j2");
 const TRAILER_TOOLS_TEST_TEMPLATE: &str =
     include_str!("../../../tools/trailer/typed-tools.test.mts.j2");
+const V24_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v24/network-smoke.cts.j2");
+const V24_NETWORK_TEST_TEMPLATE: &str = include_str!("../../../tools/v24/network-tools.test.mts.j2");
+const V25_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v25/network-harbor.cts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -166,7 +169,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 89] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 92] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1188,6 +1191,27 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 89] = [
         source_path: "tools/trailer/typed-tools.test.mts.j2",
         output_path: "node-ts/tools/trailer/typed-tools.test.mts",
         source: TRAILER_TOOLS_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-network-smoke",
+        source_path: "tools/v24/network-smoke.cts.j2",
+        output_path: "node-ts/tools/v24/network-smoke.cts",
+        source: V24_NETWORK_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-network-tools-test",
+        source_path: "tools/v24/network-tools.test.mts.j2",
+        output_path: "node-ts/tools/v24/network-tools.test.mts",
+        source: V24_NETWORK_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-network-harbor",
+        source_path: "tools/v25/network-harbor.cts.j2",
+        output_path: "node-ts/tools/v25/network-harbor.cts",
+        source: V25_NETWORK_TEMPLATE,
         imports: &[],
     },
 ];

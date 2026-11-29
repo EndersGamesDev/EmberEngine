@@ -230,6 +230,8 @@ converted_javascript=(
     tools/league/browser.cjs
     tools/trailer/make-captions.cjs
     tools/trailer/title-card.cjs
+    tools/v24/network-smoke.cjs
+    tools/v25/network-harbor.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1305,6 +1307,7 @@ node_suites=(
     target/web-generated/node-js/tools/league/landing-publish.test.cjs
     target/web-generated/node-js/tools/league/server-compatibility.test.mjs
     target/web-generated/node-js/tools/trailer/typed-tools.test.mjs
+    target/web-generated/node-js/tools/v24/network-tools.test.mjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"

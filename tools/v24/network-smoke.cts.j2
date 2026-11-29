@@ -1,0 +1,192 @@
+// Real-server protocol/handling smoke in a disposable one-player lobby.
+// Node 22+ built-in WebSocket; no browser, OS input, or asset fixture.
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import path = require('node:path');
+import crypto = require('node:crypto');
+
+// Historical Arena protocol 19, from the v24 server's arena_core::proto C2S/S2C.
+// Protocol 19 is frozen; the live protocol has no authority over its fields.
+interface Welcome19 { t: 'welcome'; proto: number; motd: string;
+  host?: string; version?: string; commit?: string }
+interface Player19 {
+  id: number; ack: number; weapon: number; ads_fraction: number; spread: number;
+  recoil_bloom: number; x: number; y: number; z: number;
+}
+type Snapshot19 = Player19 & { tick: number };
+type Packet19 = Welcome19 | { t: 'game_joined'; id: number }
+  | { t: 'error'; message: string } | { t: 'shot' }
+  | { t: 'state'; tick: number; players: Player19[] };
+type Input19 = { t: 'input'; seq: number; view_tick: number; mx: number; my: number;
+  ax: number; az: number; pitch: number; fire: boolean; sprint: boolean;
+  crouch: boolean; reload: boolean; jump: boolean; shield: boolean;
+  melee: boolean; ads: boolean };
+type Outbound19 = Input19 | { t: 'hello'; proto: number; handle: string }
+  | { t: 'create_lobby'; name: string; password: string | null; map: string; mode: string };
+const wire = (packet: Outbound19): string => JSON.stringify(packet);
+type InputOverrides = Partial<Omit<Input19, 't' | 'seq' | 'view_tick'>>;
+interface Phase19 { name: string; states: number; first: Snapshot19; last: Snapshot19;
+  sawPartialAds: boolean; peakSpread: number }
+interface Report19 { url: string; proto: number; phases: Phase19[]; errors: string[];
+  shots: number; welcome?: Welcome19; oldProtocolRejected?: string; sawPartialAds?: boolean;
+  walkSpeed?: number; crouchSpeed?: number; passed?: boolean; elapsedMs?: number;
+  stateCount?: number }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function parsePacket(raw: string): Packet19 | null {
+  const value: unknown = JSON.parse(raw);
+  if (!isRecord(value) || typeof value['t'] !== 'string') throw new Error('Invalid protocol 19 packet');
+  switch (value['t']) {
+    case 'welcome':
+      if (typeof value['proto'] === 'number' && typeof value['motd'] === 'string')
+        return { t: 'welcome', proto: value['proto'], motd: value['motd'],
+          ...(typeof value['host'] === 'string' ? { host: value['host'] } : {}),
+          ...(typeof value['version'] === 'string' ? { version: value['version'] } : {}),
+          ...(typeof value['commit'] === 'string' ? { commit: value['commit'] } : {}) };
+      break;
+    case 'game_joined':
+      if (typeof value['id'] === 'number') return { t: 'game_joined', id: value['id'] };
+      break;
+    case 'error':
+      if (typeof value['message'] === 'string') return { t: 'error', message: value['message'] };
+      break;
+    case 'shot': return { t: 'shot' };
+    case 'state':
+      if (typeof value['tick'] === 'number' && Array.isArray(value['players'])
+        && value['players'].every((player: unknown) => isRecord(player)
+          && ['id', 'ack', 'weapon', 'ads_fraction', 'spread', 'recoil_bloom', 'x', 'y', 'z']
+            .every(field => typeof player[field] === 'number'))) {
+        return value as Packet19;
+      }
+      break;
+    default: return null;
+  }
+  throw new Error(`Invalid protocol 19 ${value['t']} packet`);
+}
+const url: string = process.argv[2] ?? '';
+if (!url || !/^wss?:\/\//.test(url)) throw new Error('Usage: node target/web-generated/node-js/tools/v24/network-smoke.cjs ws[s]://host');
+const proto = 19;
+const started = Date.now();
+const report: Report19 = { url, proto, phases: [], errors: [], shots: 0 };
+function readPacket(raw: string): Packet19 | null {
+  try { return parsePacket(raw); }
+  catch (error) { report.errors.push(error instanceof Error ? error.message : String(error)); return null; }
+}
+const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const until = async (predicate: () => unknown, label: string, timeout = 8000): Promise<void> => {
+  const began = Date.now();
+  while (!predicate()) {
+    if (report.errors.length) throw new Error(report.errors.join('; '));
+    if (Date.now() - began > timeout) throw new Error(`Timed out: ${label}`);
+    await wait(20);
+  }
+};
+let ws: WebSocket | undefined, id: number | undefined, latest: Snapshot19 | undefined;
+let phase: { name: string; firstSeq: number; records: Snapshot19[] } | undefined;
+let timer: ReturnType<typeof setInterval> | undefined, seq = 0;
+const snapshots: Snapshot19[] = [];
+const input = (overrides: InputOverrides): Input19 => ({ t: 'input', seq: ++seq, view_tick: 0, mx: 0, my: 0,
+  ax: 1, az: 0, pitch: 0.2, fire: false, sprint: false, crouch: false,
+  reload: false, jump: false, shield: false, melee: false, ads: false, ...overrides });
+async function runPhase(name: string, overrides: InputOverrides, ms: number): Promise<Phase19> {
+  const firstSeq = seq + 1;
+  const records: Snapshot19[] = [];
+  phase = { name, firstSeq, records };
+  ws!.send(wire(input(overrides)));
+  timer = setInterval(() => ws!.send(wire(input({ ...overrides, jump: false }))), 50);
+  await wait(ms);
+  await until(() => records.length >= 5, `${name} snapshots`);
+  clearInterval(timer); timer = undefined;
+  const first = records[0], last = records.at(-1);
+  if (!first || !last) throw new Error(`Missing ${name} states`);
+  const measured: Phase19 = { name, states: records.length, first, last,
+    sawPartialAds: records.some(p => p.ads_fraction > 0 && p.ads_fraction < 1),
+    peakSpread: Math.max(...records.map(p => p.spread)) };
+  report.phases.push(measured);
+  return measured;
+}
+async function rejectOldProtocol() {
+  const old = new WebSocket(url);
+  let error: string | undefined, joined = false;
+  old.onopen = () => {
+    old.send(wire({ t: 'hello', proto: 17, handle: 'old-proto-check' }));
+    old.send(wire({ t: 'create_lobby', name: `old-v24-${Date.now()}`, password: null, map: 'freight-yard', mode: 'ffa' }));
+  };
+  old.onmessage = event => {
+    const m = readPacket(event.data);
+    if (!m) return;
+    if (m.t === 'error') error = m.message;
+    if (m.t === 'game_joined') joined = true;
+  };
+  try {
+    await until(() => error || joined, 'old protocol rejection');
+    assert(!joined && error && /protocol|version|reload/i.test(error), `Stale client not rejected: ${error}`);
+    report.oldProtocolRejected = error;
+  } finally { old.close(); }
+}
+async function main() {
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    ws!.send(wire({ t: 'hello', proto, handle: 'v24-handling-check' }));
+    ws!.send(wire({ t: 'create_lobby', name: `ads-${Date.now()}`, password: crypto.randomUUID(), map: 'freight-yard', mode: 'ffa' }));
+  };
+  ws.onerror = () => report.errors.push('WebSocket transport failed');
+  ws.onmessage = event => {
+    const m = readPacket(event.data);
+    if (!m) return;
+    if (m.t === 'welcome') report.welcome = m;
+    if (m.t === 'game_joined') id = m.id;
+    if (m.t === 'error') report.errors.push(m.message);
+    if (m.t === 'shot') report.shots++;
+    if (m.t === 'state' && id !== undefined) {
+      const p = m.players.find(p => p.id === id);
+      if (!p) return;
+      latest = { tick: m.tick, ...p };
+      snapshots.push(latest);
+      if (phase && p.ack >= phase.firstSeq) phase.records.push(latest);
+    }
+  };
+  await until(() => latest, 'game join');
+  if (!latest || !report.welcome) throw new Error('Missing joined state or welcome');
+  assert.equal(report.welcome.proto, proto);
+  assert.equal(latest.weapon, 1, 'Spawn must use the sidearm');
+  assert(Number.isFinite(latest.ads_fraction) && Number.isFinite(latest.spread) && Number.isFinite(latest.recoil_bloom), 'Missing authoritative handling state');
+  const hip = await runPhase('standing hip', {}, 650);
+  const ads = await runPhase('standing ADS', { ads: true }, 750);
+  const crouch = await runPhase('crouched ADS', { ads: true, crouch: true }, 750);
+  assert(hip.last.spread > ads.last.spread && ads.last.spread > crouch.last.spread && crouch.last.spread > 0,
+    'Accuracy must improve from hip to ADS to crouched ADS');
+  assert(ads.last.ads_fraction > 0.99, 'ADS did not settle');
+  // A tunnel may batch away the short transition; core tests pin its duration.
+  report.sawPartialAds = ads.sawPartialAds;
+  const fire = await runPhase('hip fire', { fire: true }, 720);
+  const recover = await runPhase('recover', {}, 1200);
+  assert(report.shots > 0, 'No authoritative shots received');
+  assert(fire.peakSpread > recover.last.spread, 'Spread did not recover after release');
+  // Freight Yard spawn backlots leave the first metre toward centre clear.
+  const norm = Math.hypot(latest.x, latest.z) || 1;
+  const direction = { mx: -latest.x / norm, my: -latest.z / norm };
+  const walk = await runPhase('walk', direction, 700);
+  const low = await runPhase('crouch walk', { ...direction, crouch: true }, 700);
+  const speed = (sample: Phase19): number => Math.hypot(sample.last.x - sample.first.x, sample.last.z - sample.first.z) / ((sample.last.tick - sample.first.tick) / 60);
+  report.walkSpeed = speed(walk);
+  report.crouchSpeed = speed(low);
+  assert(Math.abs(report.walkSpeed - 2) < 0.08, `Ground walk ${report.walkSpeed} m/s`);
+  assert(Math.abs(report.crouchSpeed - 1.1) < 0.08, `Crouch walk ${report.crouchSpeed} m/s`);
+  const jump = await runPhase('jump', { ...direction, jump: true }, 500);
+  assert(jump.last.y > 0.1 || jump.first.y > 0.1, 'Jump did not leave ground');
+  report.passed = true;
+  await rejectOldProtocol();
+}
+main().catch((error: unknown) => { report.passed = false; report.errors.push(error instanceof Error ? error.stack ?? error.message : String(error)); process.exitCode = 1; }).finally(() => {
+  if (timer) clearInterval(timer);
+  if (ws) ws.close();
+  report.elapsedMs = Date.now() - started;
+  report.stateCount = snapshots.length;
+  if (process.env['EMBER_QA_OUTPUT']) {
+    fs.mkdirSync(process.env['EMBER_QA_OUTPUT'], { recursive: true });
+    fs.writeFileSync(path.join(process.env['EMBER_QA_OUTPUT'], 'network-results.json'), JSON.stringify(report, null, 2) + '\n');
+  }
+  console.log(JSON.stringify(report, null, 2));
+});
