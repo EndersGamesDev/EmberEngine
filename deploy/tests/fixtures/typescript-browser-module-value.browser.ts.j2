@@ -1,0 +1,4 @@
+const helper = () => 1;
+export function callback(): () => number {
+  return () => helper();
+}

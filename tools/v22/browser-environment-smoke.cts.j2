@@ -1,0 +1,151 @@
+// Headless browser verification. Never sends keyboard, mouse or pointer input.
+// Run from the repository root after wasm-bindgen has populated web/pkg:
+// EMBER_QA_PLAYWRIGHT=<absolute playwright module path> node target/web-generated/node-js/tools/v22/browser-environment-smoke.cjs
+// Optional: EMBER_QA_BROWSER=<browser executable>, EMBER_QA_SERVER=<arena-server executable>.
+import fs = require('node:fs');
+import path = require('node:path');
+import http = require('node:http');
+import net = require('node:net');
+import crypto = require('node:crypto');
+import childProcess = require('node:child_process');
+import url = require('node:url');
+interface BrowserDetails { protocol?: number; gl?: object; contexts: object[]; drawCalls: number;
+  status: string | null; loading?: string | null }
+interface BrowserCallbacks { installDiagnostics(): void; startArena(args: {map: string; port: number}): Promise<void>;
+  isReady(): boolean; drawCalls(): number; details(): BrowserDetails; failureDetails(): BrowserDetails }
+interface ConsoleMessage { type(): string; text(): string }
+interface CapturePage {
+  on(name: 'pageerror', callback: (error: Error) => void): void;
+  on(name: 'console', callback: (message: ConsoleMessage) => void): void;
+  addInitScript(callback: () => void): Promise<void>;
+  goto(address: string): Promise<void>;
+  evaluate<T>(callback: () => T): Promise<Awaited<T>>;
+  evaluate<A, T>(callback: (args: A) => T, args: A): Promise<Awaited<T>>;
+  waitForFunction(callback: () => boolean, args: null, options: { timeout: number }): Promise<void>;
+  waitForTimeout(milliseconds: number): Promise<void>;
+  locator(selector: string): { screenshot(options: {path: string}): Promise<Buffer> };
+  screenshot(options: {path: string}): Promise<unknown>;
+}
+interface CaptureContext { newPage(): Promise<CapturePage>; close(): Promise<void> }
+interface CaptureBrowser { newContext(options: { viewport: {width: number; height: number}; deviceScaleFactor: number }): Promise<CaptureContext>;
+  close(): Promise<void> }
+const { chromium }: {chromium: {launch(options: {executablePath?: string; channel?: string; headless: boolean; args: string[]}): Promise<CaptureBrowser>}} =
+  require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright');
+async function browserCallbacks(): Promise<BrowserCallbacks> {
+  const specifier = url.pathToFileURL(path.resolve(__dirname, '../../../js/tools/v22/browser-environment.browser.js')).href;
+  const value: unknown = await import(specifier);
+  if (!value || typeof value !== 'object' || !['installDiagnostics', 'startArena', 'isReady', 'drawCalls', 'details', 'failureDetails']
+      .every(name => typeof Reflect.get(value, name) === 'function')) throw new Error('Missing checked browser callbacks');
+  return value as BrowserCallbacks;
+}
+
+const root = process.cwd();
+const webRoot = path.join(root, 'web');
+const output = path.resolve(process.env['EMBER_QA_OUTPUT'] || path.join(root, 'target', 'environment-captures'));
+const gamePort = 7779;
+const webPort = 8079;
+const started = Date.now();
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const html = `<!doctype html><meta charset="utf-8"><title>Environment QA</title>
+<style>html,body{margin:0;background:#18202a;color:white}#ember-root{width:960px;height:540px}canvas{width:960px!important;height:540px!important}#status{font:14px monospace;white-space:pre-wrap}</style>
+<div id="ember-root"><span id="loading">Loading engine</span></div><pre id="status">Waiting</pre><div id="scoreboard"></div>`;
+interface CaptureItem { map: string; errors: string[]; warnings: string[]; console: string[];
+  screenshots: Array<{file: string; sha256: string; drawCalls: number}>;
+  details?: BrowserDetails; framesDiffer?: boolean; passed?: boolean }
+interface CaptureResult { maps: CaptureItem[]; serverLog: string[]; elapsedSeconds: number;
+  serverError?: string; serverPid?: number; error?: string }
+const result: CaptureResult = { maps: [], serverLog: [], elapsedSeconds: 0 };
+let server: http.Server | undefined;
+let game: childProcess.ChildProcess | undefined;
+let browser: CaptureBrowser | undefined;
+
+function listening(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => { socket.destroy(); resolve(false); });
+  });
+}
+
+async function main() {
+  fs.mkdirSync(output, { recursive: true });
+  for (const port of [gamePort, webPort]) {
+    if (await listening(port)) throw new Error(`Test port ${port} is occupied; refusing to use an existing service`);
+  }
+  const serverExe = process.env['EMBER_QA_SERVER'] || path.join(root, 'target', 'release', process.platform === 'win32' ? 'arena-server.exe' : 'arena-server');
+  game = childProcess.spawn(serverExe, ['--bind', `127.0.0.1:${gamePort}`, '--name', 'environment-qa'], {
+    cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  game.stdout!.on('data', data => result.serverLog.push(data.toString()));
+  game.stderr!.on('data', data => result.serverLog.push(data.toString()));
+  game.on('error', error => { result.serverError = String(error); });
+  for (let attempt = 0; attempt < 50 && !await listening(gamePort); attempt++) await sleep(100);
+  if (!await listening(gamePort)) throw new Error(`Own arena-server did not start: ${result.serverError || result.serverLog.join('')}`);
+  if (game.pid !== undefined) result.serverPid = game.pid;
+
+  server = http.createServer((request, response) => {
+    const pathname = decodeURIComponent(new URL(request.url ?? '', `http://127.0.0.1:${webPort}`).pathname);
+    if (pathname === '/qa') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(html); return; }
+    if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
+    const file = path.resolve(webRoot, `.${pathname}`);
+    if (!file.startsWith(`${webRoot}${path.sep}`) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      response.writeHead(404); response.end(); return;
+    }
+    const mimeByExtension: Record<string, string> = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
+    const mime = mimeByExtension[path.extname(file)] || 'application/octet-stream';
+    response.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
+    fs.createReadStream(file).pipe(response);
+  });
+  await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(webPort, '127.0.0.1', resolve); });
+  browser = await chromium.launch({
+    ...(process.env['EMBER_QA_BROWSER'] ? { executablePath: process.env['EMBER_QA_BROWSER'] } : { channel: 'msedge' }),
+    headless: true,
+    args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'],
+  });
+  const callbacks = await browserCallbacks();
+  for (const map of ['freight-yard', 'trench-city']) {
+    const item: CaptureItem = { map, errors: [], warnings: [], console: [], screenshots: [] };
+    result.maps.push(item);
+    console.log(`Starting ${map}`);
+    const context = await browser.newContext({ viewport: { width: 960, height: 590 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    page.on('pageerror', error => item.errors.push(String(error)));
+    page.on('console', message => {
+      if (message.type() === 'error') item.errors.push(message.text());
+      else if (message.type() === 'warning') item.warnings.push(message.text());
+      else item.console.push(message.text());
+    });
+    await page.addInitScript(callbacks.installDiagnostics);
+    try {
+      await page.goto(`http://127.0.0.1:${webPort}/qa`);
+      await page.evaluate(callbacks.startArena, { map, port: gamePort });
+      await page.waitForFunction(callbacks.isReady, null, { timeout: 60000 });
+      for (let index = 0; index < 2; index++) {
+        if (index > 0) await page.waitForTimeout(4000);
+        const file = path.join(output, `${map}-${index}.png`);
+        const bytes = await page.locator('#ember-root canvas').screenshot({ path: file });
+        item.screenshots.push({ file, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), drawCalls: await page.evaluate(callbacks.drawCalls) });
+      }
+      item.details = await page.evaluate(callbacks.details);
+      item.framesDiffer = item.screenshots[0]!.sha256 !== item.screenshots[1]!.sha256;
+      item.passed = item.errors.length === 0 && item.framesDiffer && Boolean(item.details.gl) && item.details.drawCalls > 40;
+    } catch (error) {
+      item.errors.push(String(error));
+      item.details = await page.evaluate(callbacks.failureDetails);
+      await page.screenshot({ path: path.join(output, `${map}-failure.png`) }).catch(() => {});
+      item.passed = false;
+    }
+    console.log(JSON.stringify(item));
+    await context.close();
+  }
+}
+
+main().catch(error => { result.error = String(error); console.error(error); }).finally(async () => {
+  if (browser) await browser.close();
+  if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+  if (game && game.exitCode === null) game.kill();
+  result.elapsedSeconds = (Date.now() - started) / 1000;
+  fs.writeFileSync(path.join(output, 'browser-results.json'), JSON.stringify(result, null, 2));
+  console.log(JSON.stringify({ elapsedSeconds: result.elapsedSeconds, maps: result.maps.map(({ map, passed }) => ({ map, passed })), error: result.error || null }));
+  if (result.error || result.maps.some(map => !map.passed)) process.exitCode = 1;
+});

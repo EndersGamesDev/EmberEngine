@@ -8,7 +8,7 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 [`capture-gameplay.cjs`](capture-gameplay.cjs) records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
 
-[`contact-sheet.cjs`](contact-sheet.cjs) composes evenly spaced frames of a take into one picture, so a whole take can be judged at a glance. No image library is installed on this host and none is needed: the montage is drawn in the same headless browser.
+[`contact-sheet.cts.j2`](contact-sheet.cts.j2) composes evenly spaced frames of a take into one picture after emission. Its image-completion predicate is checked in the browser project; the montage is drawn in the same headless browser.
 
 [`title-card.cts.j2`](title-card.cts.j2) renders the title card after emission. Text is drawn by the browser rather than generated, because an image model cannot spell a wordmark reliably.
 
@@ -18,7 +18,7 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 ## Running it
 
-After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the title card and caption tools at `target/web-generated/node-js/tools/trailer/{title-card,make-captions}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
+After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the contact sheet, title card and caption tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
 
 ```bash
 cargo build --target wasm32-unknown-unknown --release -p arena --lib

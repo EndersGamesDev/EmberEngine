@@ -45,3 +45,30 @@ exports.chromium = { launch: async () => ({
   assert.deepEqual(JSON.parse(result), { out: output, width: 900, height: 500, bytes: 3 });
   assert.equal(readFileSync(output, 'utf8'), 'PNG');
 });
+
+test('contact sheet runs its checked browser predicate and keeps tile arguments', () => {
+  const working = mkdtempSync(join(tmpdir(), 'ember-sheet-'));
+  const stub = join(working, 'playwright.cjs');
+  const output = join(working, 'sheet.png');
+  writeFileSync(join(working, 'f00000.jpg'), 'A');
+  writeFileSync(join(working, 'f00001.jpg'), 'B');
+  writeFileSync(stub, `const fs = require('node:fs');
+const vm = require('node:vm');
+exports.chromium = { launch: async () => ({
+  newPage: async () => ({
+    setContent: async html => { if (!html.includes('repeat(2, 1fr)')) throw Error('columns'); },
+    waitForFunction: async predicate => {
+      const inPage = vm.runInNewContext('(' + predicate.toString() + ')',
+        { document: { images: [{ complete: true }] } });
+      if (!inPage()) throw Error('predicate');
+    },
+    $: async () => ({ screenshot: async ({ path }) => fs.writeFileSync(path, 'SHEET') }),
+  }),
+  close: async () => {},
+}) };\n`);
+  const result = execFileSync(process.execPath,
+    [join(emitted, 'contact-sheet.cjs'), working, output, '2', '2'],
+    { cwd: working, env: { ...process.env, EMBER_QA_PLAYWRIGHT: stub }, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(result), { frames: 2, tiles: 2, out: output });
+  assert.equal(readFileSync(output, 'utf8'), 'SHEET');
+});

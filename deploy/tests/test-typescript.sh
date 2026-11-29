@@ -230,8 +230,10 @@ converted_javascript=(
     tools/league/browser.cjs
     tools/trailer/make-captions.cjs
     tools/trailer/title-card.cjs
+    tools/trailer/contact-sheet.cjs
     tools/v24/network-smoke.cjs
     tools/v25/network-harbor.cjs
+    tools/v22/browser-environment-smoke.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -327,6 +329,16 @@ const ts = require('typescript');
 const files = process.argv.slice(2);
 const failures = [];
 const checkedDeclarations = new Set();
+const isBrowserTool = file => /(^|[/\\])tools[/\\].*\.browser\.ts$/.test(file);
+const browserFiles = files.filter(isBrowserTool);
+const browserProgram = browserFiles.length ? ts.createProgram(browserFiles, {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  noEmit: true,
+  skipLibCheck: true,
+}) : null;
+const browserChecker = browserProgram?.getTypeChecker();
 
 function renderedLocation(source, position) {
   const point = source.getLineAndCharacterOfPosition(position);
@@ -675,9 +687,93 @@ function importTypeNames(node, pickIsShadowed) {
   return selection && collect(selection) && names.size ? names : null;
 }
 
+function checkBrowserCallbacks(source) {
+  const moduleSymbol = browserChecker.getSymbolAtLocation(source);
+  if (!moduleSymbol) {
+    reject(source, source, 'browser callback module has no resolvable exports');
+    return;
+  }
+  function moduleScoped(declaration) {
+    let parent = declaration.parent;
+    while (parent && parent !== source) {
+      if (ts.isFunctionLike(parent)) return false;
+      parent = parent.parent;
+    }
+    return parent === source;
+  }
+  function importBinding(declaration) {
+    let parent = declaration;
+    while (parent && parent !== source) {
+      if (ts.isImportDeclaration(parent) || ts.isImportEqualsDeclaration(parent)) return true;
+      parent = parent.parent;
+    }
+    return false;
+  }
+  function ambientBinding(declaration) {
+    for (let parent = declaration; parent && parent !== source; parent = parent.parent) {
+      if (ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Ambient) return true;
+    }
+    return false;
+  }
+  function propertyName(node) {
+    const parent = node.parent;
+    return (ts.isPropertyAccessExpression(parent) && parent.name === node)
+      || (ts.isPropertyAssignment(parent) && parent.name === node)
+      || (ts.isMethodDeclaration(parent) && parent.name === node)
+      || (ts.isPropertyDeclaration(parent) && parent.name === node)
+      || (ts.isBindingElement(parent) && parent.propertyName === node);
+  }
+  function visitCallback(node) {
+    if (ts.isTypeNode(node)) return;
+    if (ts.isIdentifier(node) && !propertyName(node)) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+        ? browserChecker.getShorthandAssignmentValueSymbol(node.parent)
+        : browserChecker.getSymbolAtLocation(node);
+      const declaration = symbol?.declarations?.find(item =>
+        item.getSourceFile() === source && moduleScoped(item) && !ambientBinding(item));
+      if (declaration) {
+        const kind = importBinding(declaration) ? 'value import' : 'module-scope value';
+        reject(source, node, `browser callback captures ${kind} ${node.text}`);
+      }
+    }
+    ts.forEachChild(node, visitCallback);
+  }
+  for (const exported of browserChecker.getExportsOfModule(moduleSymbol)) {
+    const target = (exported.flags & ts.SymbolFlags.Alias)
+      ? browserChecker.getAliasedSymbol(exported) : exported;
+    if (!(target.flags & ts.SymbolFlags.Value)) continue;
+    const declarations = target.declarations || [];
+    if (!declarations.length)
+      reject(source, source, `browser callback value export ${exported.name} has no declaration`);
+    for (const declaration of declarations) {
+      if (declaration.getSourceFile() !== source) {
+        reject(source, source, `browser callback value export ${exported.name} resolves outside its module`);
+      } else if (ts.isFunctionDeclaration(declaration) && declaration.body) {
+        for (const parameter of declaration.parameters) {
+          if (parameter.initializer) visitCallback(parameter.initializer);
+        }
+        visitCallback(declaration.body);
+      } else if (ts.isVariableDeclaration(declaration) && declaration.initializer
+        && (ts.isArrowFunction(declaration.initializer)
+          || ts.isFunctionExpression(declaration.initializer))) {
+        for (const parameter of declaration.initializer.parameters) {
+          if (parameter.initializer) visitCallback(parameter.initializer);
+        }
+        visitCallback(declaration.initializer.body);
+      } else {
+        reject(source, declaration, `browser callback value export ${exported.name} has unsupported form`);
+      }
+    }
+  }
+}
+
 function scan(file) {
   const text = fs.readFileSync(file, 'utf8');
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
+  const source = isBrowserTool(file)
+    ? browserProgram.getSourceFile(file)
+    : ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
+  if (!source) throw new Error(`browser callback source is missing from the TypeScript program: ${file}`);
+  if (isBrowserTool(file)) checkBrowserCallbacks(source);
   const pickIsShadowed = shadowsPick(source);
   const typeAliases = new Map();
   const interfaces = new Map();
@@ -898,6 +994,66 @@ ast_fixture typescript-expect-error "forbidden directive @ts-expect-error"
 ast_fixture typescript-double-assertion "double assertion through unknown"
 ast_fixture typescript-extensionless-import "relative import must name an emitted extension"
 ast_fixture typescript-source-import "relative import names a TypeScript source extension"
+mkdir -p "$TMP/ast/tools"
+cp deploy/tests/fixtures/typescript-browser-module-value.browser.ts.j2 "$TMP/ast/tools/module-value.browser.ts"
+if source_ast_gate "$TMP/ast/tools/module-value.browser.ts" > "$TMP/browser-module-value.log" 2>&1; then
+    bad "a nested browser callback captured a module-scope value"
+else
+    contains "$(cat "$TMP/browser-module-value.log")" "browser callback captures module-scope value helper" \
+        "nested browser callbacks reject module-scope values"
+fi
+cp deploy/tests/fixtures/typescript-browser-value-import.browser.ts.j2 "$TMP/ast/tools/value-import.browser.ts"
+if source_ast_gate "$TMP/ast/tools/value-import.browser.ts" > "$TMP/browser-value-import.log" 2>&1; then
+    bad "a browser callback captured a value import"
+else
+    contains "$(cat "$TMP/browser-value-import.log")" "browser callback captures value import helper" \
+        "browser callbacks reject value imports"
+fi
+cp deploy/tests/fixtures/typescript-browser-local-shadow.browser.ts.j2 "$TMP/ast/tools/local-shadow.browser.ts"
+if source_ast_gate "$TMP/ast/tools/local-shadow.browser.ts"; then
+    ok "browser callbacks may call local helpers that shadow module values"
+else
+    bad "a local browser callback helper was mistaken for a module value"
+fi
+cp deploy/tests/fixtures/typescript-browser-shorthand.browser.ts.j2 "$TMP/ast/tools/shorthand.browser.ts"
+if source_ast_gate "$TMP/ast/tools/shorthand.browser.ts" > "$TMP/browser-shorthand.log" 2>&1; then
+    bad "a shorthand property captured a module-scope value"
+else
+    contains "$(cat "$TMP/browser-shorthand.log")" "browser callback captures module-scope value helper" \
+        "shorthand properties reject module-scope values"
+fi
+cp deploy/tests/fixtures/typescript-browser-parameter-default.browser.ts.j2 "$TMP/ast/tools/parameter-default.browser.ts"
+if source_ast_gate "$TMP/ast/tools/parameter-default.browser.ts" > "$TMP/browser-parameter-default.log" 2>&1; then
+    bad "a parameter default captured a module-scope value"
+else
+    contains "$(cat "$TMP/browser-parameter-default.log")" "browser callback captures module-scope value helper" \
+        "parameter defaults reject module-scope values"
+fi
+cp deploy/tests/fixtures/typescript-browser-unsupported-export.browser.ts.j2 "$TMP/ast/tools/unsupported-export.browser.ts"
+if source_ast_gate "$TMP/ast/tools/unsupported-export.browser.ts" > "$TMP/browser-unsupported-export.log" 2>&1; then
+    bad "unsupported browser callback exports were accepted"
+else
+    contains "$(cat "$TMP/browser-unsupported-export.log")" "browser callback value export default has unsupported form" \
+        "default expressions are refused"
+    contains "$(cat "$TMP/browser-unsupported-export.log")" "browser callback value export Driver has unsupported form" \
+        "exported classes are refused"
+    contains "$(cat "$TMP/browser-unsupported-export.log")" "browser callback value export made has unsupported form" \
+        "non-function export initializers are refused"
+fi
+cp deploy/tests/fixtures/typescript-browser-outside.ts.j2 "$TMP/ast/tools/outside.ts"
+cp deploy/tests/fixtures/typescript-browser-outside.browser.ts.j2 "$TMP/ast/tools/outside.browser.ts"
+if source_ast_gate "$TMP/ast/tools/outside.browser.ts" > "$TMP/browser-outside.log" 2>&1; then
+    bad "an out-of-module browser callback export was accepted"
+else
+    contains "$(cat "$TMP/browser-outside.log")" "browser callback value export callback resolves outside its module" \
+        "out-of-module exports are refused"
+fi
+cp deploy/tests/fixtures/typescript-browser-ambient-renamed.browser.ts.j2 "$TMP/ast/tools/ambient-renamed.browser.ts"
+if source_ast_gate "$TMP/ast/tools/ambient-renamed.browser.ts"; then
+    ok "ambient page globals and renamed local destructuring are accepted"
+else
+    bad "ambient page globals or a renamed local property were mistaken for module values"
+fi
 cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.ts"
 cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.cts"
 cp deploy/tests/fixtures/typescript-wasm-imported.d.ts.j2 "$TMP/ast/wasm/imported.d.ts"
@@ -1226,6 +1382,20 @@ ok "hub, both scoped landings and all four developer lab modules are emitted"
     bad "the emitted League combat-gallery module is missing"
 [ -f target/web-generated/node-js/tools/league/browser.cjs ] ||
     bad "the emitted League browser module is missing"
+converted_tool_modules=(
+    target/web-generated/node-js/tools/trailer/make-captions.cjs
+    target/web-generated/node-js/tools/trailer/title-card.cjs
+    target/web-generated/node-js/tools/trailer/contact-sheet.cjs
+    target/web-generated/js/tools/trailer/contact-sheet.browser.js
+    target/web-generated/node-js/tools/v24/network-smoke.cjs
+    target/web-generated/node-js/tools/v25/network-harbor.cjs
+    target/web-generated/node-js/tools/v22/browser-environment-smoke.cjs
+    target/web-generated/js/tools/v22/browser-environment.browser.js
+)
+for module in "${converted_tool_modules[@]}"; do
+    [ -f "$module" ] || bad "the emitted tool module is missing: $module"
+done
+ok "all listed converted tool modules were emitted with their expected extensions"
 end_game_modules=(
     target/web-generated/js/games/end-game/v12/main.js
     target/web-generated/js/games/end-game/v12/dialogue.js
@@ -1308,6 +1478,7 @@ node_suites=(
     target/web-generated/node-js/tools/league/server-compatibility.test.mjs
     target/web-generated/node-js/tools/trailer/typed-tools.test.mjs
     target/web-generated/node-js/tools/v24/network-tools.test.mjs
+    target/web-generated/node-js/tools/v22/browser-environment.test.mjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"

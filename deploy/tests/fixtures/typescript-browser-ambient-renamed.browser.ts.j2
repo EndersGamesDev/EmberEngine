@@ -1,0 +1,7 @@
+declare const pageNumber: number;
+declare global { var pageGlobal: number; }
+type Intent = {aiming: number};
+export function callback() {
+  const {aiming: a} = ({aiming: 1} as Intent);
+  return pageNumber + pageGlobal + a;
+}
