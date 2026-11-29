@@ -1,20 +1,43 @@
 // Real-server harbor checks. Only private disposable lobbies and their peers
 // are touched; no geometry imitation, browser, OS input, or server control.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import path = require('node:path');
+import cryptoModule = require('node:crypto');
+const { randomUUID } = cryptoModule;
 const url = process.argv[2];
-if (!url || !/^wss?:\/\//.test(url)) throw new Error('Usage: node tools/v29/network-parkour.cjs ws[s]://host');
+if (!url || !/^wss?:\/\//.test(url)) throw new Error('Usage: node target/web-generated/node-js/tools/v29/network-parkour.cjs ws[s]://host');
+// Rust's arena-core proto.rs serializes wide integers as JSON numbers. This
+// historical tool measures short runs and keeps that existing wire behavior.
+import type { JsonNumberView } from '../arena-wire-number-view.cjs';
+type ClientPacket = JsonNumberView<C2SInput>;
+type ServerPacket = JsonNumberView<S2COutput>;
+type StatePacket = Extract<ServerPacket, { t: 'state' }>;
+type WelcomePacket = Extract<ServerPacket, { t: 'welcome' }>;
+type JoinedPacket = Extract<ServerPacket, { t: 'game_joined' }>;
+type StateSample = PStateOutput & { tick: number };
+type InputOverrides = Partial<Omit<Extract<ClientPacket, { t: 'input' }>, 't'>>;
+type PhaseMeasure = { name: string; stateCount: number; first: StateSample; last: StateSample; elapsedTicks: number;
+  speed: number; partialAds: boolean; peakSpread: number; maxHeight: number; records?: StateSample[] };
+type WalkMeasure = { label: string; target: number[]; first: StateSample; last: StateSample; samples: number; farthestAxis: number; elapsedMs: number };
+type ParkourReport = { slideFrames: StateSample[]; wallSlideFrames: StateSample[]; kicksRequested: Array<{ requestedAtTick: number; normal: [number, number]; y: number }>;
+  kickFrames: StateSample[]; decisions: Array<{ atTick: number; seq: number; mx: number; jump: boolean; normal: [number, number]; lastWallNormal: [number, number]; y: number; ack: number }>;
+  initial: StateSample; elapsedKickSeconds?: number; final?: StateSample; maxHeight?: number; acceptedChains?: StateSample[][];
+  observers?: Array<{ id: number; snapshots: number; sawSlide: boolean; sawWallKick: boolean }> };
+type ModeReport = { mode: string; welcome: WelcomePacket; arenaHalf: number; minimumSeparation: number; teamCounts: number[];
+  players: PStateOutput[]; ninthRejected?: string; afterRejoin?: { minimumSeparation: number; teamCounts: number[]; players: PStateOutput[] } };
+type Report = { purpose: string; url: string; proto: number; map: string; modes: ModeReport[]; phases: PhaseMeasure[]; errors: string[];
+  shots: number; approach?: WalkMeasure[]; route?: WalkMeasure[]; parkourApproach?: WalkMeasure[]; partialAdsObserved?: boolean;
+  beyondLegacyBoundary?: boolean; parkour?: ParkourReport; oldProtocolRejected?: string; passed?: boolean; elapsedSeconds?: number; stateCount?: number };
 const proto = 22;
 const started = Date.now();
-const output = path.resolve(process.env.EMBER_QA_OUTPUT || 'target/parkour-network');
-const report = { purpose: 'Real server, private eight-player lobbies; not a load/latency benchmark or complete route proof',
+const output = path.resolve(process.env['EMBER_QA_OUTPUT'] || 'target/parkour-network');
+const report: Report = { purpose: 'Real server, private eight-player lobbies; not a load/latency benchmark or complete route proof',
   url, proto, map: 'harbor', modes: [], phases: [], errors: [], shots: 0 };
-const peers = [];
+const peers: Peer[] = [];
 require('node:os').setPriority(0, require('node:os').constants.priority.PRIORITY_LOW);
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function until(predicate, label, timeout = 10000) {
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+async function until(predicate: () => unknown, label: string, timeout = 10000): Promise<void> {
   const began = Date.now();
   while (!predicate()) {
     if (report.errors.length) throw new Error(report.errors.join('; '));
@@ -23,8 +46,25 @@ async function until(predicate, label, timeout = 10000) {
   }
 }
 class Peer {
-  constructor(handle, version = proto) {
-    this.socket = new WebSocket(url);
+  socket: WebSocket;
+  seq: number;
+  states: StateSample[];
+  observed: StateSample[];
+  phase: { firstSeq: number; records: StateSample[] } | null;
+  closed: boolean;
+  welcome!: WelcomePacket;
+  joined!: JoinedPacket;
+  id!: number;
+  error!: string;
+  expectedError = false;
+  countShots = false;
+  state!: StatePacket;
+  watchId!: number;
+  latest!: StateSample;
+  captureStates: StateSample[] | null = null;
+  timer: ReturnType<typeof setInterval> | null = null;
+  constructor(handle: string, version = proto) {
+    this.socket = new WebSocket(url!);
     this.seq = 0; this.states = []; this.observed = []; this.phase = null; this.closed = false;
     this.socket.onopen = () => this.send({ t: 'hello', proto: version, handle });
     this.socket.onerror = () => {
@@ -33,7 +73,9 @@ class Peer {
       if (!this.closed) report.errors.push(`Transport failed for ${handle}`);
     };
     this.socket.onmessage = event => {
-      const m = JSON.parse(event.data);
+      const parsed: unknown = JSON.parse(String(event.data));
+      if (!parsed || typeof parsed !== 'object' || !('t' in parsed)) return;
+      const m = parsed as ServerPacket;
       if (m.t === 'welcome') this.welcome = m;
       if (m.t === 'game_joined') { this.joined = m; this.id = m.id; }
       if (m.t === 'error') {
@@ -56,8 +98,8 @@ class Peer {
     };
     peers.push(this);
   }
-  send(packet) { this.socket.send(JSON.stringify(packet)); }
-  input(overrides = {}) {
+  send(packet: ClientPacket): void { this.socket.send(JSON.stringify(packet)); }
+  input(overrides: InputOverrides = {}): void {
     this.send({ t: 'input', seq: ++this.seq, view_tick: this.state?.tick || 0,
       mx: 0, my: 0, ax: 1, az: 0, pitch: 1.2, fire: false,
       sprint: false, crouch: false, reload: false, jump: false,
@@ -66,26 +108,26 @@ class Peer {
   close() {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.timer);
+    clearInterval(this.timer ?? undefined);
     if (this.socket.readyState === WebSocket.OPEN) this.send({ t: 'leave_lobby' });
     this.socket.close();
   }
 }
-function rosterCheck(packet, mode) {
+function rosterCheck(packet: StatePacket, mode: string) {
   assert.equal(packet.players.length, 8, `${mode}: eight players must be present`);
   const ids = new Set(packet.players.map(p => p.id));
   assert.equal(ids.size, 8, `${mode}: duplicate player ID`);
   for (const p of packet.players) {
     assert([p.x, p.y, p.z, p.vy, p.ads_fraction, p.spread, p.recoil_bloom].every(Number.isFinite), 'Nonfinite state');
     assert(p.parkour && p.parkour.velocity.length === 2 && p.parkour.velocity.every(Number.isFinite)
-      && ['slide_remaining', 'slide_cooldown', 'wall_cooldown'].every(key => Number.isFinite(p.parkour[key])), 'Missing/nonfinite parkour wire state');
+      && (['slide_remaining', 'slide_cooldown', 'wall_cooldown'] as const).every(key => Number.isFinite(p.parkour[key])), 'Missing/nonfinite parkour wire state');
     assert(p.alive && p.hp > 0, `${mode}: spawn must be alive`);
     assert.equal(p.weapon, 1, 'Starter weapon must be the sidearm');
   }
   let minimumSeparation = Infinity;
   for (let i = 0; i < packet.players.length; i++) {
     for (let j = i + 1; j < packet.players.length; j++) {
-      const a = packet.players[i], b = packet.players[j];
+      const a = packet.players[i]!, b = packet.players[j]!;
       minimumSeparation = Math.min(minimumSeparation, Math.hypot(a.x - b.x, a.z - b.z));
     }
   }
@@ -94,8 +136,8 @@ function rosterCheck(packet, mode) {
   if (mode === 'tdm') assert.deepEqual(teamCounts, [4, 4], 'TDM must place four players on each team');
   return { minimumSeparation, teamCounts, players: packet.players };
 }
-async function phase(peer, name, input, milliseconds, afterInput = {}) {
-  const records = [];
+async function phase(peer: Peer, name: string, input: InputOverrides, milliseconds: number, afterInput: InputOverrides = {}): Promise<PhaseMeasure> {
+  const records: StateSample[] = [];
   peer.phase = { firstSeq: peer.seq + 1, records };
   peer.input(input);
   peer.timer = setInterval(() => peer.input({ ...input, jump: false }), 50);
@@ -103,13 +145,13 @@ async function phase(peer, name, input, milliseconds, afterInput = {}) {
     await wait(milliseconds);
     await until(() => records.length >= 6, `${name}: six observed states`);
   } finally {
-    clearInterval(peer.timer); peer.timer = null; peer.phase = null;
+    clearInterval(peer.timer ?? undefined); peer.timer = null; peer.phase = null;
     peer.input(afterInput);
   }
-  const first = records[0], last = records.at(-1);
+  const first = records[0]!, last = records.at(-1)!;
   const elapsedTicks = last.tick - first.tick;
   assert(elapsedTicks > 0, 'Measured phase needs distinct server ticks');
-  const measured = { name, stateCount: records.length, first, last, elapsedTicks,
+  const measured: PhaseMeasure = { name, stateCount: records.length, first, last, elapsedTicks,
     speed: Math.hypot(last.x - first.x, last.z - first.z) / (elapsedTicks / 60),
     partialAds: records.some(p => p.ads_fraction > 0 && p.ads_fraction < 1),
     peakSpread: Math.max(...records.map(p => p.spread)), maxHeight: Math.max(...records.map(p => p.y)) };
@@ -117,29 +159,29 @@ async function phase(peer, name, input, milliseconds, afterInput = {}) {
   report.phases.push(measured);
   return measured;
 }
-async function walkTo(peer, target, label) {
+async function walkTo(peer: Peer, target: number[], label: string): Promise<WalkMeasure> {
   assert(Array.isArray(target) && target.length === 2 && target.every(Number.isFinite), 'Bad route waypoint');
   const first = { ...peer.latest };
   const started = Date.now();
   let samples = 0, farthest = Math.max(Math.abs(first.x), Math.abs(first.z));
   const steer = () => {
     const p = peer.latest;
-    const dx = target[0] - p.x, dz = target[1] - p.z, distance = Math.hypot(dx, dz);
+    const dx = target[0]! - p.x, dz = target[1]! - p.z, distance = Math.hypot(dx, dz);
     // The last 0.6m slows proportionally to avoid tunnel-latency overshoot.
     const strength = Math.min(1, distance / 0.6);
     peer.input({ mx: distance ? dx / distance * strength : 0, my: distance ? dz / distance * strength : 0 });
     farthest = Math.max(farthest, Math.abs(p.x), Math.abs(p.z)); samples++;
   };
   steer(); peer.timer = setInterval(steer, 50);
-  try { await until(() => Math.hypot(peer.latest.x - target[0], peer.latest.z - target[1]) < 0.25, label, 18000); }
-  finally { clearInterval(peer.timer); peer.timer = null; peer.input(); }
+  try { await until(() => Math.hypot(peer.latest.x - target[0]!, peer.latest.z - target[1]!) < 0.25, label, 18000); }
+  finally { clearInterval(peer.timer ?? undefined); peer.timer = null; peer.input(); }
   return { label, target, first, last: peer.latest, samples, farthestAxis: farthest, elapsedMs: Date.now() - started };
 }
-async function handlingAndMovement(peer) {
+async function handlingAndMovement(peer: Peer): Promise<void> {
   // Hand-authored spawn-pocket exit supplied by harbor.rs's author. These
   // are input waypoints only; the real server still owns all collision.
-  const approach = process.env.EMBER_QA_APPROACH ? JSON.parse(process.env.EMBER_QA_APPROACH)
-    : [[-37, 45.4], [-31, 45.4]];
+  const approach = (process.env['EMBER_QA_APPROACH'] ? JSON.parse(process.env['EMBER_QA_APPROACH'])
+    : [[-37, 45.4], [-31, 45.4]]) as number[][];
   report.approach = [];
   for (const [i, target] of approach.entries()) report.approach.push(await walkTo(peer, target, `spawn exit ${i + 1}`));
   peer.countShots = true;
@@ -155,15 +197,15 @@ async function handlingAndMovement(peer) {
   assert(fire.peakSpread > recover.last.spread, 'Firing spread did not recover');
   // Authored route contract, not a local collision implementation. The
   // harbor's cleared x=-31 outer lane runs south; verify from states.
-  const direction = process.env.EMBER_QA_DIRECTION ? JSON.parse(process.env.EMBER_QA_DIRECTION) : [0, -1];
+  const direction = (process.env['EMBER_QA_DIRECTION'] ? JSON.parse(process.env['EMBER_QA_DIRECTION']) : [0, -1]) as [number, number];
   assert(direction.length === 2 && direction.every(Number.isFinite) && Math.abs(Math.hypot(...direction) - 1) < 1e-6, 'Direction must be a unit XZ vector');
   const movement = { mx: direction[0], my: direction[1] };
-  for (const [name, flags, expected] of [['walk', {}, 4], ['crouch walk', { crouch: true }, 2.2], ['sprint', { sprint: true }, 6.4]]) {
+  for (const [name, flags, expected] of [['walk', {}, 4], ['crouch walk', { crouch: true }, 2.2], ['sprint', { sprint: true }, 6.4]] as Array<[string, InputOverrides, number]>) {
     const sample = await phase(peer, name, { ...movement, ...flags }, 700);
     assert(Math.abs(sample.speed - expected) < 0.16, `${name}: ${sample.speed} m/s, expected ${expected}`);
     assert(sample.maxHeight < 0.1, `${name}: speed measurement must remain grounded`);
   }
-  const route = process.env.EMBER_QA_ROUTE ? JSON.parse(process.env.EMBER_QA_ROUTE) : [[-31, 32]];
+  const route = (process.env['EMBER_QA_ROUTE'] ? JSON.parse(process.env['EMBER_QA_ROUTE']) : [[-31, 32]]) as number[][];
   report.route = [];
   for (const [i, target] of route.entries()) report.route.push(await walkTo(peer, target, `route waypoint ${i + 1}`));
   const moved = report.phases.filter(p => ['walk', 'crouch walk', 'sprint'].includes(p.name));
@@ -172,18 +214,18 @@ async function handlingAndMovement(peer) {
   report.beyondLegacyBoundary = true;
 }
 
-const normLength = normal => Math.hypot(...normal);
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-async function settle(peer, label) {
+const normLength = (normal: [number, number]) => Math.hypot(...normal);
+const dot = (a: [number, number], b: [number, number]) => a[0] * b[0] + a[1] * b[1];
+async function settle(peer: Peer, label: string): Promise<void> {
   peer.input();
   await until(() => peer.latest.vy === 0 && peer.latest.y < 0.05, label, 5000);
   await phase(peer, label + ' neutral', {}, 150);
 }
-async function parkourRoute(peer, observers) {
+async function parkourRoute(peer: Peer, observers: Peer[]): Promise<void> {
   // These are authored waypoints, not a second collision implementation.
   // The north-west service-house/warehouse alley has faces x=-28/-24.
-  const approach = process.env.EMBER_QA_PARKOUR_APPROACH ? JSON.parse(process.env.EMBER_QA_PARKOUR_APPROACH)
-    : [[-26, 32], [-26, 26.2], [-26, 21]];
+  const approach = (process.env['EMBER_QA_PARKOUR_APPROACH'] ? JSON.parse(process.env['EMBER_QA_PARKOUR_APPROACH'])
+    : [[-26, 32], [-26, 26.2], [-26, 21]]) as number[][];
   report.parkourApproach = [];
   for (const [i, target] of approach.entries()) report.parkourApproach.push(await walkTo(peer, target, `parkour approach ${i + 1}`));
   const parkourStart = peer.states.length;
@@ -194,7 +236,7 @@ async function parkourRoute(peer, observers) {
   assert(slide.length >= 5, 'No authoritative sustained ground slide observed');
   assert(slide.every(state => state.crouch && state.y < 0.05), 'Ground slide did not retain grounded crouch');
   assert(Math.max(...slide.map(state => normLength(state.parkour.velocity))) > 8.5, 'Slide never exceeded ordinary sprint speed');
-  assert(slide.at(-1).parkour.slide_remaining < slide[0].parkour.slide_remaining, 'Slide timer did not advance');
+  assert(slide.at(-1)!.parkour.slide_remaining < slide[0]!.parkour.slide_remaining, 'Slide timer did not advance');
   const heldMark = peer.states.length;
   await phase(peer, 'held crouch cannot retrigger slide', { crouch: true }, 1500);
   assert(peer.states.slice(heldMark).every(state => state.parkour.slide_remaining === 0), 'Held crouch restarted an exhausted slide');
@@ -211,8 +253,8 @@ async function parkourRoute(peer, observers) {
   await settle(peer, 'wall-slide landing');
   await walkTo(peer, [-27.3, 21], 'paired-wall kick start');
 
-  const kicks = [], kickFrames = [], kickStart = Date.now();
-  const decisions = [];
+  const kicks: ParkourReport['kicksRequested'] = [], kickFrames: StateSample[] = [], kickStart = Date.now();
+  const decisions: ParkourReport['decisions'] = [];
   // Keep diagnostics reachable by the final report before any timeout/assertion.
   // Record every authoritative snapshot, not just frames sampled by the input timer.
   report.parkour = { slideFrames: slide, wallSlideFrames: wallSlide, kicksRequested: kicks,
@@ -240,7 +282,7 @@ async function parkourRoute(peer, observers) {
     first = false;
   };
   const airborneChains = () => {
-    const chains = []; let chain = [], previous = [0, 0];
+    const chains: StateSample[][] = []; let chain: StateSample[] = [], previous: [number, number] = [0, 0];
     for (const state of kickFrames) {
       if (state.vy === 0 && !state.parkour.momentum) {
         if (chain.length) chains.push(chain);
@@ -256,46 +298,46 @@ async function parkourRoute(peer, observers) {
     return chains;
   };
   const opposingChain = () => airborneChains().find(chain => {
-    const landed = kickFrames.find(state => state.tick > chain[0].tick && state.vy === 0 && !state.parkour.momentum);
+    const landed = kickFrames.find(state => state.tick > chain[0]!.tick && state.vy === 0 && !state.parkour.momentum);
     return chain.some((state, index) => index > 0
-      && dot(state.parkour.last_wall_normal, chain[index - 1].parkour.last_wall_normal) < -0.9)
-      && kickFrames.some(state => state.tick >= chain[0].tick && (!landed || state.tick < landed.tick)
+      && dot(state.parkour.last_wall_normal, chain[index - 1]!.parkour.last_wall_normal) < -0.9)
+      && kickFrames.some(state => state.tick >= chain[0]!.tick && (!landed || state.tick < landed.tick)
         && state.parkour.momentum && state.parkour.wall_cooldown > 0 && state.y > 2.0);
   });
   steer(); peer.timer = setInterval(steer, 30);
   try {
     await until(() => opposingChain(), 'authoritative alternating opposing-wall kicks', 10000);
   } finally {
-    clearInterval(peer.timer); peer.timer = null; peer.input();
+    clearInterval(peer.timer ?? undefined); peer.timer = null; peer.input();
     peer.captureStates = null;
-    report.parkour.elapsedKickSeconds = (Date.now() - kickStart) / 1000;
-    report.parkour.final = peer.latest;
-    report.parkour.maxHeight = Math.max(0, ...kickFrames.map(state => state.y));
-    report.parkour.acceptedChains = airborneChains();
+    report.parkour!.elapsedKickSeconds = (Date.now() - kickStart) / 1000;
+    report.parkour!.final = peer.latest;
+    report.parkour!.maxHeight = Math.max(0, ...kickFrames.map(state => state.y));
+    report.parkour!.acceptedChains = airborneChains();
   }
   const actual = kickFrames.filter(state => state.parkour.momentum && state.parkour.wall_cooldown > 0);
   assert(actual.some(state => Math.abs(state.parkour.velocity[0]) > 5.5 && state.vy > 5), 'No observed outward and upward wall-kick impulse');
   const chain = opposingChain();
-  assert(chain, 'Opposing kicks did not occur within one observed airborne chain');
-  const between = kickFrames.filter(state => state.tick >= chain[0].tick && state.tick <= chain[1].tick);
+  assert(chain && chain.length >= 2, 'Opposing kicks did not occur within one observed airborne chain');
+  const between = kickFrames.filter(state => state.tick >= chain[0]!.tick && state.tick <= chain[1]!.tick);
   assert(between.every(state => state.parkour.momentum), 'Momentum was lost between opposing wall kicks');
   const momentumSamples = between.filter(state => state.y > 0.1);
   assert(momentumSamples.length >= 4, 'Momentum did not survive between wall kicks');
   // All seven other connected players must receive the actor's authoritative
   // slide AND momentum, not just a locally manufactured input flag.
   await wait(150);
-  report.parkour.observers = observers.map(observer => {
-    const seen = observer.observed.filter(state => state.tick >= peer.states[parkourStart].tick);
+  report.parkour!.observers = observers.map(observer => {
+    const seen = observer.observed.filter(state => state.tick >= peer.states[parkourStart]!.tick);
     assert(seen.some(state => state.parkour.slide_remaining > 0), 'Remote player never received the slide state');
     assert(seen.some(state => state.parkour.momentum && state.parkour.wall_cooldown > 0), 'Remote player never received a wall-kick state');
     return { id: observer.id, snapshots: seen.length, sawSlide: true, sawWallKick: true };
   });
 }
 
-async function fullLobby(mode) {
+async function fullLobby(mode: string): Promise<void> {
   const name = `harbor-${mode}-${randomUUID().slice(0, 8)}`;
   const password = randomUUID();
-  const members = [];
+  const members: Peer[] = [];
   const owner = new Peer(`harbor-${mode}-0`); members.push(owner);
   await until(() => owner.welcome, `${mode} welcome`);
   assert.equal(owner.welcome.proto, proto);
@@ -311,7 +353,7 @@ async function fullLobby(mode) {
     assert.equal(peer.joined.map, 'harbor'); assert.equal(peer.joined.arena_half, owner.joined.arena_half);
   }
   await until(() => owner.state.players.length === 8, `${mode} complete roster`);
-  const entry = { mode, welcome: owner.welcome, arenaHalf: owner.joined.arena_half, ...rosterCheck(owner.state, mode) };
+  const entry: ModeReport = { mode, welcome: owner.welcome, arenaHalf: owner.joined.arena_half, ...rosterCheck(owner.state, mode) };
   const ninth = new Peer(`harbor-${mode}-cap`); ninth.expectedError = true;
   await until(() => ninth.welcome, 'capacity probe welcome');
   ninth.send({ t: 'join_lobby', name, password });
@@ -320,7 +362,7 @@ async function fullLobby(mode) {
   entry.ninthRejected = ninth.error; ninth.close();
   report.modes.push(entry);
   if (mode === 'tdm') {
-    members[7].close();
+    members[7]!.close();
     await until(() => owner.state.players.length === 7, 'TDM leave acknowledged');
     const replacement = new Peer('harbor-tdm-rejoin'); members.push(replacement);
     await until(() => replacement.welcome, 'TDM replacement welcome');
@@ -346,7 +388,7 @@ async function main() {
   report.oldProtocolRejected = old.error; old.close();
   report.passed = true;
 }
-main().catch(error => { report.passed = false; report.errors.push(error.stack); process.exitCode = 1; }).finally(() => {
+main().catch(error => { report.passed = false; report.errors.push(error instanceof Error ? error.stack ?? String(error) : String(error)); process.exitCode = 1; }).finally(() => {
   for (const peer of peers) peer.close();
   report.elapsedSeconds = (Date.now() - started) / 1000;
   report.stateCount = peers.reduce((sum, peer) => sum + peer.states.length, 0);

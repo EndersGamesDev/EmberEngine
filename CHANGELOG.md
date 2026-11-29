@@ -18,6 +18,8 @@ This is the repository's only ledger for finished work that has not yet been ass
 
 ### Integration and release process
 
+Arena v28 and v29's eleven retained commands now compile from checked TypeScript templates against generated catalog, host-book, Arena wire and `arena-bridge` configuration declarations (`14d32c48c7e70f5f6883372a0465baf9deb56673`). A separate browser-driver project keeps DOM types out of the general Node project. All eleven emitted files passed Node syntax checks; the release-book and settings fixtures passed. Browser, public-network and publisher preparation commands remain unrun.
+
 The release validator now requires the exact jobs named by the CI workflow and rejects missing, extra, duplicate, renamed, failed, skipped, cancelled, neutral and unfinished jobs. A shared job reader binds the workflow and ruleset tests to the same names, compares its PyYAML and fallback routes when both are available, counts an unnamed job by its key, and refuses matrix, reusable-workflow and job-level conditional jobs until their release evidence is decided (`c0f4e587`).
 
 The tracked `develop` ruleset now states the three pull-request parameters present in the live rule as read on 2026-11-29, so a replacement body does not leave them to service defaults. The merge guidance distinguishes the zero baseline review count from extra approval for unattributed changes (`0c67741a`).

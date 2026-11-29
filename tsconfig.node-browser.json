@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "target/web-generated/node-ts/tools/v28/browser-controls.cts",
+    "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
+    "target/web-generated/node-ts/tools/v29/browser-parkour.cts"
+  ],
+  "exclude": []
+}
