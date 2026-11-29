@@ -118,17 +118,7 @@ The full publisher initially overwrote a separately published Fire V2 release fr
    wasm-bindgen --target web --no-typescript --out-dir web/labs/julibrot/pkg target/wasm32-unknown-unknown/release/ember_lab_julibrot.wasm
    ```
 
-4. Run `tools/v28/browser-controls.cjs` against actual v28 page/WASM/private
-   protocol21 server. This new harness is syntax-checked but **UNEXECUTED**; fix
-   any failures, do not treat its existence as proof. It owns/refuses occupied
-   ports 7788/8088, instruments actual packets, uses only synthetic DOM events,
-   stubs OS-facing pointer lock/focus/fullscreen/gamepad and blocks external URLs.
-   Checks pre/in-match menu, W→I remap, middle-button fire, 10px mouse delta at
-   1×/2×, paused neutral packets/edges, continuing snapshots/render, safe Resume,
-   persistence/reset and 390px/1600px layout. Set `EMBER_QA_PLAYWRIGHT` to
-   `C:/Users/end/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright`.
-   Edge channel is the default. `web/version.json` is generated/ignored;
-   `bash deploy/stamp-version.sh` creates it if missing.
+4. Follow `tools/v28/README.md` to render and compile from the intended prebuilt bundle, then run `target/web-generated/node-js/tools/v28/browser-controls.cjs` against the actual v28 page/WASM/private protocol21 server. The historical harness was syntax-checked but **UNEXECUTED** at this checkpoint; fix any failures, do not treat its existence as proof. It owns/refuses occupied ports 7788/8088, instruments actual packets, uses only synthetic DOM events, stubs OS-facing pointer lock/focus/fullscreen/gamepad and blocks external URLs. Checks pre/in-match menu, W→I remap, middle-button fire, 10px mouse delta at 1×/2×, paused neutral packets/edges, continuing snapshots/render, safe Resume, persistence/reset and 390px/1600px layout. Set `EMBER_QA_PLAYWRIGHT` to `C:/Users/end/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright`. Edge channel is the default. `web/version.json` is generated/ignored; `bash deploy/stamp-version.sh` creates it if missing.
 5. Run real rendering smoke with `tools/v25/browser-harbor.cjs` (updated to
    protocol21/HP5) and `tools/v22/browser-environment-smoke.cjs` for old maps.
    Optional close body proof: `tools/v23/browser-grips.cjs` with one weapon and

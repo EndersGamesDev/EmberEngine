@@ -12,7 +12,7 @@ cargo run --locked -p ember-webgen -- --out "target/web-generated/$SOURCE_SHA"
 npx --no-install tsc -p tsconfig.node.json
 ```
 
-For `browser-harbor.cjs` and `browser-parkour.cjs`, also compile the browser-driver project. Its wasm declarations must already exist in `web/pkg` from the intended release build; `--prebuilt` copies them into generated output and fails if they are missing, without rebuilding or overwriting the release bundle:
+For `browser-harbor.cjs` and `browser-parkour.cjs`, also compile the browser-driver project. `--prebuilt` requires the declarations for every crate listed in `deploy/stage-wasm-types.sh`—Arena, Fire, Kings and End Game—in `web/pkg` from the intended release build. An Arena-only build stops at the first missing declaration. The command copies declarations into generated output without rebuilding or overwriting release bundles:
 
 ```sh
 bash deploy/stage-wasm-types.sh --prebuilt "$SOURCE_SHA"
