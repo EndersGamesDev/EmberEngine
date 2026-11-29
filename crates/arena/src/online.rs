@@ -1585,6 +1585,8 @@ pub struct ShooterGame {
     occlusion: Option<Arc<ember_engine::OcclusionField>>,
     occlusion_cache: contact::Cache,
     settings: Settings,
+    /// Native menu and focus suspension is independent of the page settings snapshot.
+    platform_paused: bool,
     controls_paused: bool,
     pred_shield: arena_core::shooter::ShieldState,
     /// A sub-tick release must survive a re-press before the next physics tick.
@@ -1836,6 +1838,7 @@ impl ShooterGame {
             occlusion: None,
             occlusion_cache: contact::Cache::default(),
             settings: Settings::default(),
+            platform_paused: false,
             controls_paused: false,
             pred_shield: arena_core::shooter::ShieldState::default(),
             pred_shield_released: false,
@@ -2574,6 +2577,18 @@ fn loadout_of(weapon: u8) -> String {
 }
 
 impl EmberGame for ShooterGame {
+    fn menu_message(&self) -> &'static str {
+        "The match continues; other players can hit you."
+    }
+
+    fn menu_changed(&mut self, open: bool) {
+        self.platform_paused = self.script.is_none() && open;
+    }
+
+    fn focus_changed(&mut self, focused: bool, menu_open: bool) {
+        self.platform_paused = self.script.is_none() && (!focused || menu_open);
+    }
+
     // Keeping the event, prediction, and render phases together preserves their state-update order.
     #[allow(
         clippy::cast_possible_truncation,
@@ -2584,7 +2599,16 @@ impl EmberGame for ShooterGame {
     )]
     fn update(&mut self, input: &InputState, dt: f32) -> Frame {
         self.settings.refresh();
-        let controls_paused = self.settings.paused;
+        let controls_paused = self.settings.paused || self.platform_paused;
+        // A native menu/focus pause is independent of the page settings
+        // snapshot, which binding reads also consult. Give those reads an
+        // empty device even if an old snapshot reaches this update.
+        let empty_input = InputState::default();
+        let input = if self.platform_paused {
+            &empty_input
+        } else {
+            input
+        };
         if controls_paused != self.controls_paused {
             // Send a neutral command immediately, even inside the 50 ms send window.
             self.since_input = 0.05;
@@ -6316,6 +6340,49 @@ mod wire_tests {
     }
 
     #[test]
+    fn free_mouse_keeps_keyboard_commands_and_native_menu_or_focus_neutralizes_them() {
+        let (chan, wire) = net::NetChan::detached();
+        let mut game = ShooterGame::with_chan(chan, None, None);
+        game.my_id = Some(2);
+        game.latest.insert(2, me(2));
+        game.was_alive = true;
+        game.yaw = 0.7;
+        game.pitch = 0.2;
+        assert!(game.menu_message().contains("match continues"));
+
+        // The engine has removed mouse buttons and motion from this snapshot
+        // because the pointer is free; keyboard intent still reaches the wire.
+        let base = InputState::from_parts(&[KeyCode::KeyW], &[], (0.0, 0.0), None);
+        game.update(&base, 0.05);
+        assert!(wire.try_iter().any(|msg| matches!(msg,
+            C2S::Input { mx, my, fire: false, .. } if mx.hypot(my) > 0.9
+        )));
+        assert_eq!((game.yaw, game.pitch), (0.7, 0.2));
+
+        game.menu_changed(true);
+        game.focus_changed(true, true);
+        game.jump_pending = true;
+        game.melee_pending = true;
+        game.update(&a_busy_device(), 0.05);
+        assert!(wire.try_iter().any(|msg| matches!(msg,
+            C2S::Input { mx, my, fire: false, jump: false, melee: false, .. } if mx == 0.0 && my == 0.0
+        )));
+        assert_eq!((game.yaw, game.pitch), (0.7, 0.2));
+
+        game.menu_changed(false);
+        game.focus_changed(true, false);
+        game.update(&base, 0.05);
+        assert!(wire.try_iter().any(|msg| matches!(msg,
+            C2S::Input { mx, my, fire: false, jump: false, melee: false, .. } if mx.hypot(my) > 0.9
+        )));
+        game.focus_changed(false, false);
+        game.update(&a_busy_device(), 0.05);
+        assert!(wire.try_iter().any(|msg| matches!(msg,
+            C2S::Input { mx, my, fire: false, .. } if mx == 0.0 && my == 0.0
+        )));
+    }
+
+    #[test]
     fn rebound_controls_and_sensitivity_reach_real_client_packets() {
         let (chan, wire) = net::NetChan::detached();
         let mut game = ShooterGame::with_chan(chan, None, None);
@@ -6474,6 +6541,11 @@ mod wire_tests {
         game.latest.insert(2, me(2));
         game.was_alive = true;
         game.script = src.map(|s| script::Timeline::parse(s).expect("the script parses"));
+        if src.is_some() {
+            // Capture clients run without activating their windows. A native
+            // focus report must not stop their scripted clock or wire intent.
+            game.focus_changed(false, false);
+        }
         for _ in 0..12 {
             game.update(&device, 0.02);
         }

@@ -358,13 +358,29 @@ impl<G: EmberGame> App<G> {
             return;
         }
         if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-            self.ladder
-                .observe_capture(document.pointer_lock_element().is_some());
+            // A page can reject a late or foreign lock before the browser's
+            // asynchronous unlock notification arrives. Absent means that
+            // older pages continue to use the observed browser lock.
+            let owned = web_sys::window().is_none_or(|window| {
+                js_sys::Reflect::get(&window, &"__emberPointerLockOwned".into())
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    != Some(false)
+            });
+            self.ladder.observe_capture(web_capture_confirmed(
+                document.pointer_lock_element().is_some(),
+                owned,
+            ));
             self.ladder
                 .observe_fullscreen(document.fullscreen_element().is_some());
             self.input.set_mouse_enabled(self.ladder.captured);
         }
     }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+const fn web_capture_confirmed(browser_locked: bool, page_owned: bool) -> bool {
+    browser_locked && page_owned
 }
 
 /// A hosting page can suspend device intent without freezing a networked game.
@@ -1422,6 +1438,13 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn web_lock_pending_release_never_opens_mouse_gameplay() {
+        assert!(web_capture_confirmed(true, true));
+        assert!(!web_capture_confirmed(true, false));
+        assert!(!web_capture_confirmed(false, true));
+    }
 
     #[test]
     fn escape_ladder_table_and_acknowledged_descent() {

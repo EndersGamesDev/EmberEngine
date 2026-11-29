@@ -13,6 +13,8 @@ interface Weapon { name: string; short: string }
 type HudState = Omit<SnapshotOutput, 'slots'> & { slots: number[]; reload_progress: number };
 interface ArenaWindow extends Window {
   __emberInputPaused?: boolean;
+  __emberCaptureClickHeld?: boolean;
+  __emberPointerLockOwned?: boolean;
   __emberArenaSettings?: ArenaSettings;
   emberArenaSettingsUI?: ArenaSettingsUI;
   emberKillshotWeapons?: readonly Weapon[];
@@ -137,8 +139,17 @@ export const settings = (function (root: ArenaWindow | null) {
   }
   let revision = 0, paused = true, playing = false, capturing: string | null = null;
   let previousFocus: Element | null = null;
-  let pendingLock = false, closeGuard = false, ignoredMouseGesture: number | null = null;
+  let pendingLock = false, confirmedLock = false, lockAttempt = 0;
+  let closeGuard = false, ignoredMouseGesture: number | null = null;
+  let pageFocused = document.hasFocus?.() ?? true, escapeDown = false, captureMouseDown = false, captureError = '';
   const held = new Set<string>(), blockedUntilRelease = new Set<string>();
+  browser.__emberPointerLockOwned = false;
+  function releasePointer(): void {
+    browser.__emberPointerLockOwned = false;
+    confirmedLock = false;
+    entryClickUntil = 0;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
   function publish(nextPaused = paused) {
     // The platform gate must change first: a slider/key event must never become
     // a game action while the Rust settings snapshot catches up next frame.
@@ -149,6 +160,10 @@ export const settings = (function (root: ArenaWindow | null) {
     browser.__emberArenaSettings = Object.freeze({ revision, paused, sensitivity: config.sensitivity, bindings: Object.freeze(bindings) });
   }
   publish(true);
+  function refreshPause(): void {
+    const next = !playing || dialog.open || !pageFocused || (document.hidden && !transitionFocusGrace);
+    if (next !== paused) publish(next);
+  }
 
   const style = document.createElement('style');
   style.textContent = `
@@ -206,44 +221,203 @@ export const settings = (function (root: ArenaWindow | null) {
   const feedback = $('settings-feedback'), resumeButton = button('settings-resume');
   const fullscreenButton = button('settings-fullscreen'), fullscreenState = $('settings-fullscreen-state');
   const fullscreenHelp = $('settings-fullscreen-help');
-  let fullscreenPending = false, fullscreenError = '';
+  let fullscreenPending = false, fullscreenExpected: boolean | null = null, fullscreenRequest = 0, fullscreenError = '';
+  let fullscreenEntry: { request: number; lockAttempt: number; captureDone: boolean; fullscreenDone: boolean; fromMenu: boolean } | null = null;
+  let cancelledEntryRequest = 0, fullscreenPointerType: string | null = null, transitionFocusGrace = false;
+  let focusGraceToken = 0, entryClickUntil = 0;
+  const ENTRY_DOUBLE_CLICK_MS = 500;
   const browserFullscreen = browser.matchMedia?.('(display-mode: fullscreen)');
+  const f11Available = /Win|Linux/.test(browser.navigator?.platform || '');
+  const browserExitHelp = f11Available ? 'F11 or browser controls' : 'browser controls';
+  function beginFullscreen(next: boolean): number {
+    fullscreenPending = true; fullscreenExpected = next;
+    const request = ++fullscreenRequest;
+    browser.setTimeout(() => {
+      if (fullscreenPending && request === fullscreenRequest) {
+        if (next && document.fullscreenElement) {
+          fullscreenPending = false; fullscreenExpected = null;
+          if (fullscreenEntry?.request === request) fullscreenEntry.fullscreenDone = true;
+          finishFullscreenEntry(); refreshFullscreen();
+        } else if (next && fullscreenEntry?.request === request) {
+          fullscreenPending = false; fullscreenExpected = null;
+          fullscreenError = 'Fullscreen has not responded yet — Esc cancels this request';
+          refreshFullscreen();
+        } else {
+          fullscreenPending = false; fullscreenExpected = null;
+          fullscreenError = `Fullscreen did not change. Try again, or use ${browserExitHelp}.`;
+          refreshFullscreen();
+        }
+      }
+    }, 1200);
+    refreshFullscreen();
+    return request;
+  }
+  function refuseFullscreen(request: number): void {
+    if (request !== fullscreenRequest) return;
+    if (cancelledEntryRequest === request) cancelledEntryRequest = 0;
+    fullscreenPending = false; fullscreenExpected = null;
+    fullscreenError = `Fullscreen was refused by the browser. Try again, or use ${browserExitHelp}.`;
+    if (fullscreenEntry?.request === request) {
+      fullscreenEntry = null;
+      cancelledEntryRequest = 0;
+      endCaptureAttempt();
+      endFocusGrace();
+      releasePointer();
+      if (playing) openMenu(fullscreenError);
+    }
+    refreshFullscreen();
+  }
+  function finishFullscreenEntry(): void {
+    if (fullscreenEntry?.captureDone && fullscreenEntry.fullscreenDone) fullscreenEntry = null;
+  }
+  function endCaptureAttempt(cancelEntry = false): void {
+    if (cancelEntry && fullscreenEntry) { cancelFullscreenEntry(false); return; }
+    pendingLock = false; confirmedLock = false; lockAttempt++;
+    browser.__emberPointerLockOwned = false;
+    entryClickUntil = 0;
+  }
+  function endFocusGrace(): void {
+    focusGraceToken++;
+    transitionFocusGrace = false;
+  }
+  function cancelFullscreenEntry(returnToMenu: boolean): void {
+    const entry = fullscreenEntry;
+    if (!entry) return;
+    fullscreenEntry = null; cancelledEntryRequest = entry.request;
+    endFocusGrace();
+    fullscreenPending = false; fullscreenExpected = null;
+    browser.setTimeout(() => {
+      if (cancelledEntryRequest === entry.request && !document.fullscreenElement) {
+        cancelledEntryRequest = 0; refreshFullscreen();
+      }
+    }, 1200);
+    endCaptureAttempt();
+    releasePointer();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (returnToMenu && playing) openMenu();
+    refreshFullscreen();
+  }
   function refreshFullscreen() {
     const active = Boolean(document.fullscreenElement);
     const browserMode = !active && Boolean(browserFullscreen?.matches);
     const supported = Boolean(document.documentElement.requestFullscreen) && document.fullscreenEnabled !== false;
     fullscreenState.textContent = active ? 'Fullscreen' : browserMode ? 'Fullscreen · browser' : 'Windowed';
-    fullscreenButton.textContent = active ? 'Exit fullscreen' : browserMode ? 'Use F11 to exit' : 'Enter fullscreen';
+    fullscreenButton.textContent = active ? 'Exit fullscreen' : browserMode ? `Use ${browserExitHelp} to exit`
+      : playing ? 'Fullscreen and capture' : 'Enter fullscreen';
     fullscreenButton.setAttribute('aria-pressed', String(active || browserMode));
-    fullscreenButton.disabled = fullscreenPending || browserMode || (!active && !supported);
+    fullscreenButton.disabled = fullscreenPending || fullscreenEntry !== null || cancelledEntryRequest !== 0 || browserMode || (!active && !supported);
     fullscreenHelp.textContent = fullscreenError || (browserMode
-      ? 'Browser fullscreen is controlled by F11 or your browser menu.'
+      ? `Browser fullscreen is controlled by ${browserExitHelp}.`
       : !supported && !active ? 'Fullscreen is unavailable here. Try your browser’s fullscreen option on desktop.'
-      : 'Fill your screen with the game. F11 is the separate browser shortcut on desktop.');
+    : `During a match, enter fullscreen and capture in one press; a refused capture can be retried on the game. ${f11Available ? 'F11 is a separate browser shortcut.' : 'Browser fullscreen uses browser controls.'}`);
     const quickButton = $('btn-fullscreen');
     if (quickButton instanceof HTMLButtonElement) {
-      quickButton.textContent = active ? '⛶ Exit fullscreen' : browserMode ? 'F11 to exit fullscreen' : '⛶ Fullscreen';
+      quickButton.textContent = active ? '⛶ Exit fullscreen' : browserMode ? `Use ${browserExitHelp} to exit`
+        : playing ? '⛶ Fullscreen and capture' : '⛶ Fullscreen';
       quickButton.disabled = fullscreenButton.disabled;
       quickButton.setAttribute('aria-pressed', String(active || browserMode));
     }
+    refreshPointerPrompt();
   }
-  async function toggleFullscreen() {
+  function refreshPointerPrompt(): void {
+    const prompt = $('pointer-prompt');
+    const browserMode = !document.fullscreenElement && Boolean(browserFullscreen?.matches);
+    prompt.hidden = !playing || dialog.open || (confirmedLock && !browserMode && !document.fullscreenElement);
+    if (prompt.hidden) return;
+    prompt.textContent = !pageFocused || document.hidden
+      ? 'Mouse free — refocus the game; the match continues'
+      : browserMode
+      ? `Use ${browserExitHelp} to leave fullscreen · ${confirmedLock ? 'Esc releases mouse' : 'Click game to capture mouse'} · Esc toggles menu when free`
+      : document.fullscreenElement
+      ? `${confirmedLock ? '' : 'Mouse free — click game to capture · '}Esc: leave fullscreen → release mouse → toggle menu · Your browser may combine the first two steps`
+      : 'Mouse free — click game to capture · Esc for menu · Keyboard play continues; the match continues';
+    if (captureError && pageFocused && !document.hidden) prompt.textContent = `${captureError} · ${prompt.textContent}`;
+  }
+  function toggleFullscreen(event: Event): void {
     if (fullscreenButton.disabled) return;
-    capturing = null; fullscreenError = ''; fullscreenPending = true;
-    refresh(); refreshFullscreen();
+    capturing = null; fullscreenError = '';
+    const next = !document.fullscreenElement;
+    const pointerType = event instanceof MouseEvent && event.detail === 0 ? null
+      : fullscreenPointerType ?? (event instanceof PointerEvent ? event.pointerType : null);
+    const byTouch = pointerType === 'touch' || pointerType === 'pen';
+    fullscreenPointerType = null;
+    const wantsCapture = next && playing && !byTouch;
+    if (next && playing) captureError = '';
+    if (next && playing) {
+      transitionFocusGrace = true;
+      const grace = ++focusGraceToken;
+      browser.setTimeout(() => {
+        if (grace !== focusGraceToken) return;
+        transitionFocusGrace = false;
+        if (document.hidden || document.hasFocus?.() === false) losePageFocus();
+        else refreshPause();
+      }, 1200);
+    }
+    const canvas = document.querySelector('#ember-root canvas');
+    const fromMenu = dialog.open;
+    if (wantsCapture) {
+      // The modal must be gone and the canvas focused before requesting lock.
+      // Both requests run in this click; fullscreen consumes its activation.
+      if (dialog.open) closeMenu();
+      if (canvas instanceof HTMLCanvasElement) canvas.focus({ preventScroll: true });
+    } else if (next && playing && dialog.open) closeMenu();
+    const request = beginFullscreen(next);
+    if (next && playing) {
+      const capturePossible = wantsCapture && canvas instanceof HTMLCanvasElement
+        && typeof canvas.requestPointerLock === 'function' && !document.pointerLockElement;
+      const attempt = capturePossible ? ++lockAttempt : lockAttempt;
+      fullscreenEntry = { request, lockAttempt: attempt, captureDone: !capturePossible, fullscreenDone: false, fromMenu };
+      entryClickUntil = browser.performance.now() + ENTRY_DOUBLE_CLICK_MS;
+      if (capturePossible) {
+        pendingLock = true; confirmedLock = false; browser.__emberPointerLockOwned = false;
+        const refused = (): void => {
+          if (!pendingLock || attempt !== lockAttempt) return;
+          pendingLock = false;
+          captureError = 'Mouse capture was refused — click game to try again';
+          if (fullscreenEntry?.request === request) fullscreenEntry.captureDone = true;
+          finishFullscreenEntry(); refreshPointerPrompt();
+        };
+        browser.setTimeout(refused, 2000);
+        try { canvas.requestPointerLock()?.catch?.(refused); }
+        catch { refused(); }
+      }
+    }
+    refresh();
     try {
-      // Fullscreen the page so the lobby, HUD and settings remain available.
-      // Only this click requests fullscreen; it never resumes game input.
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
+      const result = next ? document.documentElement.requestFullscreen() : document.exitFullscreen();
+      void result.then(() => {
+        if (next && document.fullscreenElement && fullscreenEntry?.request === request) {
+          fullscreenEntry.fullscreenDone = true; finishFullscreenEntry();
+        }
+        if (cancelledEntryRequest === request && document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        } else if (cancelledEntryRequest === request) {
+          cancelledEntryRequest = 0;
+        }
+        refreshFullscreen();
+      }).catch(() => {
+        if (!document.fullscreenElement) refuseFullscreen(request);
+      });
     } catch {
-      fullscreenError = 'Fullscreen was refused by the browser. Try again, or use F11 on desktop.';
-    } finally { fullscreenPending = false; refreshFullscreen(); }
+      refuseFullscreen(request);
+    }
   }
   fullscreenButton.addEventListener('click', toggleFullscreen);
   $('btn-fullscreen')?.addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', () => {
-    fullscreenError = ''; refreshFullscreen();
+    if (fullscreenPending && fullscreenExpected === Boolean(document.fullscreenElement)) {
+      fullscreenPending = false; fullscreenExpected = null;
+    }
+    if (fullscreenEntry && document.fullscreenElement) {
+      fullscreenEntry.fullscreenDone = true; finishFullscreenEntry();
+    }
+    if (cancelledEntryRequest && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else if (cancelledEntryRequest && !document.fullscreenElement) {
+      cancelledEntryRequest = 0;
+    }
+    if (!cancelledEntryRequest) fullscreenError = '';
+    refreshFullscreen();
     // Keep the modal above a newly fullscreen element in the top layer.
     if (dialog.open) {
       const focused = document.activeElement;
@@ -273,11 +447,10 @@ export const settings = (function (root: ArenaWindow | null) {
       button.setAttribute('aria-label', `Change ${action.label}: ${labels}`);
       button.title = labels;
     }
-    resumeButton.textContent = playing ? 'Resume game' : 'Done';
+    resumeButton.textContent = playing ? 'Resume — mouse stays free' : 'Done';
     $('binding-cancel').hidden = !capturing;
-    resumeButton.disabled = playing && !document.querySelector('#ember-root canvas');
     $('settings-notice').textContent = playing
-      ? 'Your controls are paused. The multiplayer match is still running and other players can hit you.'
+      ? 'Your controls are paused. The multiplayer match continues; other players can hit you. Resume returns with the mouse free.'
       : 'Set up before joining. In multiplayer, opening this menu does not pause the match.';
   }
   for (const action of ACTIONS) {
@@ -292,13 +465,17 @@ export const settings = (function (root: ArenaWindow | null) {
     buttons.set(action.id, button); row.append(label, button); $('binding-grid').append(row);
   }
   function openMenu(message = ''): void {
-    publish(true); pendingLock = false; capturing = null;
+    endCaptureAttempt(true);
+    endFocusGrace();
+    capturing = null; captureMouseDown = false;
+    browser.__emberCaptureClickHeld = false;
     if (!dialog.open) {
       previousFocus = document.activeElement;
       dialog.showModal();
     }
-    if (document.pointerLockElement) document.exitPointerLock();
-    refresh(); refreshFullscreen(); announce(message || initialNote || (playing ? 'Changes apply immediately. Choose Resume game when ready.' : 'Changes apply immediately. Choose Done when ready.'));
+    refreshPause();
+    releasePointer();
+    refresh(); refreshFullscreen(); announce(message || initialNote || (playing ? 'Changes apply immediately. Resume returns with the mouse free.' : 'Changes apply immediately. Choose Done when ready.'));
     initialNote = '';
   }
   function closeMenu(): void {
@@ -307,22 +484,15 @@ export const settings = (function (root: ArenaWindow | null) {
     closeGuard = true;
     browser.requestAnimationFrame(() => { closeGuard = false; });
     if (dialog.open) dialog.close();
+    refreshPause();
+    if (playing && pageFocused && !document.hidden) {
+      const canvas = document.querySelector('#ember-root canvas');
+      if (canvas instanceof HTMLCanvasElement) canvas.focus({ preventScroll: true });
+    } else if (!playing && previousFocus instanceof HTMLElement) previousFocus.focus();
+    refreshPointerPrompt();
   }
   function resume(): void {
-    // Only this explicit button requests pointer lock. No unlock, focus or
-    // settings-change handler may silently recapture the pointer.
-    if (!playing) {
-      publish(true); closeMenu(); if (previousFocus instanceof HTMLElement) previousFocus.focus(); return;
-    }
-    const canvas = document.querySelector('#ember-root canvas');
-    if (!(canvas instanceof HTMLCanvasElement)) { announce('The game is still preparing. Try Resume when it is ready.'); return; }
-    if (!canvas.requestPointerLock) { announce('This browser cannot capture the mouse. Use a browser with Pointer Lock support.'); return; }
-    publish(false); pendingLock = true; closeMenu();
-    canvas.focus();
-    try {
-      const request = canvas.requestPointerLock();
-      request?.catch?.(() => openMenu('Mouse capture was refused. Click Resume game to try again.'));
-    } catch { openMenu('Mouse capture was refused. Click Resume game to try again.'); }
+    closeMenu();
   }
   function acceptBinding(code: string): void {
     try {
@@ -336,24 +506,88 @@ export const settings = (function (root: ArenaWindow | null) {
   function inputEvent(event: KeyboardEvent | PointerEvent): void {
     const code = physicalCode(event), down = event.type === 'keydown' || event.type === 'pointerdown';
     const up = event.type === 'keyup' || event.type === 'pointerup' || event.type === 'pointercancel';
+    if (event instanceof PointerEvent && event.type === 'pointerdown'
+      && event.target instanceof Element
+      && event.target.closest('#settings-fullscreen, #btn-fullscreen')) fullscreenPointerType = event.pointerType;
+    if (event instanceof KeyboardEvent && code === 'Escape'
+      && (event.isComposing || (event.target instanceof HTMLInputElement && !capturing
+        && ['text', 'password', 'search', 'email', 'url'].includes(event.target.type)))) {
+      if (up) escapeDown = false;
+      return;
+    }
     if (down) held.add(code);
     if (up) held.delete(code);
+    if (event instanceof KeyboardEvent && code === 'Escape' && up) escapeDown = false;
     if (blockedUntilRelease.has(code)) {
-      if (up) blockedUntilRelease.delete(code);
-      stop(event); return;
+      if (up) { blockedUntilRelease.delete(code); stop(event); return; }
+      if (event instanceof KeyboardEvent && event.repeat) { stop(event); return; }
+      blockedUntilRelease.delete(code);
     }
     if (up && event instanceof PointerEvent && ignoredMouseGesture === event.button) {
       const button = event.button;
       browser.setTimeout(() => { if (ignoredMouseGesture === button) ignoredMouseGesture = null; }, 0);
     }
-    if (closeGuard) { stop(event); return; }
+    if (event instanceof PointerEvent && up && event.button === 0 && captureMouseDown) {
+      captureMouseDown = false; browser.__emberCaptureClickHeld = false;
+      stop(event); return;
+    }
+    if (closeGuard && !fullscreenEntry) { stop(event); return; }
     if (event instanceof KeyboardEvent && event.type === 'keydown' && event.code === 'Escape') {
-      if (dialog.open) {
-        if (capturing) { capturing = null; refresh(); announce('Binding unchanged.'); }
-        else announce(playing ? 'Choose Resume game to continue.' : 'Choose Done to close settings.');
-        stop(event); return;
+      stop(event);
+      if (event.repeat || escapeDown) return;
+      escapeDown = true;
+      if (capturing && dialog.open) { capturing = null; refresh(); announce('Binding unchanged.'); return; }
+      if (fullscreenEntry) { cancelFullscreenEntry(fullscreenEntry.fromMenu); return; }
+      if (fullscreenPending) return;
+      if (!document.fullscreenElement && browserFullscreen?.matches) {
+        if (document.pointerLockElement) releasePointer();
+        else if (dialog.open) closeMenu();
+        else if (playing) openMenu();
+        refreshPointerPrompt(); return;
       }
-      if (playing) { openMenu(); stop(event); return; }
+      if (document.fullscreenElement) {
+        const request = beginFullscreen(false);
+        try { document.exitFullscreen().catch(() => refuseFullscreen(request)); }
+        catch { refuseFullscreen(request); }
+        return;
+      }
+      if (document.pointerLockElement) { releasePointer(); return; }
+      if (dialog.open) closeMenu(); else if (playing) openMenu();
+      return;
+    }
+    if (event instanceof PointerEvent && event.type === 'pointerdown' && captureMouseDown) {
+      // An up lost outside the page must not suppress the next real click.
+      captureMouseDown = false; browser.__emberCaptureClickHeld = false; ignoredMouseGesture = null;
+    }
+    if (event instanceof PointerEvent && event.type === 'pointerdown' && event.button === 0
+      && event.pointerType === 'mouse' && event.target instanceof HTMLCanvasElement
+      && playing && !paused && (pendingLock || (confirmedLock && document.pointerLockElement === event.target))
+      && browser.performance.now() < entryClickUntil) {
+      // The second press of a double-click can land on the newly locked canvas.
+      captureMouseDown = true; ignoredMouseGesture = 0; browser.__emberCaptureClickHeld = true;
+      stop(event); return;
+    }
+    if (event instanceof PointerEvent && event.type === 'pointerdown' && event.pointerType === 'mouse'
+      && event.button === 0 && playing && !paused && !pendingLock && !document.pointerLockElement
+      && event.target instanceof HTMLCanvasElement) {
+      pendingLock = true; confirmedLock = false; captureMouseDown = true; ignoredMouseGesture = 0;
+      const attempt = ++lockAttempt;
+      browser.__emberCaptureClickHeld = true; browser.__emberPointerLockOwned = false; captureError = '';
+      refreshPointerPrompt();
+      event.target.focus({ preventScroll: true });
+      stop(event);
+      const refused = (): void => {
+        if (attempt !== lockAttempt || !pendingLock) return;
+        pendingLock = false;
+        captureError = 'Mouse capture was refused — click game to try again';
+        refreshPointerPrompt();
+      };
+      browser.setTimeout(refused, 2000);
+      try {
+        const request = event.target.requestPointerLock();
+        request?.catch?.(refused);
+      } catch { refused(); }
+      return;
     }
     if (dialog.open) {
       const menuAction = event.target instanceof Element ? event.target.closest('#binding-cancel, #settings-resume, #settings-reset, #settings-fullscreen') : null;
@@ -376,7 +610,8 @@ export const settings = (function (root: ArenaWindow | null) {
     if (event instanceof KeyboardEvent || event instanceof PointerEvent) inputEvent(event);
   }, true);
   for (const type of ['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel']) browser.addEventListener(type, event => {
-    if (dialog.open || closeGuard) stop(event, closeGuard || !(event.target instanceof Node && dialog.contains(event.target)));
+    if (dialog.open || closeGuard || (event instanceof MouseEvent && ignoredMouseGesture === event.button))
+      stop(event, closeGuard || !(event.target instanceof Node && dialog.contains(event.target)));
   }, { capture: true, passive: false });
   for (const type of ['click', 'auxclick']) browser.addEventListener(type, event => {
     if ((event instanceof MouseEvent && ignoredMouseGesture === event.button) || closeGuard) stop(event);
@@ -384,7 +619,13 @@ export const settings = (function (root: ArenaWindow | null) {
   browser.addEventListener('contextmenu', event => {
     if (dialog.open || document.pointerLockElement) stop(event);
   }, true);
-  dialog.addEventListener('cancel', event => { event.preventDefault(); capturing = null; refresh(); });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (document.activeElement instanceof HTMLInputElement
+      && ['text', 'password', 'search', 'email', 'url'].includes(document.activeElement.type)) return;
+    if (capturing) { capturing = null; refresh(); announce('Binding unchanged.'); }
+    else if (!escapeDown && !document.fullscreenElement && !document.pointerLockElement) closeMenu();
+  });
   slider.addEventListener('input', () => {
     const value = Number(slider.value);
     if (!Number.isFinite(value)) return;
@@ -398,23 +639,71 @@ export const settings = (function (root: ArenaWindow | null) {
   resumeButton.addEventListener('click', resume);
   for (const id of ['btn-settings', 'btn-game-settings']) $(id)?.addEventListener('click', () => openMenu());
   document.addEventListener('pointerlockchange', () => {
-    if (!playing) return;
-    if (document.pointerLockElement && !dialog.open) { pendingLock = false; publish(false); }
-    else if (!document.pointerLockElement && !pendingLock) openMenu();
+    const locked = document.pointerLockElement;
+    const canvas = document.querySelector('#ember-root canvas');
+    if (locked && (locked !== canvas || !playing || paused || dialog.open || !pageFocused
+      || (document.hidden && !transitionFocusGrace)
+      || (!pendingLock && !confirmedLock))) {
+      endCaptureAttempt(true); releasePointer();
+    } else if (locked) {
+      pendingLock = false; confirmedLock = true; browser.__emberPointerLockOwned = true; captureError = '';
+      if (fullscreenEntry) fullscreenEntry.captureDone = true;
+      finishFullscreenEntry();
+    } else {
+      confirmedLock = false; browser.__emberPointerLockOwned = false;
+      if (!pendingLock) entryClickUntil = 0;
+    }
+    refreshPointerPrompt();
   });
   document.addEventListener('pointerlockerror', () => {
-    if (playing) openMenu('Mouse capture was refused. Click Resume game to try again.');
+    if (pendingLock) {
+      if (playing && !paused) captureError = 'Mouse capture was refused — click game to try again';
+      pendingLock = false; confirmedLock = false;
+      if (fullscreenEntry) fullscreenEntry.captureDone = true;
+      finishFullscreenEntry();
+    }
+    refreshPointerPrompt();
   });
-  browser.addEventListener('blur', () => { held.clear(); if (playing) openMenu('Game controls are paused while this window is inactive.'); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && playing) openMenu('Game controls are paused while this page is hidden.'); });
+  function losePageFocus(): void {
+    pageFocused = false; escapeDown = false;
+    for (const code of held) blockedUntilRelease.add(code);
+    held.clear();
+    endCaptureAttempt(true); endFocusGrace();
+    captureMouseDown = false; browser.__emberCaptureClickHeld = false; refreshPause();
+    releasePointer();
+    refreshPointerPrompt();
+  }
+  function checkTransitionFocus(): void {
+    // A browser may briefly blur or hide its page during its own transition.
+    // The bounded grace rechecks the reported focus once the transition settles.
+    if (!transitionFocusGrace) losePageFocus();
+  }
+  browser.addEventListener('blur', () => {
+    checkTransitionFocus();
+  });
+  browser.addEventListener('focus', () => {
+    pageFocused = true; escapeDown = false; held.clear();
+    refreshPause(); refreshPointerPrompt();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && transitionFocusGrace) return;
+    if (document.hidden) { losePageFocus(); return; }
+    if (document.hasFocus?.() !== false) pageFocused = true;
+    escapeDown = false;
+    held.clear();
+    refreshPause(); refreshPointerPrompt();
+  });
   new MutationObserver(() => { if (dialog.open) refresh(); }).observe($('ember-root'), { childList: true });
   browser.emberArenaSettingsUI = Object.freeze({
     open: () => openMenu(),
     setPlaying(value: boolean) {
       playing = Boolean(value);
+      if (!playing) { endCaptureAttempt(true); endFocusGrace(); }
       document.documentElement.classList.toggle('arena-playing', playing);
-      if (playing) openMenu('Choose Resume game to capture your mouse.');
-      else { publish(true); pendingLock = false; closeMenu(); }
+      escapeDown = false;
+      if (playing) openMenu('Resume returns with the mouse free; click the game to capture.');
+      else { closeMenu(); releasePointer(); }
+      refreshPause(); refreshPointerPrompt();
       refresh();
     },
   });
