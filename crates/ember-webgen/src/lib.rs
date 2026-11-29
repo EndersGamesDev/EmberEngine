@@ -157,6 +157,10 @@ const V22_ENVIRONMENT_BROWSER_TEMPLATE: &str =
     include_str!("../../../tools/v22/browser-environment.browser.ts.j2");
 const V22_ENVIRONMENT_TEST_TEMPLATE: &str =
     include_str!("../../../tools/v22/browser-environment.test.mts.j2");
+const V23_GRIPS_TEMPLATE: &str = include_str!("../../../tools/v23/browser-grips.cts.j2");
+const V23_GRIPS_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/v23/browser-grips.browser.ts.j2");
+const V23_GRIPS_TEST_TEMPLATE: &str = include_str!("../../../tools/v23/browser-grips.test.mts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -179,7 +183,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 97] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 100] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1261,6 +1265,31 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 97] = [
         source_path: "tools/v22/browser-environment.test.mts.j2",
         output_path: "node-ts/tools/v22/browser-environment.test.mts",
         source: V22_ENVIRONMENT_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips",
+        source_path: "tools/v23/browser-grips.cts.j2",
+        output_path: "node-ts/tools/v23/browser-grips.cts",
+        source: V23_GRIPS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips-browser",
+        source_path: "tools/v23/browser-grips.browser.ts.j2",
+        output_path: "ts/tools/v23/browser-grips.browser.ts",
+        source: V23_GRIPS_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips-test",
+        source_path: "tools/v23/browser-grips.test.mts.j2",
+        output_path: "node-ts/tools/v23/browser-grips.test.mts",
+        source: V23_GRIPS_TEST_TEMPLATE,
         imports: &[],
     },
 ];

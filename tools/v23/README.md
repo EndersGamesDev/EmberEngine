@@ -1,6 +1,6 @@
 # Weapon-grip visual checks
 
-`browser-grips.cjs` captures the real Arena WASM client and embedded assets in headless Chromium. It uses fixed, rendering-only protocol fixtures; it does not connect to a game server, authenticate, inject input, or open a visible window.
+The emitted `target/web-generated/node-js/tools/v23/browser-grips.cjs` captures the real Arena WASM client and embedded assets in headless Chromium. Render and compile the checked templates first with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh`. It uses fixed, rendering-only protocol fixtures; it does not connect to a game server, authenticate, inject input, or open a visible window.
 
 ## Rebuild the assets
 
@@ -21,7 +21,7 @@ Build the Arena WASM client and run the repository's `wasm-bindgen` step first. 
 ```powershell
 $env:EMBER_QA_PLAYWRIGHT = 'C:/path/to/node_modules/playwright'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/grip-before'
-node tools/v23/browser-grips.cjs
+node target/web-generated/node-js/tools/v23/browser-grips.cjs
 ```
 
 The default browser is installed Microsoft Edge. Set `EMBER_QA_BROWSER` to a Chromium executable if needed. The existing `web/pkg/arena.js` and `web/pkg/arena_bg.wasm` are served only on an ephemeral loopback HTTP port. Use `EMBER_QA_WEB_ROOT` to select another checkout's `web` directory without copying artifacts.
@@ -33,7 +33,7 @@ For a quick subset:
 ```powershell
 $env:EMBER_QA_WEAPONS = '1,3,7'
 $env:EMBER_QA_VIEWS = 'first-person,side'
-node tools/v23/browser-grips.cjs
+node target/web-generated/node-js/tools/v23/browser-grips.cjs
 ```
 
 Additional opt-in views are `aim-down` (remote side view at −0.9 radians) and `shield`. Shield views capture only weapon 1, even if other IDs were selected. For example, select `EMBER_QA_WEAPONS='1'` and `EMBER_QA_VIEWS='aim-down,shield'` for two focused captures. Defaults remain the original 35 views. ADS and first-person shield raising depend on local input, not the received player state: they are deliberately not faked through this network fixture. Requesting `first-person-shield` fails explicitly; use the existing native `EMBER_SCRIPT` workflow for that coverage.
