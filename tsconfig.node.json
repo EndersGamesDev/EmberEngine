@@ -8,5 +8,10 @@
     "rootDir": "target/web-generated/node-ts",
     "outDir": "target/web-generated/node-js"
   },
-  "include": ["target/web-generated/node-ts/**/*.mts", "target/web-generated/node-ts/**/*.cts"]
+  "include": ["target/web-generated/node-ts/**/*.mts", "target/web-generated/node-ts/**/*.cts"],
+  "exclude": [
+    "target/web-generated/node-ts/tools/v28/browser-controls.cts",
+    "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
+    "target/web-generated/node-ts/tools/v29/browser-parkour.cts"
+  ]
 }

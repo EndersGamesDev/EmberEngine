@@ -84,6 +84,23 @@ const V30_RELEASE_SCOPE_TEMPLATE: &str = include_str!("../../../tools/v30/releas
 const V30_RELEASE_SCOPE_TEST_TEMPLATE: &str =
     include_str!("../../../tools/v30/release-scope.test.cts.j2");
 const V30_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v30/settings.test.cts.j2");
+const ARENA_WIRE_NUMBER_VIEW_TEMPLATE: &str =
+    include_str!("../../../tools/arena-wire-number-view.cts.j2");
+const V29_RELEASE_BOOK_TEMPLATE: &str = include_str!("../../../tools/v29/release-book.cts.j2");
+const V29_RELEASE_BOOK_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v29/release-book.test.cts.j2");
+const V28_BROWSER_CONTROLS_TEMPLATE: &str =
+    include_str!("../../../tools/v28/browser-controls.cts.j2");
+const V28_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v28/public-release.cts.j2");
+const V28_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v28/settings.test.cts.j2");
+const V29_BROWSER_HARBOR_TEMPLATE: &str = include_str!("../../../tools/v29/browser-harbor.cts.j2");
+const V29_BROWSER_PARKOUR_TEMPLATE: &str =
+    include_str!("../../../tools/v29/browser-parkour.cts.j2");
+const V29_NETWORK_PARKOUR_TEMPLATE: &str =
+    include_str!("../../../tools/v29/network-parkour.cts.j2");
+const V29_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v29/public-release.cts.j2");
+const V29_PUBLISH_ARENA_TEMPLATE: &str = include_str!("../../../tools/v29/publish-arena.cts.j2");
+const V29_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v29/settings.test.cts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -106,7 +123,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 47] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 59] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -649,6 +666,161 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 47] = [
             specifier: "../../ember-julibrot-app.js",
             names: &["PageSavedViewWire", "PageFactsWire"],
         }],
+    },
+    BehaviourTemplate {
+        name: "v29-release-book",
+        source_path: "tools/v29/release-book.cts.j2",
+        output_path: "node-ts/tools/v29/release-book.cts",
+        source: V29_RELEASE_BOOK_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook", "HostEntry", "Mirror"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v29-release-book-test",
+        source_path: "tools/v29/release-book.test.cts.j2",
+        output_path: "node-ts/tools/v29/release-book.test.cts",
+        source: V29_RELEASE_BOOK_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook", "HostEntry", "Mirror"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "arena-wire-number-view",
+        source_path: "tools/arena-wire-number-view.cts.j2",
+        output_path: "node-ts/tools/arena-wire-number-view.cts",
+        source: ARENA_WIRE_NUMBER_VIEW_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v28-browser-controls",
+        source_path: "tools/v28/browser-controls.cts.j2",
+        output_path: "node-ts/tools/v28/browser-controls.cts",
+        source: V28_BROWSER_CONTROLS_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "S2COutput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v28-public-release",
+        source_path: "tools/v28/public-release.cts.j2",
+        output_path: "node-ts/tools/v28/public-release.cts",
+        source: V28_PUBLIC_RELEASE_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["GameCatalog", "HostBook"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v28-settings-test",
+        source_path: "tools/v28/settings.test.cts.j2",
+        output_path: "node-ts/tools/v28/settings.test.cts",
+        source: V28_SETTINGS_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v29-browser-harbor",
+        source_path: "tools/v29/browser-harbor.cts.j2",
+        output_path: "node-ts/tools/v29/browser-harbor.cts",
+        source: V29_BROWSER_HARBOR_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "arena",
+                specifier: "../../../ts/arena.js",
+                names: &["OnlineConfigInput"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v29-browser-parkour",
+        source_path: "tools/v29/browser-parkour.cts.j2",
+        output_path: "node-ts/tools/v29/browser-parkour.cts",
+        source: V29_BROWSER_PARKOUR_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "S2COutput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v29-network-parkour",
+        source_path: "tools/v29/network-parkour.cts.j2",
+        output_path: "node-ts/tools/v29/network-parkour.cts",
+        source: V29_NETWORK_PARKOUR_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["C2SInput", "PStateOutput", "S2COutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v29-public-release",
+        source_path: "tools/v29/public-release.cts.j2",
+        output_path: "node-ts/tools/v29/public-release.cts",
+        source: V29_PUBLIC_RELEASE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v29-publish-arena",
+        source_path: "tools/v29/publish-arena.cts.j2",
+        output_path: "node-ts/tools/v29/publish-arena.cts",
+        source: V29_PUBLISH_ARENA_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v29-settings-test",
+        source_path: "tools/v29/settings.test.cts.j2",
+        output_path: "node-ts/tools/v29/settings.test.cts",
+        source: V29_SETTINGS_TEST_TEMPLATE,
+        imports: &[],
     },
 ];
 

@@ -12,12 +12,12 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT"
 
 echo "== exact pinned projects and package metadata =="
-if "$PY" - package.json package-lock.json tsconfig.web.json tsconfig.worker.json tsconfig.node.json <<'PY'
+if "$PY" - package.json package-lock.json tsconfig.web.json tsconfig.worker.json tsconfig.node.json tsconfig.node-browser.json <<'PY'
 import json
 import pathlib
 import sys
 
-package, lock, web, worker, node = [
+package, lock, web, worker, node, node_browser = [
     json.loads(pathlib.Path(path).read_text(encoding="utf-8")) for path in sys.argv[1:]
 ]
 expected_web = {
@@ -76,8 +76,23 @@ expected_node = {
         "target/web-generated/node-ts/**/*.mts",
         "target/web-generated/node-ts/**/*.cts",
     ],
+    "exclude": [
+        "target/web-generated/node-ts/tools/v28/browser-controls.cts",
+        "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
+        "target/web-generated/node-ts/tools/v29/browser-parkour.cts",
+    ],
 }
-if web != expected_web or worker != expected_worker or node != expected_node:
+expected_node_browser = {
+    "extends": "./tsconfig.node.json",
+    "compilerOptions": {"lib": ["ES2022", "DOM", "DOM.Iterable"]},
+    "include": [
+        "target/web-generated/node-ts/tools/v28/browser-controls.cts",
+        "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
+        "target/web-generated/node-ts/tools/v29/browser-parkour.cts",
+    ],
+    "exclude": [],
+}
+if web != expected_web or worker != expected_worker or node != expected_node or node_browser != expected_node_browser:
     raise SystemExit(1)
 if package.get("packageManager") != "npm@11.19.0":
     raise SystemExit(1)
@@ -101,7 +116,7 @@ if packages.get("node_modules/@types/node", {}).get("version") != "24.13.4":
     raise SystemExit(1)
 PY
 then
-    ok "package metadata and all three TypeScript projects are exact"
+    ok "package metadata and all four TypeScript projects are exact"
 else
     bad "package metadata or a TypeScript project differs from the pinned contract"
 fi
@@ -138,6 +153,17 @@ converted_javascript=(
     web/games/end-game/v12/castle-ui.js
     web/games/end-game/v12/quality.js
     web/games/end-game/v12/voice-lines.js
+    tools/v29/release-book.cjs
+    tools/v29/release-book.test.cjs
+    tools/v28/browser-controls.cjs
+    tools/v28/public-release.cjs
+    tools/v28/settings.test.cjs
+    tools/v29/browser-harbor.cjs
+    tools/v29/browser-parkour.cjs
+    tools/v29/network-parkour.cjs
+    tools/v29/public-release.cjs
+    tools/v29/publish-arena.cjs
+    tools/v29/settings.test.cjs
     tools/v30/browser-killshot.cjs
     tools/v30/browser-supplies.cjs
     tools/v30/network-killshot.cjs
@@ -1056,6 +1082,25 @@ echo "== emitted browser modules and explicit Node suites =="
 mapped_tsc -p tsconfig.web.json
 mapped_tsc -p tsconfig.worker.json
 mapped_tsc -p tsconfig.node.json
+mapped_tsc -p tsconfig.node-browser.json
+emitted_legacy_tools=(
+    target/web-generated/node-js/tools/v28/browser-controls.cjs
+    target/web-generated/node-js/tools/v28/public-release.cjs
+    target/web-generated/node-js/tools/v28/settings.test.cjs
+    target/web-generated/node-js/tools/v29/browser-harbor.cjs
+    target/web-generated/node-js/tools/v29/browser-parkour.cjs
+    target/web-generated/node-js/tools/v29/network-parkour.cjs
+    target/web-generated/node-js/tools/v29/public-release.cjs
+    target/web-generated/node-js/tools/v29/publish-arena.cjs
+    target/web-generated/node-js/tools/v29/release-book.cjs
+    target/web-generated/node-js/tools/v29/release-book.test.cjs
+    target/web-generated/node-js/tools/v29/settings.test.cjs
+)
+for tool in "${emitted_legacy_tools[@]}"; do
+    [ -f "$tool" ] || bad "the emitted legacy tool is missing: $tool"
+    node --check "$tool" || bad "the emitted legacy tool has invalid syntax: $tool"
+done
+ok "all eleven emitted Arena legacy tools pass Node syntax checks"
 node target/web-generated/node-js/deploy/tests/fixtures/julibrot-main-boot.mjs \
     target/web-generated/js/labs/julibrot/main.js web/labs/julibrot/index.html
 ok "emitted Julibrot control page binds every control through its first frame"
@@ -1133,15 +1178,25 @@ node_suites=(
     target/web-generated/node-js/tools/end-game/guard.test.mjs
     target/web-generated/node-js/tools/end-game/quality.test.mjs
     target/web-generated/node-js/tools/end-game/main-boot.test.mjs
+    target/web-generated/node-js/tools/v29/release-book.test.cjs
     target/web-generated/node-js/tools/v30/release-book.test.cjs
     target/web-generated/node-js/tools/v30/release-scope.test.cjs
-    target/web-generated/node-js/tools/v30/settings.test.cjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
-node --experimental-vm-modules --test "${node_suites[@]}"
-ok "all sixteen explicit emitted Node suites pass"
+node --test "${node_suites[@]}"
+ok "all explicit emitted Node suites pass"
+vm_node_suites=(
+    target/web-generated/node-js/tools/v28/settings.test.cjs
+    target/web-generated/node-js/tools/v29/settings.test.cjs
+    target/web-generated/node-js/tools/v30/settings.test.cjs
+)
+for suite in "${vm_node_suites[@]}"; do
+    [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
+done
+node --experimental-vm-modules --test "${vm_node_suites[@]}"
+ok "all three emitted Arena settings suites pass"
 node --experimental-vm-modules tools/v31/settings.test.cjs
 ok "emitted Arena settings and startup regression checks pass"
 

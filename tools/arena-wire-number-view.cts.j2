@@ -1,0 +1,10 @@
+// Historical protocol-21/22 tools use JSON.parse and JSON.stringify on the wire.
+// Their locally narrowed packet aliases cover only fields those tools read or
+// write; current arena-core protocol-24 unions are a shared-field drift check,
+// not a claim that either frozen protocol has the whole live shape.
+// Rust's exact u64 fields span 0..=18,446,744,073,709,551,615, while a JS
+// number is exact only through 9,007,199,254,740,991. This view preserves
+// those tools' existing number runtime; it does not promise exact large seeds
+// or projectile IDs. The generated boundary types remain the Rust contract.
+export type JsonNumberView<T> = T extends bigint ? number
+  : T extends object ? { [K in keyof T]: JsonNumberView<T[K]> } : T;

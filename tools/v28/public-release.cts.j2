@@ -1,46 +1,48 @@
 // Read-only public release proof; run after the scoped v28 UI publisher.
 // Compares deployed bytes to local built artifacts, including frozen v27.
 'use strict';
-const fs = require('node:fs');
-const crypto = require('node:crypto');
-const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+import fs = require('node:fs');
+import crypto = require('node:crypto');
+import assert = require('node:assert/strict');
+import childprocessModule = require('node:child_process');
+const { execFileSync } = childprocessModule;
 const preservedFire = '00e097b1';
 const base = 'https://endersgamesdev.github.io/EmberEngine/';
 const started = Date.now();
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-async function get(path) {
+const sha = (bytes: Buffer | string) => crypto.createHash('sha256').update(bytes).digest('hex');
+async function get(path: string): Promise<Buffer> {
   const r = await fetch(base + path + (path.includes('?') ? '&' : '?') + 'qa=' + started);
   assert(r.ok, `${path}: HTTP ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
 }
 async function main() {
-  const book = JSON.parse(await get('server.json'));
-  const catalog = JSON.parse(await get('games.json'));
-  const version = JSON.parse(await get('version.json'));
-  assert.equal(version.commit, JSON.parse(fs.readFileSync('web/version.json')).commit);
+  const book = JSON.parse(String(await get('server.json'))) as HostBook;
+  const catalog = JSON.parse(String(await get('games.json'))) as GameCatalog;
+  // Local build stamp is assembled by deploy/deploy-pages.sh, not a Rust model.
+  const version = JSON.parse(String(await get('version.json'))) as { commit: string };
+  assert.equal(version.commit, (JSON.parse(fs.readFileSync('web/version.json', 'utf8')) as { commit: string }).commit);
   assert.equal(book.proto, 21);
-  const live = catalog.games.find(g => g.id === 'arena').versions.filter(v => v.live);
+  const live = catalog.games.find(g => g.id === 'arena')!.versions.filter(v => v.live);
   assert.equal(live.length, 1);
-  assert.equal(live[0].path, 'games/arena/v28/');
-  assert.equal(live[0].proto, 21);
+  assert.equal(live[0]!.path, 'games/arena/v28/');
+  assert.equal(live[0]!.proto, 21);
   const html = String(await get('games/arena/v28/index.html'));
   const settingsHash = sha(fs.readFileSync('web/games/arena/v28/settings.js'));
   assert.equal(html, fs.readFileSync('web/games/arena/v28/index.html', 'utf8')
     .replace('./settings.js?v=1', `./settings.js?v=${settingsHash.slice(0, 12)}`), 'v28 HTML and settings cache token');
-  const pairs = [['web/games/arena/v28/settings.js', 'games/arena/v28/settings.js']];
+  const pairs: Array<[string, string]> = [['web/games/arena/v28/settings.js', 'games/arena/v28/settings.js']];
   for (const [name, directory] of [['arena', 'games/arena/v28'],
     ['kings', 'games/kings/v1'], ['what_is_this', 'games/what-is-this/v1'],
     ['ember_lab_julibrot', 'labs/julibrot']]) {
     const local = name === 'ember_lab_julibrot' ? 'web/labs/julibrot/pkg' : 'web/pkg';
     for (const suffix of ['.js', '_bg.wasm']) pairs.push([`${local}/${name}${suffix}`, `${directory}/pkg/${name}${suffix}`]);
   }
-  const files = await Promise.all(pairs.map(async ([local, remote]) => {
+  const files: Array<{ remote: string; bytes: number; sha256: string; preserved?: boolean }> = await Promise.all(pairs.map(async ([local, remote]) => {
     const bytes = await get(remote), expected = sha(fs.readFileSync(local));
     assert.equal(sha(bytes), expected, remote);
     return { remote, bytes: bytes.length, sha256: expected };
   }));
-  const oldCatalog = JSON.parse(execFileSync('git', ['show', `${preservedFire}:games.json`]));
+  const oldCatalog = JSON.parse(String(execFileSync('git', ['show', `${preservedFire}:games.json`]))) as GameCatalog;
   assert.deepEqual(catalog.games.find(g => g.id === 'fire'), oldCatalog.games.find(g => g.id === 'fire'));
   for (const file of ['index.html', 'garage.js', 'race.js', 'style.css', 'release.json', 'pkg/fire.js', 'pkg/fire_bg.wasm']) {
     const remote = 'games/fire/v2/' + file;
@@ -51,13 +53,13 @@ async function main() {
   }
   assert.equal(sha(await get('games/arena/v27/pkg/arena_bg.wasm')),
     'ef592c9298a96a3ccda8b8f32090ab1b5b925b85df94d649c629ea951a22e71c');
-  const welcome = await new Promise((resolve, reject) => {
-    const ws = new WebSocket(book.ws);
+  const welcome = await new Promise<Extract<S2CInput, { t: 'welcome' }>>((resolve, reject) => {
+    const ws = new WebSocket(book.ws!);
     const timeout = setTimeout(() => { ws.close(); reject(new Error('Public Welcome timed out')); }, 12000);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', proto: 21, handle: 'release-readonly-check' }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', proto: 21, handle: 'release-readonly-check' } satisfies Extract<C2SInput, { t: 'hello' }>));
     ws.onmessage = event => {
       const message = JSON.parse(event.data);
-      if (message.t === 'welcome') { clearTimeout(timeout); resolve(message); ws.close(); }
+      if (message.t === 'welcome') { clearTimeout(timeout); resolve(message as Extract<S2CInput, { t: 'welcome' }>); ws.close(); }
     };
     ws.onerror = () => { clearTimeout(timeout); reject(new Error('Public socket failed')); };
   });
