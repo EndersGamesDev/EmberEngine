@@ -3,6 +3,7 @@
 import assert = require('node:assert/strict');
 import fs = require('node:fs');
 import path = require('node:path');
+import os = require('node:os');
 import cryptoModule = require('node:crypto');
 const { randomUUID } = cryptoModule;
 const url = process.argv[2];
@@ -35,7 +36,7 @@ const output = path.resolve(process.env['EMBER_QA_OUTPUT'] || 'target/parkour-ne
 const report: Report = { purpose: 'Real server, private eight-player lobbies; not a load/latency benchmark or complete route proof',
   url, proto, map: 'harbor', modes: [], phases: [], errors: [], shots: 0 };
 const peers: Peer[] = [];
-require('node:os').setPriority(0, require('node:os').constants.priority.PRIORITY_LOW);
+os.setPriority(0, os.constants.priority.PRIORITY_LOW);
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 async function until(predicate: () => unknown, label: string, timeout = 10000): Promise<void> {
   const began = Date.now();

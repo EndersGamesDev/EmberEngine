@@ -76,6 +76,11 @@ const END_GAME_QUALITY_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/quality.test.mts.j2");
 const END_GAME_MAIN_BOOT_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/main-boot.test.mts.j2");
+const V31_SHOTGUN_EVENTS_TEMPLATE: &str = include_str!("../../../tools/v31/shotgun-events.cts.j2");
+const V31_SHOTGUN_EVENTS_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v31/shotgun-events.test.cts.j2");
+const V31_NETWORK_SHOTGUN_TEMPLATE: &str =
+    include_str!("../../../tools/v31/network-shotgun.cts.j2");
 const V30_BROWSER_KILLSHOT_TEMPLATE: &str =
     include_str!("../../../tools/v30/browser-killshot.cts.j2");
 const V30_BROWSER_SUPPLIES_TEMPLATE: &str =
@@ -202,7 +207,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 112] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 115] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1418,6 +1423,39 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 112] = [
         output_path: "node-ts/tools/v24/browser-ads.test.mts",
         source: V24_ADS_TEST_TEMPLATE,
         imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v31-shotgun-events",
+        source_path: "tools/v31/shotgun-events.cts.j2",
+        output_path: "node-ts/tools/v31/shotgun-events.cts",
+        source: V31_SHOTGUN_EVENTS_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-shotgun-events-test",
+        source_path: "tools/v31/shotgun-events.test.cts.j2",
+        output_path: "node-ts/tools/v31/shotgun-events.test.cts",
+        source: V31_SHOTGUN_EVENTS_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-network-shotgun",
+        source_path: "tools/v31/network-shotgun.cts.j2",
+        output_path: "node-ts/tools/v31/network-shotgun.cts",
+        source: V31_NETWORK_SHOTGUN_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["C2SInput", "PStateOutput", "S2COutput"],
+        }],
     },
 ];
 
