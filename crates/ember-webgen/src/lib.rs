@@ -35,6 +35,12 @@ const ARENA_MAIN_TEST_TEMPLATE: &str =
     include_str!("../../../web/games/arena/v31/main.test.mts.j2");
 const LEAGUE_UI_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.ts.j2");
 const LEAGUE_UI_TEST_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.test.mts.j2");
+const JULIBROT_LAB_TEMPLATE: &str = include_str!("../../../web/labs/julibrot/lab.ts.j2");
+const JULIBROT_MAIN_TEMPLATE: &str = include_str!("../../../web/labs/julibrot/main.ts.j2");
+const JULIBROT_WORKER_TEMPLATE: &str = include_str!("../../../web/labs/julibrot/worker.ts.j2");
+const JULIBROT_DRIVE_TEMPLATE: &str = include_str!("../../../web/labs/julibrot/drive.ts.j2");
+const JULIBROT_MAIN_BOOT_TEST_TEMPLATE: &str =
+    include_str!("../../../deploy/tests/fixtures/julibrot-main-boot.mts.j2");
 const HOSTS_TEST_TEMPLATE: &str = include_str!("../../../web/hosts.test.mts.j2");
 const LOADER_TEST_TEMPLATE: &str = include_str!("../../../web/loader.test.mts.j2");
 const CHECK_HOSTS_TEMPLATE: &str = include_str!("../../../deploy/check-hosts.mts.j2");
@@ -100,7 +106,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 42] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 47] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -593,6 +599,57 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 42] = [
         source: V30_SETTINGS_TEST_TEMPLATE,
         imports: &[],
     },
+    BehaviourTemplate {
+        name: "julibrot-main-boot-test",
+        source_path: "deploy/tests/fixtures/julibrot-main-boot.mts.j2",
+        output_path: "node-ts/deploy/tests/fixtures/julibrot-main-boot.mts",
+        source: JULIBROT_MAIN_BOOT_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-julibrot-app",
+            specifier: "../../../../ts/ember-julibrot-app.js",
+            names: &["PageSavedViewWire"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "julibrot-lab",
+        source_path: "web/labs/julibrot/lab.ts.j2",
+        output_path: "ts/labs/julibrot/lab.ts",
+        source: JULIBROT_LAB_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-julibrot-app",
+            specifier: "../../ember-julibrot-app.js",
+            names: &["PageFactsWire", "PageSavedViewWire", "FrameCaptureWire"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "julibrot-main",
+        source_path: "web/labs/julibrot/main.ts.j2",
+        output_path: "ts/labs/julibrot/main.ts",
+        source: JULIBROT_MAIN_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-julibrot-app",
+            specifier: "../../ember-julibrot-app.js",
+            names: &["PageFactsWire", "PageSavedViewWire"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "julibrot-worker",
+        source_path: "web/labs/julibrot/worker.ts.j2",
+        output_path: "worker-ts/labs/julibrot/worker.ts",
+        source: JULIBROT_WORKER_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "julibrot-drive",
+        source_path: "web/labs/julibrot/drive.ts.j2",
+        output_path: "ts/labs/julibrot/drive.ts",
+        source: JULIBROT_DRIVE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-julibrot-app",
+            specifier: "../../ember-julibrot-app.js",
+            names: &["PageSavedViewWire", "PageFactsWire"],
+        }],
+    },
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -662,6 +719,8 @@ pub struct Manifest {
     pub compiler_root: String,
     /// Stable Node compiler-input root refreshed by this invocation.
     pub node_compiler_root: String,
+    /// Stable `WebWorker` compiler-input root refreshed by this invocation.
+    pub worker_compiler_root: String,
     /// Hash of every registered production template.
     pub template_source_hash: String,
     /// Sorted fields containing 64-bit integers and their declarations.
@@ -838,11 +897,14 @@ pub fn write(out: &Path, bundle: &RenderedBundle) -> WebgenResult<Manifest> {
     }
     let compiler_root = parent.join("ts");
     let node_compiler_root = parent.join("node-ts");
+    let worker_compiler_root = parent.join("worker-ts");
     remove_dir(&out.join("ts"))?;
     remove_dir(&out.join("node-ts"))?;
+    remove_dir(&out.join("worker-ts"))?;
     remove_dir(&out.join("schema"))?;
     remove_dir(&compiler_root)?;
     remove_dir(&node_compiler_root)?;
+    remove_dir(&worker_compiler_root)?;
     remove_file(&out.join("manifest.json"))?;
 
     let mut manifest_files = Vec::with_capacity(bundle.files.len());
@@ -859,6 +921,12 @@ pub fn write(out: &Path, bundle: &RenderedBundle) -> WebgenResult<Manifest> {
                     .strip_prefix("node-ts")
                     .ok()
                     .map(|compiler_relative| node_compiler_root.join(compiler_relative))
+            })
+            .or_else(|| {
+                relative
+                    .strip_prefix("worker-ts")
+                    .ok()
+                    .map(|compiler_relative| worker_compiler_root.join(compiler_relative))
             });
         let compiler_display = if let Some(fixed) = &compiler_path {
             write_file(fixed, &file.bytes)?;
@@ -878,6 +946,7 @@ pub fn write(out: &Path, bundle: &RenderedBundle) -> WebgenResult<Manifest> {
         source_root: path_string(out),
         compiler_root: path_string(&compiler_root),
         node_compiler_root: path_string(&node_compiler_root),
+        worker_compiler_root: path_string(&worker_compiler_root),
         template_source_hash: bundle.template_source_hash.clone(),
         integer_64_fields: bundle.integer_64_fields.clone(),
         files: manifest_files,
@@ -995,7 +1064,7 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 8] {
+const fn feeds() -> [Feed; 9] {
     [
         Feed {
             module: "arena",
@@ -1028,6 +1097,10 @@ const fn feeds() -> [Feed; 8] {
         Feed {
             module: "what-is-this",
             descriptions: what_is_this_boundary::report::descriptions(),
+        },
+        Feed {
+            module: "ember-julibrot-app",
+            descriptions: ember_julibrot_boundary::boundary_descriptions(),
         },
     ]
 }

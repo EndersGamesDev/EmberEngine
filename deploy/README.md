@@ -18,6 +18,8 @@ Before it copies tracked page sources, the assembler keeps wasm-bindgen declarat
 
 The assembler copies named emitted modules verbatim, stamps only modules in its adjacent stamped-module list inside the Pages tree, never rewrites the emitted tree and verifies assembled bytes against the corresponding stamped or unstamped compiler output.
 
+The Julibrot source graph contributes four emitted modules: `lab.js`, `main.js` and `drive.js` from the DOM project, and `worker.js` from the separate WebWorker project. The page bootstraps and the module cache keys are stamped with the rest of the live Julibrot tree; the worker ABI and wasm declarations are compiler inputs, not published declaration files.
+
 End Game v12 contributes the exact emitted import closure `main.js`, `dialogue.js`, `castle-audio.js`, `castle-ui.js`, `quality.js` and `voice-lines.js`; the closure check follows literal sibling specifiers and deliberately skips computed specifiers, while only `main.js` is stamp-adjusted because its checked computed loader hand-off retains `loader.js?v=1`.
 
 The source-AST gate scans every rendered production source. For wasm declarations, a named import scans every overload of those exports and the declarations they reference, while namespace, default, dynamic and re-export imports scan the whole declaration file. An unresolved referenced name can be ambient, so only an unresolved directly imported name falls back to a whole-file scan; same-file global and module augmentations are scanned even under named imports. An observable `any` is rejected in either path.

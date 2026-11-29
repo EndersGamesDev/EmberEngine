@@ -4,97 +4,171 @@
 // worker URL, the ABI probe and the frame loop. A driver running the same module runs the same
 // loop over the same boundary, so the page a person moves and the frame a script measures cannot
 // come apart.
-import { openLab } from "./lab.js?v=1";
+type LabModule = typeof import('./lab.js');
+const labPath: string = './lab.js?v=1';
+const labImported: unknown = await import(labPath);
+if (!labImported || typeof labImported !== 'object' ||
+    typeof Reflect.get(labImported, 'openLab') !== 'function') {
+  throw new Error('Julibrot lab module has no openLab export');
+}
+const { openLab } = labImported as LabModule;
 
-const STATUS = document.getElementById("status");
-const CANVAS = document.getElementById("julibrot");
-const FACTS = document.getElementById("facts-grid");
-const TARGET = document.getElementById("target");
-const RUBBER = document.getElementById("rubber");
-const MORPH = document.getElementById("morph");
-const BOXES = { a: null, b: null };
+type Facts = PageFactsWire;
+type Row = PageSavedViewWire;
+type Lab = Awaited<ReturnType<typeof openLab>>;
+type Box = 'a' | 'b';
+type NamedRow = { name: string; row: Row };
+type RowEntry = NamedRow & { key: string; builtin: boolean };
+type Drag = { pointer: number; box: boolean; x: number; y: number;
+  last: [number, number]; moved: boolean };
+// Loose JSON from wasm_entry::app_crosshair_json. Rust assembles the true arm
+// by hand with format! and returns a literal JSON object for the false arm.
+type Crosshair = { crosshair_present: false } | { crosshair_present: true;
+  crosshair_plane_px: [number, number]; crosshair_css: [number, number];
+  crosshair_on_surface: boolean; crosshair_precision_bits: number;
+  crosshair_point_f64: [number, number, number, number] };
+
+function node<T extends HTMLElement>(id: string, ctor: { new(): T }): T {
+  const found = document.getElementById(id);
+  if (!(found instanceof ctor)) throw new Error(`Julibrot ${id} is missing or has the wrong element type`);
+  return found;
+}
+const byId = (id: string): HTMLElement => node(id, HTMLElement);
+const input = (id: string): HTMLInputElement => node(id, HTMLInputElement);
+const select = (id: string): HTMLSelectElement => node(id, HTMLSelectElement);
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+function jsonRow(text: string): Row {
+  const value: unknown = JSON.parse(text);
+  if (!record(value)) throw new Error('Julibrot saved row JSON is not an object');
+  // Rust owns this producer; the native parity test checks its complete wire shape.
+  return value as Row;
+}
+function jsonFacts(text: string): Facts {
+  const value: unknown = JSON.parse(text);
+  if (!record(value)) throw new Error('Julibrot facts JSON is not an object');
+  // This checks the object boundary, while Rust's native parity test checks its fields.
+  return value as Facts;
+}
+function crosshairFromJson(text: string): Crosshair {
+  const value: unknown = JSON.parse(text);
+  const fields = record(value);
+  if (fields?.['crosshair_present'] === false) return { crosshair_present: false };
+  const numbers = (candidate: unknown, count: number): candidate is number[] =>
+    Array.isArray(candidate) && candidate.length === count &&
+    candidate.every(item => typeof item === 'number' && Number.isFinite(item));
+  if (fields?.['crosshair_present'] !== true ||
+      !numbers(fields['crosshair_plane_px'], 2) ||
+      !numbers(fields['crosshair_css'], 2) ||
+      typeof fields['crosshair_on_surface'] !== 'boolean' ||
+      typeof fields['crosshair_precision_bits'] !== 'number' ||
+      !Number.isInteger(fields['crosshair_precision_bits']) ||
+      !numbers(fields['crosshair_point_f64'], 4)) {
+    throw new Error('Julibrot crosshair JSON is malformed');
+  }
+  return fields as Crosshair;
+}
+
+const STATUS = byId("status");
+const CANVAS = node("julibrot", HTMLCanvasElement);
+const FACTS = byId("facts-grid");
+const TARGET = byId("target");
+const RUBBER = byId("rubber");
+const MORPH = input("morph");
+const BOXES: Record<Box, Row | null> = { a: null, b: null };
 const OBJECT_IDS = ["o12", "o13", "o14", "o23", "o24", "o34"];
 const CAMERA_IDS = ["q12", "q13", "q14", "q23", "q24", "q34", "q15", "q25", "q35", "q45"];
 const TRANSLATION_IDS = ["t1", "t2", "t3", "t4", "t5"];
 // The named rows every side can choose from, and which row each side last chose. Built-in rows are
 // not in here: they come from the app, they are never deletable, and they never need storing.
-const ROWS = { named: [], selection: { a: "", b: "" } };
-let BOOT_FACTS = Object.freeze({});
+const ROWS: { named: NamedRow[]; selection: Record<Box, string> } = { named: [], selection: { a: "", b: "" } };
+let BOOT_FACTS: Record<string, unknown> = Object.freeze({});
 // The page's own pan-versus-click threshold, which mirrors the boundary's box-versus-click one: a
 // gesture too short to be a translation is the click it looked like, and the app decides the rest.
 const CLICK_THRESHOLD_PX = 4;
 // The frame loop, its anti-latch rules and its counters live in the lab module, because the page
 // and a driver must not be able to run two different loops over one wasm boundary. What the page
 // keeps is the right to be told after each turn, which is what `onTurn` is for.
-let LAB = null;
+let LAB: Lab | null = null;
 let STORAGE_STATUS = "available";
 
 // One key per box, and one more for the named rows and the two selections. Every access goes
 // through this pair, because a private window, cleared site data, or a browser told to refuse
 // storage makes the accessor itself throw rather than return nothing, and one wrapped reader and
 // one wrapped writer are the whole of the page's exposure to that.
-const STORAGE_KEY = box => `julibrot.view.${box}`;
+const STORAGE_KEY = (box: Box): string => `julibrot.view.${box}`;
 const ROWS_KEY = "julibrot.rows";
 
-function readStoredJson(key) {
+function readStoredJson(key: string): unknown {
   try {
     const text = localStorage.getItem(key);
     return text ? JSON.parse(text) : null;
   } catch (error) {
-    STORAGE_STATUS = `unavailable: ${error && error.name ? error.name : "refused"}`;
+    STORAGE_STATUS = `unavailable: ${error instanceof Error && error.name ? error.name : "refused"}`;
     return null;
   }
 }
 
-function writeStoredJson(key, value) {
+function writeStoredJson(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (error) {
-    STORAGE_STATUS = `unavailable: ${error && error.name ? error.name : "refused"}`;
+    STORAGE_STATUS = `unavailable: ${error instanceof Error && error.name ? error.name : "refused"}`;
   }
 }
 
 // A stored row is a row only if it carries the four-coordinate encoded centre. Anything else is
 // absent, never a view the page claims to hold and could not decode.
-function isStoredRow(row) {
-  if (!row || typeof row !== "object" || !row.centre || !Array.isArray(row.centre.coords)) return false;
+function isStoredRow(row: unknown): row is Row {
+  const value = record(row);
+  const centre = record(value?.['centre']);
+  if (!value || !centre || !Array.isArray(centre['coords'])) return false;
   const affine = [...OBJECT_IDS, ...CAMERA_IDS, ...TRANSLATION_IDS];
-  return row.centre.coords.length === 4 && affine.every(field => Number.isFinite(row[field]));
+  return centre['coords'].length === 4 && affine.every(field =>
+    typeof value[field] === 'number' && Number.isFinite(value[field]));
 }
 
-function readStoredView(box) {
+function readStoredView(box: Box): Row | null {
   const row = readStoredJson(STORAGE_KEY(box));
   return isStoredRow(row) ? row : null;
 }
 
-function writeStoredView(box, row) {
+function writeStoredView(box: Box, row: Row): void {
   writeStoredJson(STORAGE_KEY(box), row);
 }
 
 // The named rows and the two selections travel as one record, so one read restores both and a
 // malformed half is dropped rather than taken as a list the page could not read.
-function readStoredRows() {
+function readStoredRows(): { rows: NamedRow[]; selection: Record<Box, string> } {
   const stored = readStoredJson(ROWS_KEY);
-  const rows = stored && Array.isArray(stored.rows) ? stored.rows : [];
-  const selection = stored && stored.selection && typeof stored.selection === "object" ? stored.selection : {};
+  const data = record(stored);
+  const rows: unknown[] = Array.isArray(data?.['rows']) ? data['rows'] : [];
+  const selection = record(data?.['selection']);
   return {
-    rows: rows.filter(entry => entry && typeof entry.name === "string" && entry.name !== "" && isStoredRow(entry.row)),
+    rows: rows.filter((entry): entry is NamedRow => {
+      const item = record(entry);
+      return !!item && typeof item['name'] === 'string' && item['name'] !== '' && isStoredRow(item['row']);
+    }),
     selection: {
-      a: typeof selection.a === "string" ? selection.a : "",
-      b: typeof selection.b === "string" ? selection.b : "",
+      a: typeof selection?.['a'] === "string" ? selection['a'] : "",
+      b: typeof selection?.['b'] === "string" ? selection['b'] : "",
     },
   };
 }
 
-function centreDigits(zoomLog2) {
+function centreDigits(zoomLog2: number): number {
   return Math.min(40, Math.max(3, Math.ceil(Number(zoomLog2) * Math.LOG10E * Math.LN2) + 3));
 }
 
-function describeRow(name, row) {
+function describeRow(name: string, row: Row | null): string {
   if (!row) return `${name} is empty`;
   const digits = centreDigits(row.zoom_log2);
-  const angles = [...OBJECT_IDS, ...CAMERA_IDS].map(field => Number(row[field]).toFixed(3)).join(" ");
-  const translation = TRANSLATION_IDS.map(field => Number(row[field]).toFixed(3)).join(" ");
+  const values = row as Row & Record<string, unknown>;
+  const angles = [...OBJECT_IDS, ...CAMERA_IDS].map(field => Number(values[field]).toFixed(3)).join(" ");
+  const translation = TRANSLATION_IDS.map(field => Number(values[field]).toFixed(3)).join(" ");
   const origin = row.origin.map(value => Number(value).toFixed(3)).join(" ");
   const centre = row.centre_f64.map(value => Number(value).toFixed(digits)).join(" ");
   // The view scalars are named rather than folded into the angle run. A row differing only in
@@ -119,7 +193,7 @@ function timerProbe() {
   let reads = 0;
   let transitions = 0;
   let zeroTransitions = 0;
-  let quantum = null;
+  let quantum: number | null = null;
   while (reads < readLimit && transitions < transitionTarget) {
     const current = performance.now();
     reads += 1;
@@ -136,24 +210,24 @@ function timerProbe() {
   return { quantum_ms: quantum, reads, positive_transitions: transitions, zero_transitions: zeroTransitions, wall_ms: Math.max(0, previous - started) };
 }
 
-function fail(error) {
+function fail(error: unknown): void {
   STATUS.className = "status failed";
   STATUS.textContent = String(error);
   console.error(error);
 }
 
-function showStatus(message) {
+function showStatus(message: string): void {
   STATUS.className = "status";
   STATUS.textContent = message;
 }
 
-function surviving(facts) {
+function surviving(facts: Facts): string {
   const count = facts.transient_fence_refusals;
   if (!count) return "";
   return ` — survived ${count} transient fence refusal${count === 1 ? "" : "s"}, last ${facts.last_transient_refusal}`;
 }
 
-function liveStatus(facts) {
+function liveStatus(facts: Facts & { held_since_scene_id?: number | null }): string {
   // `held_frame_partition` will remain visible in the generic overlay once app facts forward it;
   // `held_since_scene_id` is the held frame's own scene id, so its presence makes this status honest.
   if (facts.held_since_scene_id !== null && facts.held_since_scene_id !== undefined) {
@@ -185,7 +259,7 @@ function pageFacts() {
   };
 }
 
-function renderFacts(facts) {
+function renderFacts(facts: object): void {
   FACTS.replaceChildren();
   for (const [name, value] of Object.entries(facts)) {
     const term = document.createElement("dt");
@@ -196,8 +270,9 @@ function renderFacts(facts) {
   }
 }
 
-const NUMBER = id => Number(document.getElementById(id).value);
-const SET = (id, value) => { document.getElementById(id).value = String(value); };
+const NUMBER = (id: string): number => Number(input(id).value);
+const SELECT_NUMBER = (id: string): number => Number(select(id).value);
+const SET = (id: string, value: unknown): void => { input(id).value = String(value); };
 
 // Every origin slider is paired with a number box on the same value; writing one writes the other,
 // so precision and dragging are two views of one control rather than two controls.
@@ -206,16 +281,20 @@ const ORIGIN = [
   ["origin-z-im", "z_im"],
   ["origin-c-re", "c_re"],
   ["origin-c-im", "c_im"],
-];
+] as const;
 
 // A row is written into the controls field by field, by name: the control that carries a field is
 // the one whose id is the field's name with underscores as dashes, and the two fields whose control
 // is named differently are the only exceptions. Nothing below counts the fields, so a row that
 // grows a new angle reaches its slider with no edit here, as long as the slider is named after it.
 const ROW_CONTROL_ALIAS = { height_scale: "height", zoom_log2: "scale" };
-const controlFor = field => document.getElementById(ROW_CONTROL_ALIAS[field] ?? field.replaceAll("_", "-"));
+const controlFor = (field: string): HTMLInputElement | null => {
+  const alias = ROW_CONTROL_ALIAS[field as keyof typeof ROW_CONTROL_ALIAS];
+  const found = document.getElementById(alias ?? field.replaceAll("_", "-"));
+  return found instanceof HTMLInputElement ? found : null;
+};
 
-function bindControls(lab) {
+function bindControls(lab: Lab): void {
   const api = lab.api;
   // The crosshair is a projection, never a memory of a pixel: the app is asked where the stored
   // point falls under the current map, and the marker goes there. That is what makes it an
@@ -224,7 +303,7 @@ function bindControls(lab) {
   const drawCrosshair = () => {
     const bounds = CANVAS.getBoundingClientRect();
     if (!(bounds.width > 0 && bounds.height > 0)) return {};
-    const crosshair = JSON.parse(api.app_crosshair_json(bounds.width, bounds.height));
+    const crosshair = crosshairFromJson(api.app_crosshair_json(bounds.width, bounds.height));
     if (!crosshair.crosshair_present) {
       TARGET.hidden = true;
       return crosshair;
@@ -234,7 +313,7 @@ function bindControls(lab) {
     TARGET.hidden = !crosshair.crosshair_on_surface;
     return crosshair;
   };
-  const refreshFacts = appFacts => {
+  const refreshFacts = (appFacts: Facts | null = null): Facts & Record<string, unknown> => {
     const facts = Object.assign(appFacts ?? lab.facts(), BOOT_FACTS, pageFacts(), drawCrosshair());
     renderFacts(facts);
     return facts;
@@ -256,7 +335,7 @@ function bindControls(lab) {
     if (facts.loop_stopped_reason) fail(facts.loop_stopped_reason);
     else showStatus(liveStatus(facts));
   });
-  const guarded = operation => {
+  const guarded = (operation: () => void): void => {
     try {
       operation();
       api.app_request_frame();
@@ -269,55 +348,57 @@ function bindControls(lab) {
   // One function per group of controls. Listeners call these, and so does the preset row, so a
   // preset cannot reach the worker by a path a user's own movement does not take.
   const APPLY = {
-    object: () => api.app_set_object_angles(...OBJECT_IDS.map(NUMBER)),
+    object: () => { Reflect.apply(api.app_set_object_angles, api, OBJECT_IDS.map(NUMBER)); },
     origin: () => api.app_set_plane_origin(NUMBER("origin-z-re"), NUMBER("origin-z-im"), NUMBER("origin-c-re"), NUMBER("origin-c-im")),
-    ambientCamera: () => api.app_set_camera_angles(...CAMERA_IDS.map(NUMBER)),
-    cameraTranslation: () => api.app_set_camera_translation(...TRANSLATION_IDS.map(NUMBER)),
+    ambientCamera: () => { Reflect.apply(api.app_set_camera_angles, api, CAMERA_IDS.map(NUMBER)); },
+    cameraTranslation: () => { Reflect.apply(api.app_set_camera_translation, api, TRANSLATION_IDS.map(NUMBER)); },
     observer: () => api.app_set_camera(NUMBER("camera-yaw"), NUMBER("camera-pitch")),
     height: () => api.app_set_height(NUMBER("height")),
     distances: () => api.app_set_distances(NUMBER("distance-five"), NUMBER("distance-four")),
     // Last, because the origin handler resets the zoom to zero: a row applied in this order ends
     // at the scale it names rather than at the scale the origin change forced.
     scale: () => api.app_set_scale(NUMBER("scale")),
-    precision: () => api.app_set_precision_mode(NUMBER("precision")),
+    precision: () => api.app_set_precision_mode(SELECT_NUMBER("precision")),
   };
   for (const id of OBJECT_IDS) {
-    document.getElementById(id).addEventListener("input", () => guarded(APPLY.object));
+    byId(id).addEventListener("input", () => guarded(APPLY.object));
   }
   for (const id of CAMERA_IDS) {
-    document.getElementById(id).addEventListener("input", () => guarded(APPLY.ambientCamera));
+    byId(id).addEventListener("input", () => guarded(APPLY.ambientCamera));
   }
   for (const id of TRANSLATION_IDS) {
-    document.getElementById(id).addEventListener("input", () => guarded(APPLY.cameraTranslation));
+    byId(id).addEventListener("input", () => guarded(APPLY.cameraTranslation));
   }
   for (const id of ["camera-yaw", "camera-pitch"]) {
-    document.getElementById(id).addEventListener("input", () => guarded(APPLY.observer));
+    byId(id).addEventListener("input", () => guarded(APPLY.observer));
   }
-  document.getElementById("height").addEventListener("input", () => guarded(APPLY.height));
+  byId("height").addEventListener("input", () => guarded(APPLY.height));
   for (const id of ["distance-five", "distance-four"]) {
-    document.getElementById(id).addEventListener("input", () => guarded(APPLY.distances));
+    byId(id).addEventListener("input", () => guarded(APPLY.distances));
   }
-  document.getElementById("scale").addEventListener("input", () => guarded(APPLY.scale));
+  byId("scale").addEventListener("input", () => guarded(APPLY.scale));
   // The origin is MAIN work — a new reference orbit — so it lands on release rather than on every
   // pixel of a drag; the paired number box mirrors it either way.
   for (const [id] of ORIGIN) {
-    document.getElementById(id).addEventListener("change", () => {
+    byId(id).addEventListener("change", () => {
       SET(`${id}-number`, NUMBER(id));
       guarded(APPLY.origin);
     });
-    document.getElementById(`${id}-number`).addEventListener("change", () => {
+    byId(`${id}-number`).addEventListener("change", () => {
       SET(id, NUMBER(`${id}-number`));
       guarded(APPLY.origin);
     });
   }
-  document.getElementById("palette").addEventListener("change", event => guarded(() => api.app_set_palette(Number(event.target.value))));
-  document.getElementById("iteration-cap").addEventListener("change", event => guarded(() => api.app_set_iteration_cap(Number(event.target.value))));
-  document.getElementById("precision").addEventListener("change", () => guarded(APPLY.precision));
+  const palette = select("palette");
+  palette.addEventListener("change", () => guarded(() => api.app_set_palette(Number(palette.value))));
+  const iterationCap = select("iteration-cap");
+  iterationCap.addEventListener("change", () => guarded(() => api.app_set_iteration_cap(Number(iterationCap.value))));
+  select("precision").addEventListener("change", () => guarded(APPLY.precision));
   // One pointer gesture, read three ways here and confirmed at the boundary: shift draws a box,
   // a plain drag past the click threshold translates the picture, and anything shorter is the click
   // it looked like. A click is not a navigation edit at all — it names a point on the slice and the
   // picture stays exactly where it was — so nothing here places the marker; the projection does.
-  let drag = null;
+  let drag: Drag | null = null;
   CANVAS.addEventListener("pointerdown", event => {
     event.preventDefault();
     const bounds = CANVAS.getBoundingClientRect();
@@ -335,7 +416,7 @@ function bindControls(lab) {
   CANVAS.addEventListener("pointermove", event => {
     if (!drag || drag.pointer !== event.pointerId) return;
     const bounds = CANVAS.getBoundingClientRect();
-    const to = [event.clientX - bounds.left, event.clientY - bounds.top];
+    const to: [number, number] = [event.clientX - bounds.left, event.clientY - bounds.top];
     if (Math.max(Math.abs(to[0] - drag.x), Math.abs(to[1] - drag.y)) >= CLICK_THRESHOLD_PX) drag.moved = true;
     if (drag.box) {
       RUBBER.style.left = `${Math.min(drag.x, to[0])}px`;
@@ -349,7 +430,7 @@ function bindControls(lab) {
     // reference is the one HOT field built to carry a pan smoothly, and a pan the eye cannot follow
     // is not a pan. The step is the movement since the last one, so the sum is the whole drag.
     if (!drag.moved) return;
-    const step = [event.clientX - drag.last[0], event.clientY - drag.last[1]];
+    const step: [number, number] = [event.clientX - drag.last[0], event.clientY - drag.last[1]];
     drag.last = [event.clientX, event.clientY];
     guarded(() => api.app_pan_px(step[0], step[1], bounds.width, bounds.height));
   });
@@ -360,11 +441,11 @@ function bindControls(lab) {
     drag = null;
     RUBBER.hidden = true;
     if (!(bounds.width > 0 && bounds.height > 0)) return;
-    const to = [event.clientX - bounds.left, event.clientY - bounds.top];
+    const to: [number, number] = [event.clientX - bounds.left, event.clientY - bounds.top];
     if (started.box) {
       guarded(() => {
         api.app_zoom_box(started.x, started.y, to[0], to[1], bounds.width, bounds.height);
-        SET("scale", JSON.parse(api.app_facts_json()).requested_zoom_log2);
+        SET("scale", jsonFacts(api.app_facts_json()).requested_zoom_log2);
       });
       return;
     }
@@ -376,7 +457,7 @@ function bindControls(lab) {
   // One row, one path, and no list of field names: every numeric field is written into the control
   // named after it, then the complete row crosses one app boundary. The app compares all fields,
   // stages only differences, and releases at most one navigation decision after the row is whole.
-  const applyRow = row => {
+  const applyRow = (row: Row): void => {
     if (Array.isArray(row.origin)) {
       for (const [index, [id]] of ORIGIN.entries()) {
         SET(id, row.origin[index]);
@@ -390,18 +471,21 @@ function bindControls(lab) {
     }
     api.app_apply_saved_view(JSON.stringify(row));
   };
-  const loadRow = row => {
+  const loadRow = (row: Row): void => {
     api.app_clear_crosshair();
     applyRow(row);
   };
 
   // The built-in rows come from the app, in its own order, for as long as it has them: the page
   // never names a preset, so a row added there appears on both sides with no edit here.
-  const BUILT_IN = [];
+  const BUILT_IN: RowEntry[] = [];
   for (let id = 0; ; id += 1) {
-    let row = null;
+    let row: (Row & { name: string }) | null = null;
     try {
-      row = JSON.parse(api.app_preset(id));
+      const parsed = jsonRow(api.app_preset(id));
+      const named = record(parsed);
+      if (typeof named?.['name'] !== 'string') throw new Error('Julibrot preset has no name');
+      row = parsed as Row & { name: string };
     } catch {
       break;
     }
@@ -410,28 +494,28 @@ function bindControls(lab) {
   const rowEntries = () => BUILT_IN.concat(
     ROWS.named.map(entry => ({ key: `named:${entry.name}`, name: entry.name, row: entry.row, builtin: false })),
   );
-  const entryFor = key => rowEntries().find(entry => entry.key === key) ?? null;
-  const say = (box, text) => { document.getElementById(`message-${box}`).textContent = text; };
-  const captureRow = () => JSON.parse(api.app_saved_view_json());
+  const entryFor = (key: string): RowEntry | null => rowEntries().find(entry => entry.key === key) ?? null;
+  const say = (box: Box | 'current', text: string): void => { byId(`message-${box}`).textContent = text; };
+  const captureRow = (): Row => jsonRow(api.app_saved_view_json());
   const writeStoredRows = () => writeStoredJson(ROWS_KEY, { rows: ROWS.named, selection: ROWS.selection });
 
   // A row copied for a bug report is the exact row first and the sentence second: line one is the
   // JSON the page itself round-trips through the saved-view API, every field the row carries and
   // nothing added, so it can be handed straight back; line two is the summary the box already
   // shows, so a human reading the report knows what they are looking at without decoding limbs.
-  const rowText = (label, row) => `${JSON.stringify(row)}\n${describeRow(label, row)}`;
-  const FALLBACK = document.getElementById("copy-fallback");
+  const rowText = (label: string, row: Row): string => `${JSON.stringify(row)}\n${describeRow(label, row)}`;
+  const FALLBACK = node("copy-fallback", HTMLTextAreaElement);
   // The clipboard is a permission, not a function: a browser may not expose it, and one that does
   // may still refuse. Neither is an error worth losing the row over, so the refusal path puts the
   // text on the page, selected, and says so — the copy still happens, by hand.
-  const offerSelection = (target, text) => {
+  const offerSelection = (target: Box | 'current', text: string): void => {
     FALLBACK.value = text;
     FALLBACK.hidden = false;
     FALLBACK.focus();
     FALLBACK.select();
     say(target, "the clipboard refused; the row is selected below");
   };
-  const copyText = (target, text) => {
+  const copyText = (target: Box | 'current', text: string): void => {
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
       offerSelection(target, text);
       return;
@@ -447,38 +531,38 @@ function bindControls(lab) {
 
   // Both sides list the same rows, so a row saved on one is choosable on the other; the selection
   // is only ever a key into that one list, and a key that no longer names a row falls back to none.
-  const refreshRows = () => {
-    for (const box of ["a", "b"]) {
-      const select = document.getElementById(`rows-${box}`);
+  const refreshRows = (): void => {
+    for (const box of ["a", "b"] as const) {
+      const selectNode = select(`rows-${box}`);
       const chosen = entryFor(ROWS.selection[box]) ? ROWS.selection[box] : "";
-      select.replaceChildren();
+      selectNode.replaceChildren();
       const none = document.createElement("option");
       none.value = "";
       none.textContent = "— choose a row —";
-      select.append(none);
+      selectNode.append(none);
       for (const entry of rowEntries()) {
         const option = document.createElement("option");
         option.value = entry.key;
         option.textContent = entry.builtin ? entry.name : `${entry.name} (saved)`;
-        select.append(option);
+        selectNode.append(option);
       }
-      select.value = chosen;
+      selectNode.value = chosen;
       ROWS.selection[box] = chosen;
-      document.getElementById(`delete-${box}`).disabled = !chosen.startsWith("named:");
+      node(`delete-${box}`, HTMLButtonElement).disabled = !chosen.startsWith("named:");
     }
   };
 
-  const refreshBoxes = () => {
-    for (const box of ["a", "b"]) {
-      document.getElementById(`readout-${box}`).textContent = describeRow(box.toUpperCase(), BOXES[box]);
-      document.getElementById(`load-${box}`).disabled = BOXES[box] === null;
-      document.getElementById(`copy-${box}`).disabled = BOXES[box] === null;
+  const refreshBoxes = (): void => {
+    for (const box of ["a", "b"] as const) {
+      byId(`readout-${box}`).textContent = describeRow(box.toUpperCase(), BOXES[box]);
+      node(`load-${box}`, HTMLButtonElement).disabled = BOXES[box] === null;
+      node(`copy-${box}`, HTMLButtonElement).disabled = BOXES[box] === null;
     }
     MORPH.disabled = BOXES.a === null || BOXES.b === null;
     refreshRows();
   };
 
-  const holdRow = (box, row) => {
+  const holdRow = (box: Box, row: Row): void => {
     BOXES[box] = row;
     writeStoredView(box, row);
     refreshBoxes();
@@ -488,7 +572,7 @@ function bindControls(lab) {
   // used to do on their own. A built-in row names every control but the centre and the depth, so
   // what the side ends up holding is the whole row the app is showing once it has been applied; a
   // saved row is already whole and is held exactly as it was saved.
-  const chooseRow = (box, key) => {
+  const chooseRow = (box: Box, key: string): void => {
     ROWS.selection[box] = key;
     say(box, "");
     const entry = entryFor(key);
@@ -505,8 +589,8 @@ function bindControls(lab) {
   };
 
   // A save needs a name, and a name is refused rather than silently overwriting a row that has it.
-  const saveRow = box => {
-    const field = document.getElementById(`name-${box}`);
+  const saveRow = (box: Box): void => {
+    const field = input(`name-${box}`);
     const name = field.value.trim();
     if (name === "") {
       say(box, "a saved row needs a name");
@@ -528,7 +612,7 @@ function bindControls(lab) {
   };
 
   // Only a saved row can be deleted, and deleting it takes it off both sides at once.
-  const deleteRow = box => {
+  const deleteRow = (box: Box): void => {
     const key = ROWS.selection[box];
     if (!key.startsWith("named:")) {
       say(box, "a built-in row cannot be deleted");
@@ -536,7 +620,7 @@ function bindControls(lab) {
     }
     const name = key.slice("named:".length);
     ROWS.named = ROWS.named.filter(entry => entry.name !== name);
-    for (const side of ["a", "b"]) {
+    for (const side of ["a", "b"] as const) {
       if (ROWS.selection[side] === key) ROWS.selection[side] = "";
     }
     writeStoredRows();
@@ -547,35 +631,37 @@ function bindControls(lab) {
   const storedRows = readStoredRows();
   ROWS.named = storedRows.rows;
   ROWS.selection = storedRows.selection;
-  for (const box of ["a", "b"]) {
+  for (const box of ["a", "b"] as const) {
     BOXES[box] = readStoredView(box);
-    document.getElementById(`rows-${box}`).addEventListener("change", event => chooseRow(box, event.target.value));
-    document.getElementById(`save-${box}`).addEventListener("click", () => saveRow(box));
-    document.getElementById(`delete-${box}`).addEventListener("click", () => deleteRow(box));
-    document.getElementById(`load-${box}`).addEventListener("click", () => guarded(() => {
+    select(`rows-${box}`).addEventListener("change", event => {
+      if (event.currentTarget instanceof HTMLSelectElement) chooseRow(box, event.currentTarget.value);
+    });
+    byId(`save-${box}`).addEventListener("click", () => saveRow(box));
+    byId(`delete-${box}`).addEventListener("click", () => deleteRow(box));
+    byId(`load-${box}`).addEventListener("click", () => guarded(() => {
       if (BOXES[box]) loadRow(BOXES[box]);
     }));
-    document.getElementById(`copy-${box}`).addEventListener("click", () => {
+    byId(`copy-${box}`).addEventListener("click", () => {
       if (BOXES[box]) copyText(box, rowText(box.toUpperCase(), BOXES[box]));
     });
   }
   // The live row, not a saved one: a broken state is reported from where it broke, without having
   // to be saved into a box first, because saving it is one more edit between the bug and the report.
-  document.getElementById("copy-current").addEventListener("click", () => guarded(() => {
+  byId("copy-current").addEventListener("click", () => guarded(() => {
     copyText("current", rowText("current", captureRow()));
   }));
   MORPH.addEventListener("input", () => guarded(() => {
     if (!BOXES.a || !BOXES.b) return;
-    applyRow(JSON.parse(api.app_morph_view(JSON.stringify(BOXES.a), JSON.stringify(BOXES.b), NUMBER("morph"))));
+    applyRow(jsonRow(api.app_morph_view(JSON.stringify(BOXES.a), JSON.stringify(BOXES.b), NUMBER("morph"))));
   }));
   refreshBoxes();
-  document.getElementById("one-frame").addEventListener("click", () => guarded(() => {
+  byId("one-frame").addEventListener("click", () => guarded(() => {
     api.app_request_frame();
     showStatus("frame request queued");
   }));
-  document.getElementById("auto-scene").addEventListener("change", event => {
+  byId("auto-scene").addEventListener("change", event => {
     try {
-      api.app_set_scene_mode(event.target.checked ? 1 : 0);
+      api.app_set_scene_mode(event.currentTarget instanceof HTMLInputElement && event.currentTarget.checked ? 1 : 0);
       const facts = refreshFacts();
       showStatus(liveStatus(facts));
       // A stopped loop is asked for no further turns: the scene mode changed, but a loop that has
@@ -585,7 +671,7 @@ function bindControls(lab) {
       fail(error);
     }
   });
-  document.getElementById("update-scene").addEventListener("click", () => {
+  byId("update-scene").addEventListener("click", () => {
     try {
       api.app_update_scene();
       refreshFacts();
@@ -595,7 +681,7 @@ function bindControls(lab) {
       fail(error);
     }
   });
-  document.getElementById("measure").addEventListener("click", () => guarded(() => {
+  byId("measure").addEventListener("click", () => guarded(() => {
     api.app_request_measurement();
     showStatus("measurement request queued; no result claimed");
   }));
@@ -604,7 +690,7 @@ function bindControls(lab) {
   scheduleFrame();
 }
 
-async function artifactBytes(path) {
+async function artifactBytes(path: string): Promise<number> {
   const response = await fetch(path, { cache: "force-cache" });
   if (!response.ok) throw new Error(`artifact fetch ${path} returned ${response.status}`);
   return (await response.arrayBuffer()).byteLength;
@@ -617,8 +703,8 @@ async function boot() {
     const api = lab.api;
     const fullVersion = api.julibrot_package_version();
     const versionLabel = `Version ${fullVersion.split(".")[0]}`;
-    document.getElementById("release-version").textContent = versionLabel;
-    document.getElementById("release-version").title = `Full version ${fullVersion}`;
+    byId("release-version").textContent = versionLabel;
+    byId("release-version").title = `Full version ${fullVersion}`;
     document.title = `Ember Julibrot · ${versionLabel}`;
     const timer = timerProbe();
     BOOT_FACTS = Object.freeze({

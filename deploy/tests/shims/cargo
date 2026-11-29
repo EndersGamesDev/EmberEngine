@@ -22,7 +22,7 @@ if [[ " $* " == *" run "* ]] && [[ " $* " == *" -p ember-webgen "* ]]; then
     done
     [ -n "$output" ] || { echo "cargo shim: ember-webgen run has no --out" >&2; exit 2; }
     for root in "$output/ts" target/web-generated/ts; do
-        mkdir -p "$root/games/fire/v2" "$root/games/kings/v1" "$root/games/league/v4" "$root/games/arena/v31"
+        mkdir -p "$root/games/fire/v2" "$root/games/kings/v1" "$root/games/league/v4" "$root/games/arena/v31" "$root/labs/julibrot"
         printf 'export const renderedHosts = true;\n' > "$root/hosts.ts"
         printf 'export const renderedLoader = true;\n' > "$root/loader.ts"
         cp web/games/fire/v2/race.ts.j2 "$root/games/fire/v2/race.ts"
@@ -32,6 +32,13 @@ if [[ " $* " == *" run "* ]] && [[ " $* " == *" -p ember-webgen "* ]]; then
         cp web/games/arena/v31/settings.ts.j2 "$root/games/arena/v31/settings.ts"
         cp web/games/arena/v31/rumble.ts.j2 "$root/games/arena/v31/rumble.ts"
         cp web/games/arena/v31/main.ts.j2 "$root/games/arena/v31/main.ts"
+        for module in lab main drive; do
+            printf 'export const renderedJulibrot = true;\n' > "$root/labs/julibrot/$module.ts"
+        done
+    done
+    for root in "$output/worker-ts" target/web-generated/worker-ts; do
+        mkdir -p "$root/labs/julibrot"
+        printf 'export const renderedJulibrotWorker = true;\n' > "$root/labs/julibrot/worker.ts"
     done
     for root in "$output/node-ts" target/web-generated/node-ts; do
         mkdir -p "$root"

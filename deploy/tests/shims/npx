@@ -48,6 +48,20 @@ case " $* " in
                 cat "web/games/end-game/v12/$module.js" \
                     >> "target/web-generated/js/games/end-game/v12/$module.js"
             done
+            mkdir -p target/web-generated/js/labs/julibrot
+            for module in lab main drive; do
+                printf '/* emitted Julibrot %s */\n' "$module" \
+                    > "target/web-generated/js/labs/julibrot/$module.js"
+                cat "web/labs/julibrot/$module.js" \
+                    >> "target/web-generated/js/labs/julibrot/$module.js"
+            done
+        fi
+        if [[ " $* " == *" tsc -p tsconfig.worker.json "* ]] && [[ " $* " != *" --noEmit "* ]]; then
+            mkdir -p target/web-generated/worker-js/labs/julibrot
+            printf '/* emitted Julibrot worker */\n' \
+                > target/web-generated/worker-js/labs/julibrot/worker.js
+            cat web/labs/julibrot/worker.js \
+                >> target/web-generated/worker-js/labs/julibrot/worker.js
         fi
         ;;
 esac

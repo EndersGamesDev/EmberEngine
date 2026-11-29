@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "424577b5cc89223c3014bddce75ae665b5725ee27bb4c453ed7ed61a4301c652";
+const TEMPLATE_HASH: &str = "e15eebf2eeb6063495db8e0359692e2a4766d4dbd4370d73ab558f782629cf6b";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -122,6 +122,7 @@ fn every_union_count_is_pinned_to_its_descriptor() {
         ("ember-loader".into(), "Status".into(), 4),
         ("what-is-this".into(), "StageStatus".into(), 2),
         ("what-is-this".into(), "KernelStatus".into(), 2),
+        ("ember-julibrot-app".into(), "TimingLevel".into(), 3),
     ];
     assert_eq!(ember_webgen::union_variant_counts(), expected);
 }
@@ -146,6 +147,7 @@ fn real_catalog_validates_against_the_generated_schema() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
     let temporary = tempfile::tempdir().expect("temporary directory is available");
     let out = temporary.path().join("target/web-generated/golden");
@@ -174,6 +176,142 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
                 "0..=9,007,199,254,740,991 bytes"
             ),
             precise(
+                "ember-julibrot-app.FrameCaptureWire.frame_capture_scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.acceptance_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.credit_wait_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.dispatch_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.reference_upload_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.request_transfer_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.scene_callback_observation_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.scene_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.warp_callback_observation_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.warp_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.worker_generation_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.worker_reference_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.LevelTimingRecordWire.worker_round_trip_callback_observation_us",
+                "one measured interval; 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.completed_scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.draft_iterations_discarded",
+                "u32 active pixels times the page cap of 4096, below 2^44"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.draft_skipped_count",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.horizon_pixels",
+                "one active grid with a u32 pixel count, below 2^32"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.in_flight_scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.javascript_bundle_bytes",
+                "one published bundle artifact, below the browser safe resource length of 2^53 bytes"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.logical_heap_bytes",
+                "u32 grid records times 16 bytes per record, below 2^36"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.owner_epoch",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.presented_scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.refreshes_without_scene",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.relief_redraw_count",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.reserved_heap_bytes",
+                "u32 grid records times 16 bytes per record, below 2^36"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.scratch_bytes",
+                "one GPU buffer constrained by the device buffer limit, below 2^53 bytes"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.scratch_copy_bytes",
+                "u32 grid records times 16 bytes per record, below 2^36"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.uncertain_pixels",
+                "one active grid with a u32 pixel count, below 2^32"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.warp_hold_count",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.warp_source_scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.wasm_bundle_bytes",
+                "one published bundle artifact, below the browser safe resource length of 2^53 bytes"
+            ),
+            precise(
+                "ember-julibrot-app.PageFactsWire.worst_case_pixel_iterations",
+                "u32 active pixels times the page cap of 4096, below 2^44"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.scene_id",
+                "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.WorkerPageFactsWire.epoch",
+                "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
                 "ember-loader.Event.loaded",
                 "0..=9,007,199,254,740,991 browser resource bytes"
             ),
@@ -186,7 +324,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 97);
+    assert_eq!(manifest.files.len(), 108);
     assert!(
         manifest
             .files

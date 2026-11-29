@@ -286,6 +286,9 @@ diff -qr "$REPO_DIR/target/web-generated/$SOURCE_SHA/ts" \
 diff -qr "$REPO_DIR/target/web-generated/$SOURCE_SHA/node-ts" \
     "$REPO_DIR/target/web-generated/node-ts" >/dev/null \
     || die "fixed Node TypeScript inputs differ from the source-scoped tree"
+diff -qr "$REPO_DIR/target/web-generated/$SOURCE_SHA/worker-ts" \
+    "$REPO_DIR/target/web-generated/worker-ts" >/dev/null \
+    || die "fixed worker TypeScript inputs differ from the source-scoped tree"
 bash deploy/check-toolchain.sh
 WEBGEN_BIN="${CARGO_TARGET_DIR:-target}/release/ember-webgen"
 [ -x "$WEBGEN_BIN" ] || die "the diagnostic mapper binary was not built: $WEBGEN_BIN"
@@ -293,6 +296,7 @@ mapped_tsc() {
     npx --no-install tsc "$@" 2>&1 | "$WEBGEN_BIN" --map-diagnostics >&2
 }
 timed_step typescript mapped_tsc -p tsconfig.web.json
+timed_step typescript-worker mapped_tsc -p tsconfig.worker.json
 EMITTED_WEB_MODULES=(
     hosts.js
     loader.js
@@ -310,6 +314,12 @@ EMITTED_WEB_MODULES=(
     games/end-game/v12/castle-ui.js
     games/end-game/v12/quality.js
     games/end-game/v12/voice-lines.js
+    labs/julibrot/lab.js
+    labs/julibrot/main.js
+    labs/julibrot/drive.js
+)
+EMITTED_WORKER_MODULES=(
+    labs/julibrot/worker.js
 )
 STAMPED_WEB_MODULES=(
     games/arena/v31/main.js
@@ -322,6 +332,10 @@ STAMPED_WEB_MODULES=(
 for module in "${EMITTED_WEB_MODULES[@]}"; do
     [ -f "target/web-generated/js/$module" ] \
         || die "TypeScript did not emit target/web-generated/js/$module"
+done
+for module in "${EMITTED_WORKER_MODULES[@]}"; do
+    [ -f "target/web-generated/worker-js/$module" ] \
+        || die "TypeScript did not emit target/web-generated/worker-js/$module"
 done
 
 echo "== assembling the Pages release tree =="
@@ -435,6 +449,8 @@ copy_live_source web/games/league/v2/art "$PAGES_DIR/games/league/v2/art" assets
 for module in "${EMITTED_WEB_MODULES[@]}"; do
     cp "target/web-generated/js/$module" "$PAGES_DIR/$module"
 done
+cp "target/web-generated/worker-js/labs/julibrot/worker.js" \
+    "$PAGES_DIR/labs/julibrot/worker.js"
 # League and End Game publish the source build stamp beside their page.
 cp web/version.json "$PAGES_DIR/$LEAGUE_LIVE/"
 cp web/version.json "$PAGES_DIR/$END_GAME_LIVE/"
@@ -865,11 +881,20 @@ done
 for module in "${STAMPED_WEB_MODULES[@]}"; do
     module_args+=(--stamped "$module")
 done
+for module in lab main drive; do
+    module_args+=(--stamp-all "labs/julibrot/$module.js")
+done
 "$PY" deploy/verify-emitted-modules.py \
     --emitted-root target/web-generated/js \
     --assembled-root "$PAGES_DIR" \
     --stamp "$DEPLOY_STAMP" \
     "${module_args[@]}"
+"$PY" deploy/verify-emitted-modules.py \
+    --emitted-root target/web-generated/worker-js \
+    --assembled-root "$PAGES_DIR" \
+    --stamp "$DEPLOY_STAMP" \
+    --module labs/julibrot/worker.js \
+    --stamp-all labs/julibrot/worker.js
 
 # Record outputs that do not come through the tracked-source copy above. The
 # reference proof consumes this manifest rather than trusting files inherited
@@ -880,7 +905,7 @@ done
     pkg "$ARENA_LIVE/pkg" "$FIRE_LIVE/pkg" \
     "$KINGS_LIVE/pkg" "$LEAGUE_LIVE/pkg" "$WHAT_LIVE/pkg" \
     "$END_GAME_LIVE/pkg" "$LAB_JULIBROT_LIVE/pkg" \
-    "${EMITTED_WEB_MODULES[@]}" <<'PY'
+    "${EMITTED_WEB_MODULES[@]}" "${EMITTED_WORKER_MODULES[@]}" <<'PY'
 import pathlib, sys
 
 root = pathlib.Path(sys.argv[1])

@@ -27,6 +27,7 @@ WASM_TYPE_CRATES=(
     "league:league:web/pkg"
     "what-is-this:what_is_this:web/pkg"
     "end-game:end_game:web/pkg"
+    "ember-julibrot-app:ember_lab_julibrot:web/labs/julibrot/pkg"
 )
 
 fail() {
@@ -98,4 +99,13 @@ for spec in "${WASM_TYPE_CRATES[@]}"; do
         mkdir -p "$destination"
         cp "$pkg_types/$stem.d.ts" "$pkg_types/${stem}_bg.wasm.d.ts" "$destination/"
     done
+    if [ "$stem" = ember_lab_julibrot ]; then
+        for destination in \
+            "target/web-generated/$SOURCE_SHA/worker-ts/wasm/$stem" \
+            "target/web-generated/worker-ts/wasm/$stem"
+        do
+            mkdir -p "$destination"
+            cp "$pkg_types/$stem.d.ts" "$pkg_types/${stem}_bg.wasm.d.ts" "$destination/"
+        done
+    fi
 done

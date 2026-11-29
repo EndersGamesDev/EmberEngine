@@ -437,7 +437,7 @@ Manual refinement is exempt from the completed-versus-presented comparison that 
 
 `RefreshOutcome` is `{epoch:u64,generation:u32,refresh_id:u64,warp_id:Option<u64>,scene_id:Option<u64>,presented:bool,status:RefreshStatus}`, where status is `Waiting`, `Submitted`, `Presented`, `SkippedTimeout`, `Cancelled`, or `FailedTyped`.
 
-`SavedView` carries six object angles, four origin coordinates, ten camera angles, five camera translations, yaw, pitch, height, distances, zoom, encoded centre, optional encoded target, and readout mirror; `SavedView::lerp` composes math's interpolators.
+`SavedView` carries six object angles, four origin coordinates, ten camera angles, five camera translations, yaw, pitch, height, distances, zoom, encoded centre, optional encoded target, and readout mirror; the application adapter `lerp_saved_view` composes math's interpolators over this boundary-owned data record.
 
 Applying a saved or morphed row is one app transaction. Every row field is compared bit-exactly with the requested state and unchanged fields perform no staging. A different slice retires the orbit metadata and navigates once with `INITIAL`; changed centre or scale is installed by one navigation configuration with one reason; a plane-preserving origin change stages its MAIN origin once and remains an exact retained-source pan without retiring the orbit. A pose-only row performs no reference request and does not rebuild MAIN, and each distinct transaction increments one requested-view revision used by static scheduling.
 

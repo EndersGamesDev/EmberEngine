@@ -1,0 +1,13 @@
+[package]
+name = "ember-julibrot-boundary"
+edition.workspace = true
+version = "1.3.0"
+
+[dependencies]
+serde.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ember-boundary = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

@@ -1234,6 +1234,7 @@ version = "1.3.0"
 dependencies = [
  "bytemuck",
  "ember-camera",
+ "ember-julibrot-boundary",
  "ember-julibrot-kernels",
  "ember-julibrot-math",
  "ember-julibrot-present",
@@ -1247,6 +1248,14 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+]
+
+[[package]]
+name = "ember-julibrot-boundary"
+version = "1.3.0"
+dependencies = [
+ "ember-boundary",
+ "serde",
 ]
 
 [[package]]
@@ -1411,6 +1420,7 @@ dependencies = [
  "arena-bridge",
  "arena-core",
  "ember-boundary",
+ "ember-julibrot-boundary",
  "ember-loader",
  "fire-core",
  "jsonschema",

@@ -1,6 +1,9 @@
 //! Honest requested, delivered, measured, unavailable, and replay-only page facts.
 
-use ember_julibrot_kernels::{KernelMode, RefinementLevel};
+#[cfg(target_arch = "wasm32")]
+use ember_julibrot_kernels::KernelMode;
+use ember_julibrot_kernels::RefinementLevel;
+#[cfg(target_arch = "wasm32")]
 use ember_julibrot_math::{precision_for, scaled_pixel_scale};
 use ember_julibrot_present::{
     PresentationLedger, PresentationLedgerEntry, SampleClass, SubmissionMeasurement,
@@ -12,9 +15,13 @@ use std::sync::Arc;
 use serde::ser::{SerializeSeq, SerializeStruct};
 use serde::{Serialize, Serializer};
 
-use crate::{App, FramePolicy, JULIBROT_ABI_VERSION, LevelTimingLedger};
+#[cfg(target_arch = "wasm32")]
+use crate::{App, FramePolicy};
+use crate::{JULIBROT_ABI_VERSION, LevelTimingLedger};
 
+#[cfg(target_arch = "wasm32")]
 const DEVICE_WALLS: &[&str] = &["WebGL2", "EXT_color_buffer_float", "RGBA32F usages"];
+#[cfg(target_arch = "wasm32")]
 const APP_POLICIES: &[&str] = &[
     "shallow/deep switch zoom_log2=14",
     "iteration cap=4096",
@@ -22,7 +29,7 @@ const APP_POLICIES: &[&str] = &[
 ];
 
 /// Shared fact text cloned without allocating during a refresh.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct String(Arc<str>);
 
 impl Serialize for String {
@@ -128,6 +135,7 @@ pub struct WorkerPageFacts {
 
 /// Complete version-three overlay snapshot; absent delivered values serialize as `null`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // Preserve the real published fact fields.
 pub struct PageFacts<'a> {
     pub abi_version: u32,
     pub adapter_name: &'a str,
@@ -292,6 +300,7 @@ pub struct PageFacts<'a> {
     pub draft_iterations_discarded: Option<u64>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl<'a> PageFacts<'a> {
     /// Builds a snapshot without inventing any delivered or browser measurement.
     #[must_use]
@@ -482,6 +491,7 @@ impl<'a> PageFacts<'a> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 const fn kernel_mode(mode: KernelMode) -> &'static str {
     match mode {
         KernelMode::Shallow => "Shallow",
@@ -497,6 +507,7 @@ const fn refinement_level(level: RefinementLevel) -> &'static str {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 const fn sample_class(class: SampleClass) -> &'static str {
     match class {
         SampleClass::ColdWarmUp => "ColdWarmUp",
@@ -505,7 +516,7 @@ const fn sample_class(class: SampleClass) -> &'static str {
     }
 }
 
-fn newest_measurement(
+const fn newest_measurement(
     scene: Option<SubmissionMeasurement>,
     warp: Option<SubmissionMeasurement>,
 ) -> Option<SubmissionMeasurement> {
@@ -523,6 +534,7 @@ fn newest_measurement(
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 const fn worker_page_facts(facts: ember_julibrot_worker::WorkerFacts) -> WorkerPageFacts {
     WorkerPageFacts {
         epoch: facts.epoch,
@@ -543,6 +555,7 @@ const fn worker_page_facts(facts: ember_julibrot_worker::WorkerFacts) -> WorkerP
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 const fn frame_policy(policy: FramePolicy) -> Option<&'static str> {
     match policy {
         FramePolicy::Undecided => None,
@@ -551,11 +564,13 @@ const fn frame_policy(policy: FramePolicy) -> Option<&'static str> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn nonzero(value: u32) -> Option<u32> {
     (value != 0).then_some(value)
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[cfg(target_arch = "wasm32")]
 fn ceil_nonnegative_to_u32(value: f64) -> u32 {
     value.max(0.0).ceil().min(f64::from(u32::MAX)) as u32
 }
@@ -566,6 +581,179 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    #[allow(clippy::too_many_lines)] // The literal covers every published fact field.
+    fn page_facts_description_round_trips_the_real_serializer() {
+        let ledger = PresentationLedger::default();
+        let levels = LevelTimingLedger::default();
+        let actual = PageFacts {
+            abi_version: JULIBROT_ABI_VERSION,
+            adapter_name: "sample",
+            backend: "sample",
+            rgba32f_renderable: false,
+            requested_width: 0,
+            requested_height: 0,
+            delivered_width: None,
+            delivered_height: None,
+            requested_iteration_cap: 0,
+            delivered_iteration_cap: None,
+            requested_zoom_log2: 0.0,
+            presented_zoom_log2: None,
+            reference_zoom_log2: None,
+            zoom_digits_f64: 0.0,
+            depth_digits: 0,
+            precision_floor_digits: None,
+            precision_working_digits: None,
+            requested_precision_bits: None,
+            delivered_precision_bits: None,
+            orbit_length: None,
+            orbit_generation: None,
+            reference_verification: None,
+            consumed_word_error_ulps: None,
+            reference_precision_escalations: None,
+            owner_epoch: 0,
+            centre_revision: 0,
+            centre_from_reference_px: [0.0; 2],
+            reference_shift_px: [0.0; 2],
+            scale_mantissa: None,
+            scale_exponent: None,
+            kernel_mode: None,
+            refinement_level: None,
+            refinement_pending: false,
+            picture_finished: false,
+            scene_mode: "sample",
+            scene_update_pending: false,
+            draft_skipped_count: 0,
+            sampled_reference_requests: 0,
+            sampled_reference_rounds: 0,
+            sampled_reference_discards: 0,
+            sampled_reference_refusal: None,
+            scene_refusal_reason: None,
+            last_draft_skip_reason: None,
+            extent_divisor: None,
+            active_pixels: None,
+            worst_case_pixel_iterations: None,
+            kernel_page_passes: None,
+            scratch_copy_commands: None,
+            scratch_copy_bytes: None,
+            logical_heap_bytes: None,
+            reserved_heap_bytes: None,
+            scratch_bytes: None,
+            hot_write_bytes: None,
+            scene_uniform_write_bytes: None,
+            texture_reallocations: None,
+            rebase_count_sum: "sample",
+            rebase_count_max: "sample",
+            glitch_pixel_count: None,
+            worker_facts: Some(WorkerPageFacts {
+                epoch: 0,
+                last_applied_generation: 0,
+                last_ack_generation: 0,
+                orbit_queue_depth: 0,
+                shutdown_queue_depth: 0,
+                credit_us: 0,
+                last_compute_us: 0,
+                last_overfeed_us: 0,
+                applied_count: 0,
+                stale_count: 0,
+                cancelled_count: 0,
+                allocation_events: 0,
+                request_buffers_owned_main: 0,
+                orbit_buffers_owned_main: 0,
+                mode: 0,
+            }),
+            worker_compute_us: None,
+            worker_credit_us: None,
+            worker_overfeed_us: None,
+            worker_allocation_events: None,
+            request_buffers_owned_main: None,
+            orbit_buffers_owned_main: None,
+            worker_request_depth: 0,
+            outstanding_reference_count: 0,
+            outstanding_reference_generation: None,
+            navigation_pending_depth: 0,
+            refresh_status: "sample",
+            transient_fence_refusals: 0,
+            last_transient_refusal: None,
+            presented_view_stale: false,
+            loop_stopped_reason: None,
+            palette_id: 0,
+            object_angles: [0.0; 6],
+            plane_theta_1: 0.0,
+            plane_theta_2: 0.0,
+            plane_origin: [0.0; 4],
+            target_plane: [0.0; 4],
+            view_theta_1: 0.0,
+            view_theta_2: 0.0,
+            camera_angles: [0.0; 10],
+            camera_translation: [0.0; 5],
+            camera_yaw: 0.0,
+            camera_pitch: 0.0,
+            height_scale: 0.0,
+            distance_five: 0.0,
+            distance_four: 0.0,
+            surface_uncovered_fraction: None,
+            scene_apron_scale: None,
+            scene_backdrop_scale: None,
+            scene_backdrop_extent: None,
+            relief_clipped_fraction: None,
+            horizon_pixels: 0,
+            horizon_fraction: 0.0,
+            uncertain_pixels: 0,
+            uncertain_fraction: 0.0,
+            edge_on: false,
+            map_condition_number: 0.0,
+            completed_scene_id: Some(42),
+            in_flight_scene_id: None,
+            warp_source_scene_id: None,
+            presented_scene_id: None,
+            reprojected_per_scene: None,
+            relief_redraw_count: 0,
+            warp_hold_count: 0,
+            refreshes_without_scene: 0,
+            chart_residual: None,
+            warp_max_error_px: None,
+            warp_p95_error_px: None,
+            warp_exposed_fraction: None,
+            warp_kind: "sample",
+            warp_refusal_reason: None,
+            presentation_ledger: PresentationLedgerFacts(&ledger),
+            scene_wall_ms: None,
+            scene_fence_wait_ms: None,
+            scene_callback_observation_wall_ms: None,
+            scene_fence_callback_observation_wait_ms: None,
+            scene_polls: None,
+            warp_wall_ms: None,
+            warp_fence_wait_ms: None,
+            warp_callback_observation_wall_ms: None,
+            warp_fence_callback_observation_wait_ms: None,
+            warp_polls: None,
+            warmup_label: None,
+            second_frame_policy: None,
+            timer_quantum_ms: None,
+            device_walls: &[],
+            app_policies: &[],
+            limiting_term: None,
+            wasm_bundle_bytes: None,
+            javascript_bundle_bytes: None,
+            wasm_instance_count: 0,
+            timing_status: "sample",
+            precision_mode: "sample",
+            completed_scene_precision_policy: None,
+            scene_precision_mode: None,
+            warp_precision_mode: None,
+            level_timings: &levels,
+            draft_pixels_discarded: None,
+            draft_iterations_discarded: None,
+        };
+        let real = serde_json::to_value(&actual).expect("the real facts serialize");
+        let described: crate::facts_wire::PageFactsWire = serde_json::from_value(real.clone())
+            .expect("the strict owned description accepts every real facts field");
+        assert_eq!(
+            serde_json::to_value(described).expect("the description serializes"),
+            real,
+        );
+    }
     #[test]
     fn warmup_label_uses_cross_kind_completion_order_instead_of_duration() {
         let scene = SubmissionMeasurement {
@@ -641,6 +829,13 @@ mod tests {
             serde_json::json!([480.0, 270.0])
         );
         assert_eq!(value["anchor_px"], serde_json::json!([0.0, 0.0]));
+        let described: crate::facts_wire::PresentationLedgerEntryWire =
+            serde_json::from_value(value.clone())
+                .expect("the strict ledger entry description accepts every real field");
+        assert_eq!(
+            serde_json::to_value(described).expect("the description serializes"),
+            value,
+        );
 
         let empty = PresentationLedger::default();
         assert_eq!(

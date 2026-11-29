@@ -1,0 +1,63 @@
+// The object handshake mirrors browser_owner::BrowserPort::probe_abi and
+// browser::receive_handshake. The binary transfer buffers remain Rust-owned.
+// The shared wasm declaration also names canvas-only exports. Their DOM type
+// cannot be used in this WebWorker project; worker_main is the sole imported export.
+type HTMLCanvasElement = never;
+type Probe = { kind: 'AbiProbe'; version: number };
+type WorkerReply =
+  | { kind: 'WorkerReady'; version: number }
+  | { kind: 'AbiAccepted'; version: number }
+  | { kind: 'VersionSkew'; expected: number; actual: unknown }
+  | { kind: 'ChannelError'; code: 'VersionSkew'; message: string };
+type WasmModule = Pick<typeof import('../../wasm/ember_lab_julibrot/ember_lab_julibrot.js'),
+  'worker_main'> & { default: (source: string) => Promise<unknown> };
+
+const ABI = 3;
+const scope = self as DedicatedWorkerGlobalScope;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+
+function moduleFrom(value: unknown): WasmModule {
+  const fields = record(value);
+  if (!fields || typeof fields['default'] !== 'function' ||
+      typeof fields['worker_main'] !== 'function') {
+    throw new Error('Julibrot worker wasm module has no boot exports');
+  }
+  return value as WasmModule;
+}
+
+function post(reply: WorkerReply): void {
+  scope.postMessage(reply);
+}
+
+async function boot(): Promise<void> {
+  try {
+    const path: string = './pkg/ember_lab_julibrot.js?v=1';
+    const imported: unknown = await import(path);
+    const module = moduleFrom(imported);
+    await module.default('./pkg/ember_lab_julibrot_bg.wasm?v=1');
+    const delivered = module.worker_main(ABI);
+    if (delivered !== ABI) {
+      throw new Error(`VersionSkew: worker wasm ${delivered}, loader ${ABI}`);
+    }
+    post({ kind: 'WorkerReady', version: delivered });
+    scope.onmessage = (event: MessageEvent<unknown>) => {
+      const data = record(event.data);
+      const probe: Probe | null = data?.['kind'] === 'AbiProbe' &&
+        typeof data['version'] === 'number'
+        ? { kind: 'AbiProbe', version: data['version'] } : null;
+      if (probe?.version === ABI) {
+        post({ kind: 'AbiAccepted', version: ABI });
+      } else {
+        post({ kind: 'VersionSkew', expected: ABI, actual: data?.['version'] ?? null });
+      }
+    };
+  } catch (error) {
+    post({ kind: 'ChannelError', code: 'VersionSkew', message: String(error) });
+  }
+}
+
+void boot();

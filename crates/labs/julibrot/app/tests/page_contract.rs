@@ -1,13 +1,14 @@
 //! Native source-contract checks for browser facts that need visible replay to observe.
 
-use ember_lab_julibrot::{SavedView, preset_row};
+use ember_lab_julibrot::preset_row;
 
 const INDEX: &str = include_str!("../../../../../web/labs/julibrot/index.html");
-const MAIN: &str = include_str!("../../../../../web/labs/julibrot/main.js");
-const LAB: &str = include_str!("../../../../../web/labs/julibrot/lab.js");
-const DRIVE: &str = include_str!("../../../../../web/labs/julibrot/drive.html");
+const MAIN: &str = include_str!("../../../../../web/labs/julibrot/main.ts.j2");
+const LAB: &str = include_str!("../../../../../web/labs/julibrot/lab.ts.j2");
+const DRIVE: &str = include_str!("../../../../../web/labs/julibrot/drive.ts.j2");
+const DRIVE_HTML: &str = include_str!("../../../../../web/labs/julibrot/drive.html");
 const STYLE: &str = include_str!("../../../../../web/labs/julibrot/style.css");
-const WORKER: &str = include_str!("../../../../../web/labs/julibrot/worker.js");
+const WORKER: &str = include_str!("../../../../../web/labs/julibrot/worker.ts.j2");
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const LIB: &str = include_str!("../src/lib.rs");
 const RUNTIME: &str = include_str!("../src/runtime.rs");
@@ -26,7 +27,118 @@ static FRAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 const WORKER_BROWSER: &str = include_str!("../../worker/src/browser.rs");
 const WORKER_OWNER: &str = include_str!("../../worker/src/browser_owner.rs");
 const SAVED: &str = include_str!("../src/saved.rs");
+const BOUNDARY_SAVED: &str = include_str!("../../boundary/src/saved.rs");
 const WIRE: &str = include_str!("../../worker/src/wire.rs");
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn typed_lab_element_lookups_match_their_page_tags() {
+    fn tag_for_id<'a>(page: &'a str, id: &str) -> &'a str {
+        let marker = format!("id=\"{id}\"");
+        let at = page
+            .find(&marker)
+            .unwrap_or_else(|| panic!("missing element {id}"));
+        let open = page[..at].rfind('<').expect("element has an opening tag");
+        page[open + 1..]
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .next()
+            .expect("opening tag has a name")
+    }
+    fn check_calls(source: &str, page: &str, call: &str, tag: &str) -> usize {
+        let mut count = 0;
+        for (at, _) in source.match_indices(call) {
+            if at > 0 && source.as_bytes()[at - 1] == b'_' {
+                continue;
+            }
+            let tail = &source[at + call.len()..];
+            if let Some(id) = tail.split('"').next() {
+                assert_eq!(tag_for_id(page, id), tag, "{call}{id} targets {tag}");
+                count += 1;
+            }
+        }
+        count
+    }
+    let mut count = 0;
+    for (source, page) in [
+        (MAIN, INDEX),
+        (LAB, INDEX),
+        (DRIVE, DRIVE_HTML),
+        (WORKER, INDEX),
+    ] {
+        count += check_calls(source, page, "input(\"", "input");
+        count += check_calls(source, page, "select(\"", "select");
+        count += check_calls(source, page, "NUMBER(\"", "input");
+        count += check_calls(source, page, "SELECT_NUMBER(\"", "select");
+        count += check_calls(source, page, "SET(\"", "input");
+        for (ctor, tag) in [
+            ("HTMLCanvasElement", "canvas"),
+            ("HTMLPreElement", "pre"),
+            ("HTMLTextAreaElement", "textarea"),
+        ] {
+            for tail in source.split("node(\"").skip(1) {
+                let Some((id, after)) = tail.split_once('"') else {
+                    continue;
+                };
+                if after.starts_with(&format!(", {ctor})")) {
+                    assert_eq!(
+                        tag_for_id(page, id),
+                        tag,
+                        "node({id}, {ctor}) targets {tag}"
+                    );
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        count >= 20,
+        "typed literal lookups must remain under this census"
+    );
+    for box_name in ["a", "b"] {
+        for (prefix, tag) in [
+            ("rows", "select"),
+            ("name", "input"),
+            ("load", "button"),
+            ("delete", "button"),
+            ("copy", "button"),
+        ] {
+            assert_eq!(tag_for_id(INDEX, &format!("{prefix}-{box_name}")), tag);
+        }
+    }
+    for id in [
+        "o12",
+        "o13",
+        "o14",
+        "o23",
+        "o24",
+        "o34",
+        "q12",
+        "q13",
+        "q14",
+        "q23",
+        "q24",
+        "q34",
+        "q15",
+        "q25",
+        "q35",
+        "q45",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "origin-z-re",
+        "origin-z-im",
+        "origin-c-re",
+        "origin-c-im",
+        "origin-z-re-number",
+        "origin-z-im-number",
+        "origin-c-re-number",
+        "origin-c-im-number",
+    ] {
+        assert_eq!(tag_for_id(INDEX, id), "input", "dynamic input lookup {id}");
+    }
+}
 
 /// Every field the page facts must carry, in publication order.
 const PAGE_FACT_FIELDS: [&str; 125] = [
@@ -191,16 +303,17 @@ fn loader_version_one_and_abi_three_are_pinned_before_orbit_transfer() {
     assert_eq!(LAB.matches("./worker.js?v=1").count(), 1);
     assert!(!MAIN.contains("./worker.js?v=1"));
     let worker_url = LAB
-        .find("globalThis.JULIBROT_WORKER_URL =")
+        .find("(globalThis as typeof globalThis & { JULIBROT_WORKER_URL: string }).JULIBROT_WORKER_URL =")
         .expect("the lab module publishes the worker URL");
     let module_import = LAB
-        .find("await import(versioned(pkgUrl")
+        .find("await import(pkgPath)")
         .expect("the lab module imports the main wasm module");
     assert!(worker_url < module_import);
     // Both pages reach the lab through the one module, at the one loader version.
     assert!(INDEX.contains("./main.js?v=1"));
-    assert!(MAIN.contains("import { openLab } from \"./lab.js?v=1\";"));
-    assert!(DRIVE.contains("import { openLab } from \"./lab.js?v=1\";"));
+    assert!(MAIN.contains("const labPath: string = './lab.js?v=1';"));
+    assert!(DRIVE.contains("const labPath: string = './lab.js?v=1';"));
+    assert!(DRIVE_HTML.contains("src=\"./drive.js?v=1\""));
     assert!(FRAME.contains("WorkerChannel::new("));
     assert!(FRAME.contains("WorkerMode::WebWorker"));
     assert!(WORKER_OWNER.contains("const WORKER_URL_GLOBAL: &str = \"JULIBROT_WORKER_URL\""));
@@ -390,7 +503,7 @@ fn page_has_one_canvas_status_overlay_and_every_requested_control() {
     assert!(MAIN.contains("SET(id, NUMBER(`"), "unpaired origin slider");
     // A row writes the elements and crosses the app boundary as one transaction. The built-in
     // rows are read from the app until it runs out of them, so the page never names one.
-    assert!(MAIN.contains("row = JSON.parse(api.app_preset(id));"));
+    assert!(MAIN.contains("const parsed = jsonRow(api.app_preset(id));"));
     assert!(MAIN.contains("api.app_apply_saved_view(JSON.stringify(row));"));
     // Every field of a row reaches its control by name, so a row that grows a field reaches a
     // slider named after it with no edit to the loader. This is the whole of the mapping.
@@ -401,9 +514,9 @@ fn page_has_one_canvas_status_overlay_and_every_requested_control() {
     );
     assert!(MAIN.contains(r#"field.replaceAll("_", "-")"#));
     assert!(MAIN.contains("for (const [field, value] of Object.entries(row)) {"));
-    let preset =
-        SavedView::from_preset(preset_row(0).expect("first preset")).expect("serializable preset");
-    let preset_text = preset.to_page_json().expect("flat page JSON");
+    let preset = ember_lab_julibrot::saved_view_from_preset(preset_row(0).expect("first preset"))
+        .expect("serializable preset");
+    let preset_text = ember_lab_julibrot::saved_view_to_page_json(&preset).expect("flat page JSON");
     let preset_json: serde_json::Value = serde_json::from_str(&preset_text).expect("JSON object");
     for field in [
         "o12", "o13", "o14", "o23", "o24", "o34", "q12", "q13", "q14", "q23", "q24", "q34", "q15",
@@ -421,13 +534,25 @@ fn page_has_one_canvas_status_overlay_and_every_requested_control() {
         );
     }
     assert_eq!(
-        SavedView::from_page_json(&preset_text).expect("page JSON round trip"),
+        ember_lab_julibrot::saved_view_from_page_json(&preset_text).expect("page JSON round trip"),
         preset
     );
-    assert_eq!(MAIN.matches("api.app_set_object_angles(").count(), 1);
+    assert_eq!(
+        MAIN.matches("Reflect.apply(api.app_set_object_angles")
+            .count(),
+        1
+    );
     assert_eq!(MAIN.matches("api.app_set_plane_origin(").count(), 1);
-    assert_eq!(MAIN.matches("api.app_set_camera_angles(").count(), 1);
-    assert_eq!(MAIN.matches("api.app_set_camera_translation(").count(), 1);
+    assert_eq!(
+        MAIN.matches("Reflect.apply(api.app_set_camera_angles")
+            .count(),
+        1
+    );
+    assert_eq!(
+        MAIN.matches("Reflect.apply(api.app_set_camera_translation")
+            .count(),
+        1
+    );
     assert_eq!(MAIN.matches("api.app_set_camera(").count(), 1);
     assert_eq!(MAIN.matches("api.app_set_height(").count(), 1);
     assert_eq!(MAIN.matches("api.app_set_distances(").count(), 1);
@@ -461,9 +586,7 @@ fn a_row_can_be_copied_exactly_with_its_summary_beside_it() {
         );
     }
     // The exact row first, the sentence second, and the row is never picked apart to build it.
-    assert!(MAIN.contains(
-        "const rowText = (label, row) => `${JSON.stringify(row)}\\n${describeRow(label, row)}`;"
-    ));
+    assert!(MAIN.contains("const rowText = (label: string, row: Row): string => `${JSON.stringify(row)}\\n${describeRow(label, row)}`;"));
     // The live row comes from the one capture the page already had, not a second path to the app.
     assert!(MAIN.contains(r#"copyText("current", rowText("current", captureRow()))"#));
     assert_eq!(MAIN.matches("api.app_saved_view_json()").count(), 1);
@@ -609,7 +732,7 @@ fn a_click_names_a_point_and_every_zoom_is_taken_about_it() {
     // A row load clears the replaced picture's point before the atomic row restores its own.
     assert!(STATE.contains("pub const fn clear_crosshair(&mut self)"));
     assert_eq!(MAIN.matches("api.app_clear_crosshair();").count(), 1);
-    assert!(SAVED.contains("pub target: Option<SavedCentre>"));
+    assert!(BOUNDARY_SAVED.contains("pub target: Option<SavedCentre>"));
     assert!(STATE.contains("self.crosshair = target;"));
     // The page draws the marker from the projection and never from a pixel it remembered.
     assert!(MAIN.contains("const drawCrosshair = () => {"));
@@ -683,7 +806,11 @@ fn two_view_boxes_share_one_path_from_a_control_value_to_the_worker() {
         "id=\"morph\" type=\"range\" min=\"0\" max=\"1\" value=\"0\" step=\"any\" disabled"
     ));
     // Loading and morphing both go through one row applier and one atomic app boundary.
-    assert_eq!(MAIN.matches("const applyRow = row => {").count(), 1);
+    assert_eq!(
+        MAIN.matches("const applyRow = (row: Row): void => {")
+            .count(),
+        1
+    );
     // A morphed row carries the endpoints' precision: the working precision the arithmetic needs
     // is refused downstream, where a centre and its reference must agree bit for bit.
     assert!(SAVED.contains("round_centre("));
@@ -714,14 +841,15 @@ fn two_view_boxes_share_one_path_from_a_control_value_to_the_worker() {
     assert_eq!(MAIN.matches("STORAGE_STATUS = `unavailable:").count(), 2);
     // `t` is page state: it is a fact and never a stored field of the row.
     assert!(MAIN.contains("morph_t: MORPH.disabled ? null : Number(MORPH.value)"));
-    assert!(!SAVED.contains("pub morph_t"));
-    assert!(!SAVED.contains("pub t:"));
-    assert!(SAVED.contains("pub centre: SavedCentre,"));
-    assert!(SAVED.contains("pub zoom_log2: f64,"));
-    assert!(SAVED.contains("pub object: [f64; 6],"));
-    assert!(SAVED.contains("pub camera: [f64; 10],"));
-    assert!(SAVED.contains("pub camera_translation: [f64; 5],"));
-    assert!(MAIN.contains("affine.every(field => Number.isFinite(row[field]))"));
+    assert!(!BOUNDARY_SAVED.contains("pub morph_t"));
+    assert!(!BOUNDARY_SAVED.contains("pub t:"));
+    assert!(BOUNDARY_SAVED.contains("pub centre: SavedCentre,"));
+    assert!(BOUNDARY_SAVED.contains("pub zoom_log2: f64,"));
+    assert!(BOUNDARY_SAVED.contains("pub object: [f64; 6],"));
+    assert!(BOUNDARY_SAVED.contains("pub camera: [f64; 10],"));
+    assert!(BOUNDARY_SAVED.contains("pub camera_translation: [f64; 5],"));
+    assert!(MAIN.contains("affine.every(field =>"));
+    assert!(MAIN.contains("Number.isFinite(value[field])"));
 }
 
 #[test]
@@ -808,7 +936,7 @@ fn page_facts_carry_every_contract_field_without_fake_aggregate_counts() {
 
 #[test]
 fn immutable_boot_facts_are_merged_into_every_refresh() {
-    assert!(MAIN.contains("let BOOT_FACTS = Object.freeze({});"));
+    assert!(MAIN.contains("let BOOT_FACTS: Record<string, unknown> = Object.freeze({});"));
     assert!(MAIN.contains("BOOT_FACTS = Object.freeze({"));
     assert!(MAIN.contains(
         "Object.assign(appFacts ?? lab.facts(), BOOT_FACTS, pageFacts(), drawCrosshair())"
@@ -828,7 +956,9 @@ fn immutable_boot_facts_are_merged_into_every_refresh() {
 fn scene_update_controls_bind_the_checkbox_and_button_to_distinct_app_commands() {
     assert!(INDEX.contains(r#"<input id="auto-scene" type="checkbox" checked>"#));
     assert!(INDEX.contains(r#"<button id="update-scene" type="button">Update scene</button>"#));
-    assert!(MAIN.contains("api.app_set_scene_mode(event.target.checked ? 1 : 0);"));
+    assert!(
+        MAIN.contains("api.app_set_scene_mode(event.currentTarget instanceof HTMLInputElement")
+    );
     assert!(MAIN.contains("api.app_update_scene();"));
     assert!(MAIN.contains("facts.scene_mode === \"manual\" && facts.scene_update_pending"));
     assert!(MAIN.contains("facts.warp_kind === \"HoldStale\""));
@@ -972,7 +1102,7 @@ fn the_frame_loop_cannot_latch_on_a_frame_that_never_ran() {
     // The flag is cleared on the way into the turn, not on the way out of a callback that a page
     // the browser has stopped painting for may never receive.
     assert!(LAB.contains(
-        "  #runTurn(ticket, nowMs, viaFallback) {\n    if (!this.#rafPending || ticket !== this.#ticket) return;\n    this.#rafPending = false;\n"
+        "  #runTurn(ticket: number, nowMs: number, viaFallback: boolean): void {\n    if (!this.#rafPending || ticket !== this.#ticket) return;\n    this.#rafPending = false;\n"
     ));
     // One low-rate timer stands behind the animation callback, and the page itself owns no clock at
     // all: a timer in the document would be a second clock rather than a floor under a stopped one.
@@ -996,7 +1126,7 @@ fn the_frame_loop_cannot_latch_on_a_frame_that_never_ran() {
         .find("requestAnimationFrame(nowMs => this.#runTurn(ticket, nowMs, false));")
         .expect("the one animation frame is the scheduler's");
     let waiter = LAB
-        .find("#nextTurn() {")
+        .find("#nextTurn(): Promise<void> {")
         .expect("waiters go through one turn helper");
     assert!(scheduler < waiter);
     assert!(LAB.contains("await this.#nextTurn();"));
@@ -1100,14 +1230,14 @@ fn a_transient_fence_refusal_is_survived_rather_than_ending_the_page() {
 fn the_lab_can_be_opened_settled_and_read_by_a_script() {
     for required in [
         "export async function openLab({ canvas",
-        "applyRow(row) {",
-        "set(field, value) {",
-        "facts() {",
-        "settle({ level = \"Final\", timeoutMs = SETTLE_TIMEOUT_MS, requireNewScene = false } = {}) {",
-        "async frame({ timeoutMs = SETTLE_TIMEOUT_MS, allowOlderScene = false } = {}) {",
+        "applyRow(row: SavedRow | string): this {",
+        "set(field: string, value: string | number): this {",
+        "facts(): Facts {",
+        "settle({ level = \"Final\", timeoutMs = SETTLE_TIMEOUT_MS, requireNewScene = false }: SettleOptions = {}): Promise<Facts> {",
+        "async frame({ timeoutMs = SETTLE_TIMEOUT_MS, allowOlderScene = false }: FrameOptions = {}): Promise<{",
         "requestMeasurement() {",
         "stop() {",
-        "onTurn(listener) {",
+        "onTurn(listener: TurnListener): () => boolean {",
     ] {
         assert!(LAB.contains(required), "missing lab entry: {required}");
     }
@@ -1246,19 +1376,19 @@ fn the_presented_frame_is_read_back_without_a_context_flag() {
 #[test]
 fn the_driver_page_states_the_row_and_prints_the_census_beside_the_facts() {
     for required in [
-        r#"<canvas id="julibrot" width="960" height="540"></canvas>"#,
-        r#"<pre id="report">"#,
-        "globalThis.lab = lab;",
+        "(globalThis as typeof globalThis & { lab: Lab; census: typeof census }).lab = lab;",
         "lab.applyRow(row)",
         "await lab.settle(options)",
         "await lab.frame()",
-        "function census(rgba)",
+        "function census(rgba: Uint8Array)",
     ] {
         assert!(
             DRIVE.contains(required),
             "missing driver contract: {required}"
         );
     }
+    assert!(DRIVE_HTML.contains(r#"<canvas id="julibrot" width="960" height="540"></canvas>"#));
+    assert!(DRIVE_HTML.contains(r#"<pre id="report">"#));
     // The four classes the proofs count, in the order they must be tested: the pass clear is an
     // exact colour that also satisfies the exterior band, so an exact test running second would
     // never fire and the clear would be reported as exterior.
@@ -1273,7 +1403,7 @@ fn the_driver_page_states_the_row_and_prints_the_census_beside_the_facts() {
     assert!(DRIVE.contains("else counts.other += 1;"));
     // A row arrives from the query string or from a message; nothing is typed into a control.
     assert!(DRIVE.contains("new URLSearchParams(globalThis.location.search)"));
-    assert!(DRIVE.contains("event.data.kind === \"JulibrotRow\""));
+    assert!(DRIVE.contains("data?.['kind'] === 'JulibrotRow'"));
     assert!(!DRIVE.contains("localStorage"));
 }
 
