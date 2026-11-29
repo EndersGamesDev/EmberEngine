@@ -1,0 +1,106 @@
+    import type { InitInput } from '../../wasm/ember_lab_heap/ember_lab_heap.js';
+    type HeapWasm = Pick<typeof import('../../wasm/ember_lab_heap/ember_lab_heap.js'),
+      'cancel_heap_spike' | 'run_heap_spike_json'> & {
+        default: (input: { module_or_path: InitInput }) => Promise<unknown>;
+      };
+    const wasmSpecifier: string = './pkg/ember_lab_heap.js?v=spike-1';
+    const wasmModule: unknown = await import(wasmSpecifier);
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value);
+    const isHeapWasm = (value: unknown): value is HeapWasm =>
+      isRecord(value) && (['default', 'cancel_heap_spike', 'run_heap_spike_json'] satisfies Array<keyof HeapWasm>)
+        .every(name => typeof value[name] === 'function');
+    if (!isHeapWasm(wasmModule)) throw new Error('Heap wasm module has missing exports');
+    const { default: init, cancel_heap_spike, run_heap_spike_json } = wasmModule;
+    const element = <T extends Element>(selector: string, constructor: { new(): T }): T => {
+      const found = document.querySelector(selector);
+      if (!(found instanceof constructor)) throw new Error(`missing ${selector}`);
+      return found;
+    };
+    const child = (parent: Element, selector: string): HTMLElement => {
+      const found = parent.querySelector(selector);
+      if (!(found instanceof HTMLElement)) throw new Error(`missing ${selector}`);
+      return found;
+    };
+    type CaseView = Partial<SpikeReportOutput['cases'][number]> & Pick<SpikeReportOutput['cases'][number], 'name' | 'status'>;
+    type SpikeView = Omit<Partial<SpikeReportOutput>, 'cases'> & { cases: CaseView[] };
+    const isSpikeReport = (value: unknown): value is SpikeView =>
+      isRecord(value) && Array.isArray(value['cases'])
+      && value['cases'].every(result => isRecord(result)
+        && typeof result['name'] === 'string' && typeof result['status'] === 'string');
+    const parseSpikeReport = (json: string): SpikeView => {
+      const value: unknown = JSON.parse(json);
+      if (!isSpikeReport(value)) throw new Error('invalid spike report');
+      return value;
+    };
+
+    const run = element("#run", HTMLButtonElement);
+    const canvas = element("#adapter-canvas", HTMLCanvasElement);
+    const facts = element("#facts", HTMLElement);
+    const names = ["direct-overlap-refusal", "scratch-copy-dynamic-offset-vertex-load", "ping-pong-dynamic-offset-vertex-load"];
+    let generation = 0;
+
+    function withDeadline<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
+      let timeout: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<T>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(`whole spike exceeded ${milliseconds} ms`)), milliseconds);
+      });
+      return Promise.race([promise, deadline]).finally(() => clearTimeout(timeout));
+    }
+
+    function resetCards(text: string) {
+      for (const name of names) {
+        const card = element(`#${name}`, HTMLElement);
+        card.className = "";
+        child(card, "strong").textContent = `WAIT · ${name}`;
+        child(card, "pre").textContent = text;
+      }
+    }
+
+    function failCards(text: string) {
+      for (const name of names) {
+        const card = element(`#${name}`, HTMLElement);
+        card.className = "fail";
+        child(card, "strong").textContent = `FAIL · ${name}`;
+        child(card, "pre").textContent = text;
+      }
+    }
+
+    async function runSpike() {
+      generation += 1;
+      const token = generation;
+      cancel_heap_spike();
+      run.disabled = true;
+      resetCards("running with a 4,000 ms poll deadline…");
+      try {
+        const report = parseSpikeReport(await withDeadline(run_heap_spike_json(canvas), 20000));
+        if (token !== generation) return;
+        facts.textContent = JSON.stringify({ ...report, cases: undefined }, null, 2);
+        for (const result of report.cases) {
+          const card = element(`#${result.name}`, HTMLElement);
+          card.className = result.status.toLowerCase();
+          child(card, "strong").textContent = `${result.status} · ${result.name}`;
+          const detail: unknown = result.detail;
+          child(card, "pre").textContent = detail == null ? null : String(detail);
+        }
+      } catch (error) {
+        if (token !== generation) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        facts.textContent = `INITIALIZATION FAIL · ${detail}`;
+        failCards(`FAIL before cases could run · ${detail}`);
+      } finally {
+        if (token === generation) run.disabled = false;
+      }
+    }
+
+    run.addEventListener("click", () => { void runSpike(); });
+    try {
+      await init({ module_or_path: new URL("./pkg/ember_lab_heap_bg.wasm?v=spike-1", import.meta.url) });
+      facts.textContent = "wasm loaded · browser observations pending";
+      void runSpike();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      facts.textContent = `WASM LOAD FAIL · ${detail}`;
+      failCards(`FAIL before cases could run · ${detail}`);
+      run.disabled = true;
+    }

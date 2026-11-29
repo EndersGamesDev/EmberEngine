@@ -15,8 +15,8 @@ Each independently released game or lab owns a series. Its application, core, se
 | `end-game` | `end-game`, `end-game-core` | `12.0.0` |
 | `what-is-this` | `what-is-this`, `what-is-this-boundary` | `1.0.0` |
 | `julibrot` | `ember-julibrot-app`, `ember-julibrot-boundary`, `ember-julibrot-kernels`, `ember-julibrot-math`, `ember-julibrot-present`, `ember-julibrot-shader`, `ember-julibrot-worker` | `1.0.0` |
-| `heap` | `ember-lab-heap` | `0.1.0` |
-| `layer` | `ember-lab-layer` | `0.1.0` |
+| `heap` | `ember-lab-heap`, `ember-lab-heap-boundary` | `0.1.0` |
+| `layer` | `ember-lab-layer`, `ember-lab-layer-boundary` | `0.1.0` |
 
 A lab with no historical release tag begins at `0.1.0`; a lab with a historical tag begins at that tag's major in `.0.0` form.
 

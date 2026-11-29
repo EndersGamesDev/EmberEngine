@@ -58,6 +58,7 @@ pub fn boundary(input: TokenStream) -> TokenStream {
 
 struct Container {
     direction: Tokens,
+    allows_static_borrow: bool,
     tag: Option<LitStr>,
     rename: Option<RenameRule>,
     deny_unknown_fields: bool,
@@ -83,7 +84,8 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                     "tuple or unit struct shape is unsupported; use a named struct",
                 ));
             };
-            let (fields, keys) = fields_tokens(&fields.named, options.rename)?;
+            let (fields, keys) =
+                fields_tokens(&fields.named, options.rename, options.allows_static_borrow)?;
             (
                 quote!(::ember_boundary::Shape::Object(&[#(#fields),*])),
                 keys,
@@ -109,6 +111,7 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
 
 fn container(attrs: &[Attribute]) -> syn::Result<Container> {
     let mut direction = None;
+    let mut allows_static_borrow = false;
     let mut tag = None;
     let mut rename = None;
     let mut deny_unknown_fields = false;
@@ -125,6 +128,7 @@ fn container(attrs: &[Attribute]) -> syn::Result<Container> {
                     "both" => quote!(::ember_boundary::Direction::Both),
                     _ => return Err(syn::Error::new(value.span(), "unknown boundary direction")),
                 });
+                allows_static_borrow = value.value() == "output";
                 Ok(())
             })?;
         } else if attr.path().is_ident("serde") {
@@ -150,6 +154,7 @@ fn container(attrs: &[Attribute]) -> syn::Result<Container> {
         direction: direction.ok_or_else(|| {
             syn::Error::new(proc_macro2::Span::call_site(), "missing boundary direction")
         })?,
+        allows_static_borrow,
         tag,
         rename,
         deny_unknown_fields,
@@ -170,7 +175,8 @@ fn enum_tokens(data: DataEnum, options: &Container) -> syn::Result<Parts> {
         let shape = match variant.fields {
             Fields::Unit if !intersection => quote!(::ember_boundary::VariantShape::Unit),
             Fields::Named(fields) if !intersection && options.tag.is_some() => {
-                let (fields, field_keys) = fields_tokens(&fields.named, None)?;
+                let (fields, field_keys) =
+                    fields_tokens(&fields.named, None, options.allows_static_borrow)?;
                 keys.extend(field_keys);
                 quote!(::ember_boundary::VariantShape::Object(&[#(#fields),*]))
             }
@@ -178,7 +184,7 @@ fn enum_tokens(data: DataEnum, options: &Container) -> syn::Result<Parts> {
                 if intersection && options.tag.is_some() && fields.unnamed.len() == 1 =>
             {
                 let ty = &fields.unnamed[0].ty;
-                let ty_ref = type_ref(ty, None)?;
+                let ty_ref = type_ref(ty, None, options.allows_static_borrow)?;
                 let tag = options.tag.as_ref().expect("checked above");
                 quote!({
                     const _: () = ::ember_boundary::assert_intersection::<#ty>(#tag);
@@ -227,6 +233,7 @@ fn enum_tokens(data: DataEnum, options: &Container) -> syn::Result<Parts> {
 fn fields_tokens(
     fields: &syn::punctuated::Punctuated<syn::Field, Token![,]>,
     rename: Option<RenameRule>,
+    allows_static_borrow: bool,
 ) -> syn::Result<(Vec<Tokens>, Vec<LitStr>)> {
     let mut output = Vec::new();
     let mut keys = Vec::new();
@@ -241,7 +248,7 @@ fn fields_tokens(
             return Err(error(field, "boundary(omit_none) requires an Option field"));
         }
         let wide = wide_tokens(field, &options)?;
-        let ty = type_ref(&field.ty, wide.as_ref())?;
+        let ty = type_ref(&field.ty, wide.as_ref(), allows_static_borrow)?;
         let input_optional = options.default || nullable;
         let output_optional = options.omit_none;
         output.push(quote! {
@@ -420,9 +427,27 @@ fn variant_options(attrs: &[Attribute]) -> syn::Result<bool> {
     Ok(intersection)
 }
 
-fn type_ref(ty: &Type, wide: Option<&Tokens>) -> syn::Result<Tokens> {
+fn type_ref(ty: &Type, wide: Option<&Tokens>, allows_static_borrow: bool) -> syn::Result<Tokens> {
+    if let Type::Reference(reference) = ty {
+        if reference.mutability.is_none()
+            && reference
+                .lifetime
+                .as_ref()
+                .is_some_and(|lifetime| lifetime.ident == "static")
+            && matches!(&*reference.elem, Type::Path(path) if path.path.is_ident("str"))
+        {
+            if !allows_static_borrow {
+                return Err(error(
+                    ty,
+                    "borrowed static strings require an output-only boundary",
+                ));
+            }
+            return Ok(quote!(::ember_boundary::TypeRef::String));
+        }
+        return Err(error(ty, "unsupported boundary field type"));
+    }
     if let Type::Array(array) = ty {
-        let inner = type_ref(&array.elem, wide)?;
+        let inner = type_ref(&array.elem, wide, allows_static_borrow)?;
         let len = &array.len;
         return Ok(quote!(::ember_boundary::TypeRef::Array(&#inner, #len)));
     }
@@ -430,7 +455,7 @@ fn type_ref(ty: &Type, wide: Option<&Tokens>) -> syn::Result<Tokens> {
         let items = tuple
             .elems
             .iter()
-            .map(|item| type_ref(item, wide))
+            .map(|item| type_ref(item, wide, allows_static_borrow))
             .collect::<syn::Result<Vec<_>>>()?;
         return Ok(quote!(::ember_boundary::TypeRef::Tuple(&[#(#items),*])));
     }
@@ -455,7 +480,7 @@ fn type_ref(ty: &Type, wide: Option<&Tokens>) -> syn::Result<Tokens> {
         let Some(GenericArgument::Type(inner)) = args.args.first() else {
             return Err(syn::Error::new_spanned(ty, "unsupported generic argument"));
         };
-        let inner = type_ref(inner, wide)?;
+        let inner = type_ref(inner, wide, allows_static_borrow)?;
         return Ok(if ident == "Option" {
             quote!(::ember_boundary::TypeRef::Nullable(&#inner))
         } else {

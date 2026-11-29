@@ -25,6 +25,10 @@ const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const HUB_TEMPLATE: &str = include_str!("../../../web/hub.ts.j2");
 const ARENA_LANDING_TEMPLATE: &str = include_str!("../../../web/games/arena/landing.ts.j2");
 const LEAGUE_LANDING_TEMPLATE: &str = include_str!("../../../web/games/league/landing.ts.j2");
+const LAYER_INDEX_TEMPLATE: &str = include_str!("../../../web/labs/layer/index.ts.j2");
+const HEAP_INDEX_TEMPLATE: &str = include_str!("../../../web/labs/heap/index.ts.j2");
+const HEAP_BENCH_TEMPLATE: &str = include_str!("../../../web/labs/heap/bench.ts.j2");
+const HEAP_SPIKE_TEMPLATE: &str = include_str!("../../../web/labs/heap/spike.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
 const WHAT_IS_THIS_MAIN_TEMPLATE: &str =
@@ -126,7 +130,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 62] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 66] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -872,6 +876,55 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 62] = [
         source: V29_SETTINGS_TEST_TEMPLATE,
         imports: &[],
     },
+    BehaviourTemplate {
+        name: "layer-index",
+        source_path: "web/labs/layer/index.ts.j2",
+        output_path: "ts/labs/layer/index.ts",
+        source: LAYER_INDEX_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-layer",
+            specifier: "../../ember-lab-layer.js",
+            names: &["DemoFactsOutput", "StepReportOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-index",
+        source_path: "web/labs/heap/index.ts.j2",
+        output_path: "ts/labs/heap/index.ts",
+        source: HEAP_INDEX_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &[
+                "BatchReportOutput",
+                "ConformanceReportOutput",
+                "InitReportOutput",
+                "SelectionReportOutput",
+            ],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-bench",
+        source_path: "web/labs/heap/bench.ts.j2",
+        output_path: "ts/labs/heap/bench.ts",
+        source: HEAP_BENCH_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &["DrawReportOutput", "MeasurementOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "heap-spike",
+        source_path: "web/labs/heap/spike.ts.j2",
+        output_path: "ts/labs/heap/spike.ts",
+        source: HEAP_SPIKE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-lab-heap",
+            specifier: "../../ember-lab-heap.js",
+            names: &["SpikeReportOutput"],
+        }],
+    },
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1286,7 +1339,7 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 9] {
+const fn feeds() -> [Feed; 11] {
     [
         Feed {
             module: "arena",
@@ -1311,6 +1364,14 @@ const fn feeds() -> [Feed; 9] {
         Feed {
             module: "ember-loader",
             descriptions: ember_loader::boundary_descriptions(),
+        },
+        Feed {
+            module: "ember-lab-layer",
+            descriptions: ember_lab_layer_boundary::boundary_descriptions(),
+        },
+        Feed {
+            module: "ember-lab-heap",
+            descriptions: ember_lab_heap_boundary::boundary_descriptions(),
         },
         Feed {
             module: "ember-boundary",

@@ -830,7 +830,7 @@ fn rgba_fnv1a64(rgba: &[u8]) -> u64 {
 
 fn rgba_runs(rgba: &[u8]) -> Vec<RgbaRun> {
     let (pixels, remainder) = rgba.as_chunks::<4>();
-    assert_eq!(remainder, &[], "the whole-grid copy is packed RGBA");
+    assert!(remainder.is_empty(), "the whole-grid copy is packed RGBA");
     let mut runs: Vec<RgbaRun> = Vec::new();
     for &rgba in pixels {
         if let Some(run) = runs.last_mut()
@@ -947,8 +947,8 @@ fn two_palettes_recolour_one_completed_scene_through_the_offscreen_route() {
     assert_eq!(classic.rgba.len(), ice.rgba.len());
     let (classic_pixels, classic_remainder) = classic.rgba.as_chunks::<4>();
     let (ice_pixels, ice_remainder) = ice.rgba.as_chunks::<4>();
-    assert_eq!(classic_remainder, &[]);
-    assert_eq!(ice_remainder, &[]);
+    assert_eq!(classic_remainder, [0u8; 0]);
+    assert_eq!(ice_remainder, [0u8; 0]);
     assert!(
         classic_pixels
             .iter()

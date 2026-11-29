@@ -1,6 +1,6 @@
 //! Pure comparison arithmetic for the live Mode C versus layer GPU oracle.
 
-use serde::Serialize;
+pub use crate::page_reports::{ImageComparison, NumericComparison};
 
 pub const SAMPLE_COUNT: usize = 8;
 pub const RECORD_STRIDE: usize = 256;
@@ -11,31 +11,6 @@ pub const IMAGE_BYTES_PER_ROW: u32 = 256;
 pub const IMAGE_BYTES: usize = IMAGE_BYTES_PER_ROW as usize * IMAGE_HEIGHT as usize;
 pub const RECORD_BYTES: usize = SAMPLE_COUNT * RECORDS_PER_SAMPLE * RECORD_STRIDE;
 pub const F32_TOLERANCE: f32 = 4.0e-5;
-
-/// Numeric comparison of two GPU-produced edge-pose sample sets.
-#[derive(Clone, Debug, Serialize)]
-pub struct NumericComparison {
-    pub sampled_indices: Vec<u32>,
-    pub compared_records: usize,
-    pub compared_components: usize,
-    pub exact_components: usize,
-    pub mismatched_components: usize,
-    pub tolerance: f32,
-    pub max_abs_error: f32,
-    pub pass: bool,
-}
-
-/// Exact byte-level comparison of the two small-rung presentation images.
-#[derive(Clone, Debug, Serialize)]
-pub struct ImageComparison {
-    pub width: u32,
-    pub height: u32,
-    pub compared_pixels: u32,
-    pub mismatched_pixels: u32,
-    pub mode_c_checksum: String,
-    pub layer_checksum: String,
-    pub pass: bool,
-}
 
 /// Chooses stable samples spanning the beginning, interior, and end of a delivered range.
 #[must_use]
@@ -69,6 +44,10 @@ fn component(bytes: &[u8], offset: usize) -> Result<f32, String> {
 }
 
 /// Compares the first 16 bytes of every 256-byte-aligned copied record.
+///
+/// # Panics
+///
+/// Panics only if the fixed eight-sample comparison exceeds u32, which the sample count cannot arrange.
 pub fn compare_records(
     mode_c: &[u8],
     layer: &[u8],
@@ -104,10 +83,12 @@ pub fn compare_records(
     }
     Ok(NumericComparison {
         sampled_indices: indices,
-        compared_records: record_count,
-        compared_components: record_count * 4,
-        exact_components,
-        mismatched_components,
+        compared_records: u32::try_from(record_count).expect("fixed record sample count fits u32"),
+        compared_components: u32::try_from(record_count * 4)
+            .expect("fixed component count fits u32"),
+        exact_components: u32::try_from(exact_components).expect("fixed exact count fits u32"),
+        mismatched_components: u32::try_from(mismatched_components)
+            .expect("fixed mismatch count fits u32"),
         tolerance: F32_TOLERANCE,
         max_abs_error,
         pass: mismatched_components == 0,

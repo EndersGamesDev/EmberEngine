@@ -16,6 +16,7 @@ mod lattice;
 mod mode_c;
 #[cfg(test)]
 mod page_contract;
+pub mod page_reports;
 mod selection;
 mod span;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -53,14 +54,18 @@ pub use lattice_gpu::{
     start_heap_lattice, take_heap_lattice_panic,
 };
 pub use mode_c::{
-    ComparatorWork, EqualWorkSignature, ModeCFrameUniform, layer_comparator_draw_shader,
-    layer_comparator_kernel, mode_c_pose, mode_c_register, mode_c_shader,
+    ComparatorWork, EqualWorkSignature, ModeCFrameUniform, equal_work_signature_for_work,
+    layer_comparator_draw_shader, layer_comparator_kernel, mode_c_pose, mode_c_register,
+    mode_c_shader,
 };
 pub use selection::{SelectionEpoch, SurfaceOwnership};
 pub use span::{
     DataSpan, DeliveryPlan, DispatchHeader, PackedSpan, SpanArena, SpanDirectory, SpanError,
     SpanPlan, StaticHeaders, WallTerm,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use ember_lab_heap_boundary::boundary_descriptions;
 #[cfg(target_arch = "wasm32")]
 pub use spike::{cancel_heap_spike, run_heap_spike_json};
 

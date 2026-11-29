@@ -139,6 +139,10 @@ converted_javascript=(
     web/hub.js
     web/games/arena/landing.js
     web/games/league/landing.js
+    web/labs/heap/index.js
+    web/labs/heap/bench.js
+    web/labs/heap/spike.js
+    web/labs/layer/index.js
     web/hosts.test.mjs
     web/loader.test.mjs
     deploy/check-hosts.mjs
@@ -204,6 +208,10 @@ no_inline_pages=(
     "web/games/arena/v31/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/what-is-this/v1/index.html|  <script type=\"module\">import \"./main.js?v=1\";</script>"
     "web/labs/julibrot/drive.html|  <script type=\"module\" src=\"./drive.js?v=1\"></script>"
+    "web/labs/heap/index.html|  <script type=\"module\" src=\"./index.js?v=10\"></script>"
+    "web/labs/heap/bench.html|  <script type=\"module\" src=\"./bench.js?v=3\"></script>"
+    "web/labs/heap/spike.html|  <script type=\"module\" src=\"./spike.js?v=spike-1\"></script>"
+    "web/labs/layer/index.html|  <script type=\"module\" src=\"./index.js?v=5\"></script>"
 )
 for specification in "${no_inline_pages[@]}"; do
     page="${specification%%|*}"
@@ -1111,11 +1119,15 @@ ok "emitted Julibrot control page binds every control through its first frame"
 for module in \
     target/web-generated/js/hub.js \
     target/web-generated/js/games/arena/landing.js \
-    target/web-generated/js/games/league/landing.js
+    target/web-generated/js/games/league/landing.js \
+    target/web-generated/js/labs/heap/index.js \
+    target/web-generated/js/labs/heap/bench.js \
+    target/web-generated/js/labs/heap/spike.js \
+    target/web-generated/js/labs/layer/index.js
 do
-    [ -s "$module" ] || bad "converted hub or landing module is missing: $module"
+    [ -s "$module" ] || bad "converted page module is missing: $module"
 done
-ok "hub and both scoped landing modules are emitted"
+ok "hub, both scoped landings and all four developer lab modules are emitted"
 end_game_modules=(
     target/web-generated/js/games/end-game/v12/main.js
     target/web-generated/js/games/end-game/v12/dialogue.js

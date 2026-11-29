@@ -2,7 +2,8 @@ export interface UnsafeResult {
   value: any;
 }
 
-export function clean(): void;
+export function clean(canvas: HTMLCanvasElement): Promise<void>;
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export function reachesUnsafe(): UnsafeResult;
 

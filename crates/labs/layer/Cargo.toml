@@ -8,6 +8,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bytemuck.workspace = true
+ember-lab-layer-boundary = { path = "boundary" }
 naga = { version = "24", features = ["wgsl-in"] }
 serde.workspace = true
 thiserror.workspace = true

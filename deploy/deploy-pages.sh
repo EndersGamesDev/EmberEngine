@@ -10,7 +10,7 @@
 #
 # Server-build/workstation dry-run recipe:
 #   npm ci
-#   cargo build --target wasm32-unknown-unknown --release -p fire -p arena -p kings -p league -p what-is-this -p end-game -p ember-loader -p ember-julibrot-app --lib
+#   cargo build --target wasm32-unknown-unknown --release -p fire -p arena -p kings -p league -p what-is-this -p end-game -p ember-loader -p ember-julibrot-app -p ember-lab-heap -p ember-lab-layer --lib
 #   CARGO_WASM_RELEASE="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/fire.wasm"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/arena.wasm"
@@ -20,6 +20,8 @@
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/end_game.wasm"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/ember_loader.wasm"
 #   wasm-bindgen --target web --out-dir web/labs/julibrot/pkg "$CARGO_WASM_RELEASE/ember_lab_julibrot.wasm"
+#   wasm-bindgen --target web --out-dir web/labs/heap/pkg "$CARGO_WASM_RELEASE/ember_lab_heap.wasm"
+#   wasm-bindgen --target web --out-dir web/labs/layer/pkg "$CARGO_WASM_RELEASE/ember_lab_layer.wasm"
 # Copy web/pkg from the server into this checkout, then assemble without builds:
 #   EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh
 # Assemble the same tree as a release archive without committing or pushing:
@@ -218,8 +220,14 @@ if [ "${EMBER_PAGES_PREBUILT:-}" = 1 ]; then
     for artifact in ember_lab_julibrot.js ember_lab_julibrot_bg.wasm ember_lab_julibrot.d.ts ember_lab_julibrot_bg.wasm.d.ts; do
         [ -f "web/labs/julibrot/pkg/$artifact" ] || missing+=("web/labs/julibrot/pkg/$artifact")
     done
+    for lab in heap layer; do
+        bundle="ember_lab_$lab"
+        for artifact in "$bundle.js" "${bundle}_bg.wasm" "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do
+            [ -f "web/labs/$lab/pkg/$artifact" ] || missing+=("web/labs/$lab/pkg/$artifact")
+        done
+    done
     if [ "${#missing[@]}" -ne 0 ]; then
-        echo "FAILED: EMBER_PAGES_PREBUILT=1 requires all six game bundles, the shared loader and the Julibrot lab bundle; missing:" >&2
+        echo "FAILED: EMBER_PAGES_PREBUILT=1 requires six game bundles, the shared loader and Julibrot, Heap and Layer lab bundles; missing:" >&2
         printf '  %s\n' "${missing[@]}" >&2
         exit 1
     fi
@@ -230,7 +238,7 @@ bash deploy/stamp-version.sh
 CARGO_WASM_RELEASE="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
 
 if [ "${EMBER_PAGES_PREBUILT:-}" = 1 ]; then
-    echo "== using six prebuilt game bundles, the shared loader and the Julibrot lab bundle from web/pkg =="
+    echo "== using six prebuilt game bundles, the shared loader and three lab bundles =="
 else
     echo "== building wasm =="
     cargo build --target wasm32-unknown-unknown --release -p arena --lib

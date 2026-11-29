@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "ebb75745a905559c188b2cbc460fcb2141c06ae10ac34e6aad30e6662d76ebb0";
+const TEMPLATE_HASH: &str = "380fcf94c03b8fbc63e03920c29949ec9218d9110ddf5c54860597e8fd22da74";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -312,6 +312,193 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
                 "one browser-session event per increment; 1000 per second need 285000 years to reach 2^53"
             ),
             precise(
+                "ember-lab-heap.BatchReport.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.ConformanceReport.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.DrawReport.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.DrawReport.per_frame_cpu_to_gpu_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.DrawReport.scene_setup_cpu_to_gpu_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            exact("ember-lab-heap.EqualWorkSignature.index_hash"),
+            exact("ember-lab-heap.EqualWorkSignature.kernel_hash"),
+            exact("ember-lab-heap.EqualWorkSignature.pose_hash"),
+            precise(
+                "ember-lab-heap.EqualWorkSignature.submitted_edges",
+                "0..=9,007,199,254,740,991 fixed lattice submitted edges"
+            ),
+            precise(
+                "ember-lab-heap.FrameReport.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.FrameReport.gpu_copy_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.InitReport.configured_layer_byte_budget",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.InitReport.heap_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.InitReport.scratch_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.LabFacts.data_heap_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.LabFacts.image_heap_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.LabFacts.scene_setup_cpu_to_gpu_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.Measurement.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.Measurement.per_frame_cpu_to_gpu_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.delivered_copies",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.generation",
+                "0..=9,007,199,254,740,991 browser-session generation stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.gpu_copy_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.ideal_vertex_invocations",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.layer_allocation_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.layer_slot_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.logical_output_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.requested_copies",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.requested_edges",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.reserved_output_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.scratch_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.SelectionReport.submitted_indices",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.StepFact.heap_frame_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-heap.StepFact.traditional_frame_bytes",
+                "0..=9,007,199,254,740,991 WebGL2 bounded workload stays below 2^53"
+            ),
+            precise(
+                "ember-lab-layer.CapabilityFacts.max_buffer_size",
+                "0..=9,007,199,254,740,991 WebGL2 device bytes"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.address_elements",
+                "0..=4,294,967,295 address elements"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.aggregate_byte_ceiling",
+                "0..=9,007,199,254,740,991 WebGL2 device bytes"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.byte_budget_elements",
+                "0..=9,007,199,254,740,991 layer budget elements"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.bytes_per_element",
+                "0..=9,007,199,254,740,991 configured slot bytes"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.dimension_elements",
+                "0..=9,007,199,254,740,991 WebGL2 dimension elements"
+            ),
+            precise(
+                "ember-lab-layer.Grid1DLimit.max_elements",
+                "0..=4,294,967,295 admitted elements"
+            ),
+            precise(
+                "ember-lab-layer.StepCapacity.copies",
+                "0..=9,007,199,254,740,991 fixed-ladder copies"
+            ),
+            precise(
+                "ember-lab-layer.StepCapacity.output_bytes",
+                "0..=9,007,199,254,740,991 fixed-ladder bytes"
+            ),
+            precise(
+                "ember-lab-layer.StepCapacity.output_side",
+                "0..=9,007,199,254,740,991 fixed-ladder side"
+            ),
+            precise(
+                "ember-lab-layer.StepCapacity.requested_edges",
+                "0..=9,007,199,254,740,991 fixed-ladder edges"
+            ),
+            precise(
+                "ember-lab-layer.StepReport.delivered_edges",
+                "0..=9,007,199,254,740,991 fixed-ladder edges"
+            ),
+            precise(
+                "ember-lab-layer.StepReport.instances",
+                "0..=4,294,967,295 instances"
+            ),
+            precise(
+                "ember-lab-layer.StepReport.output_bytes",
+                "0..=9,007,199,254,740,991 fixed-ladder bytes"
+            ),
+            precise(
+                "ember-lab-layer.StepReport.requested_edges",
+                "0..=9,007,199,254,740,991 fixed-ladder edges"
+            ),
+            precise(
+                "ember-lab-layer.StepReport.shown_edges",
+                "0..=4,294,967,295 shown edges"
+            ),
+            precise(
                 "ember-loader.Event.loaded",
                 "0..=9,007,199,254,740,991 browser resource bytes"
             ),
@@ -324,7 +511,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 138);
+    assert_eq!(manifest.files.len(), 148);
     assert!(
         manifest
             .files
@@ -370,7 +557,7 @@ fn assert_behaviour_input(
     expected.extend(
         fs::read(repository_path(template_path)).expect("the behaviour template is readable"),
     );
-    assert_eq!(rendered.as_bytes(), expected);
+    assert_eq!(rendered.as_bytes(), expected, "{rendered_path}");
     assert!(
         line_map.lines[..first_body_line]
             .iter()
@@ -572,6 +759,26 @@ const BEHAVIOUR_TEMPLATES: &[(&str, &str, &str)] = &[
 fn behaviour_inputs_have_exact_bodies_and_adjacent_template_line_maps() {
     let bundle = bundle();
     let added_templates = [
+        (
+            "ts/labs/layer/index.ts",
+            "web/labs/layer/index.ts.j2",
+            "// Generated from web/labs/layer/index.ts.j2 at golden. Do not edit.\nimport type { DemoFactsOutput, StepReportOutput } from '../../ember-lab-layer.js';\n\n",
+        ),
+        (
+            "ts/labs/heap/index.ts",
+            "web/labs/heap/index.ts.j2",
+            "// Generated from web/labs/heap/index.ts.j2 at golden. Do not edit.\nimport type { BatchReportOutput, ConformanceReportOutput, InitReportOutput, SelectionReportOutput } from '../../ember-lab-heap.js';\n\n",
+        ),
+        (
+            "ts/labs/heap/bench.ts",
+            "web/labs/heap/bench.ts.j2",
+            "// Generated from web/labs/heap/bench.ts.j2 at golden. Do not edit.\nimport type { DrawReportOutput, MeasurementOutput } from '../../ember-lab-heap.js';\n\n",
+        ),
+        (
+            "ts/labs/heap/spike.ts",
+            "web/labs/heap/spike.ts.j2",
+            "// Generated from web/labs/heap/spike.ts.j2 at golden. Do not edit.\nimport type { SpikeReportOutput } from '../../ember-lab-heap.js';\n\n",
+        ),
         (
             "ts/hub.ts",
             "web/hub.ts.j2",

@@ -13,6 +13,7 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use crate::page_reports::*;
 use ember_lab_layer::geometry::{
     Prism, lattice_copy_count, lattice_edge_count, lattice_steps, prism,
 };
@@ -23,17 +24,16 @@ use wgpu::util::DeviceExt as _;
 use crate::browser_error::publish_browser_error;
 use crate::completion::{MAX_COMPLETION_POLLS, PollCounter};
 use crate::conformance::{
-    IMAGE_BYTES, IMAGE_BYTES_PER_ROW, IMAGE_HEIGHT, IMAGE_WIDTH, ImageComparison,
-    NumericComparison, RECORD_BYTES, RECORD_STRIDE, compare_images, compare_records,
-    deterministic_indices,
+    IMAGE_BYTES, IMAGE_BYTES_PER_ROW, IMAGE_HEIGHT, IMAGE_WIDTH, NumericComparison, RECORD_BYTES,
+    RECORD_STRIDE, compare_images, compare_records, deterministic_indices,
 };
 use crate::executor::texture;
 use crate::selection::{SelectionEpoch, SurfaceOwnership};
 use crate::{
-    BOX_INDICES, ComparatorWork, DataSpan, EqualWorkSignature, ExecutorDispatch, GpuKernel,
-    GpuKernelExecutor, GpuKernelExecutorConfig, KernelDesc, ModeCFrameUniform, RegisteredKernel,
-    box_vertices, frame_for, layer_comparator_draw_shader, layer_comparator_kernel, mode_a_records,
-    mode_a_shader, mode_c_register, mode_c_shader,
+    BOX_INDICES, ComparatorWork, DataSpan, ExecutorDispatch, GpuKernel, GpuKernelExecutor,
+    GpuKernelExecutorConfig, KernelDesc, ModeCFrameUniform, RegisteredKernel, box_vertices,
+    equal_work_signature_for_work, frame_for, layer_comparator_draw_shader,
+    layer_comparator_kernel, mode_a_records, mode_a_shader, mode_c_register, mode_c_shader,
 };
 
 const HEAP_SIDE: u16 = 512;
@@ -139,105 +139,6 @@ impl Mode {
             _ => Err(LatticeError::UnknownMode(value.to_string())),
         }
     }
-}
-
-#[derive(Clone, Serialize)]
-struct SelectionReport {
-    generation: u64,
-    mode: &'static str,
-    requested_step: u32,
-    requested_axes: [u32; 5],
-    requested_copies: u64,
-    requested_edges: u64,
-    delivered_copies: u64,
-    delivered_edges: u32,
-    submitted_indices: u64,
-    ideal_vertex_invocations: u64,
-    compute_passes: u32,
-    copy_commands: u32,
-    gpu_copy_bytes: u64,
-    per_frame_cpu_to_gpu_bytes: u32,
-    logical_output_bytes: u64,
-    reserved_output_bytes: u64,
-    scratch_bytes: u64,
-    layer_slot_bytes: u64,
-    layer_allocation_bytes: u64,
-    policy: u32,
-    limiting_term: String,
-    wall_arithmetic: String,
-    equal_work_signature: Option<EqualWorkSignature>,
-    timing_status: &'static str,
-}
-
-#[derive(Serialize)]
-struct InitReport {
-    adapter: String,
-    backend: String,
-    webgl_only: bool,
-    heap_side: u16,
-    heap_layers: u16,
-    heap_bytes: u64,
-    scratch_layers: u32,
-    scratch_bytes: u64,
-    descriptor_capacity: u32,
-    span_capacity: u32,
-    handle_capacity: u32,
-    header_stride: u32,
-    max_texture_dimension_2d: u32,
-    max_texture_array_layers: u32,
-    max_uniform_buffer_binding_size: u32,
-    configured_layer_byte_budget: u64,
-    timestamp_query_exposed: bool,
-    timestamp_query_used: bool,
-    completion_poll_limit: u32,
-    output_path: &'static str,
-    completion: &'static str,
-    initial: SelectionReport,
-}
-
-#[derive(Serialize)]
-struct FrameReport {
-    generation: u64,
-    mode: &'static str,
-    delivered_edges: u32,
-    per_frame_cpu_to_gpu_bytes: u32,
-    compute_passes: u32,
-    copy_commands: u32,
-    gpu_copy_bytes: u64,
-}
-
-#[derive(Serialize)]
-struct BatchReport {
-    generation: u64,
-    mode: &'static str,
-    repeats: u32,
-    elapsed_ms: f64,
-    normalized_ms: f64,
-    fence_polls: u32,
-    fence_wait_ms: f64,
-    microseconds_per_edge: Option<f64>,
-    delivered_edges: u32,
-    per_frame_cpu_to_gpu_bytes: u32,
-    timing_method: &'static str,
-    gpu_timestamp_ms: Option<f64>,
-}
-
-#[derive(Serialize)]
-struct ConformanceReport {
-    generation: u64,
-    requested_step: u32,
-    requested_axes: [u32; 5],
-    policy: u32,
-    mode_c_delivered_edges: u32,
-    layer_delivered_edges: u32,
-    counts_match: bool,
-    signatures_match: bool,
-    numeric: NumericComparison,
-    image_step: u32,
-    image_edges: u32,
-    image: ImageComparison,
-    status: &'static str,
-    timing_qualified: bool,
 }
 
 struct PendingFence {
@@ -1193,7 +1094,7 @@ impl LatticeLab {
                     wall_arithmetic: format!(
                         "whole copies min(requested {requested_copies}, paired heap {heap_copies}, u32 {address_copies}, POLICY {draw_copies}) = {delivered_copies}; edges = copies * 3000"
                     ),
-                    equal_work_signature: Some(EqualWorkSignature::for_work(
+                    equal_work_signature: Some(equal_work_signature_for_work(
                         &self.object,
                         axes,
                         0.0,
@@ -1263,7 +1164,7 @@ impl LatticeLab {
                         "whole copies min(requested {requested_copies}, layer square-slot {wall_copies}, u32 {address_copies}, POLICY {policy_copies}) = {delivered_copies}; live max side {} from min(device dimension, configured 64 MiB two-slot budget)",
                         self.layer_max_side
                     ),
-                    equal_work_signature: Some(EqualWorkSignature::for_work(
+                    equal_work_signature: Some(equal_work_signature_for_work(
                         &self.object,
                         axes,
                         0.0,
@@ -2441,7 +2342,7 @@ pub async fn conform_heap_lattice_json() -> Result<String, JsValue> {
             borrow_for_generation(&lab, generation, "reading the selection before conformance")
                 .map_err(JsValue::from)?;
         (
-            Mode::from_label(borrowed.active.mode).map_err(JsValue::from)?,
+            Mode::from_label(&borrowed.active.mode).map_err(JsValue::from)?,
             borrowed.active.requested_step,
             borrowed.active.policy,
         )

@@ -1,0 +1,5 @@
+error: borrowed static strings require an output-only boundary
+ --> tests/ui/reference_input.rs:6:12
+  |
+6 |     label: &'static str,
+  |            ^^^^^^^^^^^^

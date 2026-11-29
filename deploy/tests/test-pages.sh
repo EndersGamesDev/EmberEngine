@@ -214,6 +214,40 @@ printf 'original end game page\n' > "$SEED/games/end-game/v1/index.html"
 printf 'original end game bundle\n' > "$SEED/games/end-game/v1/pkg/end_game_bg.wasm"
 export SHIM_PAGES_SEED="$SEED"
 
+echo "== fresh prebuilt fixture requires the lab declarations before any build-mode run =="
+FRESH_REPO="$TMP/fresh-prebuilt"
+cp -a "$REPO" "$FRESH_REPO"
+mkdir -p "$FRESH_REPO/web/pkg"
+for bundle in fire arena kings league what_is_this end_game ember_loader; do
+    for artifact in "$bundle.js" "${bundle}_bg.wasm" "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do
+        printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/pkg/$artifact"
+    done
+done
+for artifact in ember_lab_julibrot.js ember_lab_julibrot_bg.wasm ember_lab_julibrot.d.ts ember_lab_julibrot_bg.wasm.d.ts; do
+    printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/labs/julibrot/pkg/$artifact"
+done
+if (cd "$FRESH_REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/fresh-missing.log" 2>&1; then
+    bad "fresh prebuilt mode accepted missing Heap and Layer packages"
+else
+    ok "fresh prebuilt mode refused missing Heap and Layer packages"
+fi
+contains "$(cat "$TMP/fresh-missing.log")" "web/labs/heap/pkg/ember_lab_heap.d.ts" "fresh prebuilt failure names Heap declarations"
+contains "$(cat "$TMP/fresh-missing.log")" "web/labs/layer/pkg/ember_lab_layer.d.ts" "fresh prebuilt failure names Layer declarations"
+contains "$(cat "$TMP/fresh-missing.log")" "PREBUILT=1 requires six game bundles" "fresh prebuilt failure occurs at the package precondition"
+for lab in heap layer; do
+    bundle="ember_lab_$lab"
+    mkdir -p "$FRESH_REPO/web/labs/$lab/pkg"
+    for artifact in "$bundle.js" "${bundle}_bg.wasm" "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do
+        printf 'fresh prebuilt %s\n' "$artifact" > "$FRESH_REPO/web/labs/$lab/pkg/$artifact"
+    done
+done
+if (cd "$FRESH_REPO" && SHIM_PUBLISHED="$TMP/fresh-published" SHIM_GIT_INDEX="$TMP/fresh-index" EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/fresh-complete.log" 2>&1; then
+    ok "fresh prebuilt mode assembled with all three lab packages"
+else
+    bad "fresh prebuilt mode failed with complete lab packages"
+    tail -40 "$TMP/fresh-complete.log" >&2
+fi
+
 echo "== ordinary build assembles all live games and the Julibrot lab =="
 : > "$SHIM_LOG"
 rm -f "$SHIM_GIT_INDEX"

@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use serde::Serialize;
 use wgpu::util::DeviceExt;
 
 use crate::compute::{
@@ -12,6 +11,7 @@ use crate::compute::{
 };
 use crate::geometry;
 use crate::kernels::{LATTICE_EDGE_KERNEL, LatticeUniform};
+use crate::page_reports::{DemoFacts, StepCapacity, StepReport};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 
@@ -135,57 +135,6 @@ struct CameraUniform {
     yaw: f32,
     pitch: f32,
     distance: f32,
-}
-
-#[derive(Serialize)]
-struct DemoFacts {
-    adapter: String,
-    backend: String,
-    vertices: usize,
-    edges: usize,
-    derived_edge_length: f64,
-    cap_circumradius: f64,
-    base_vertex_grid: (u32, u32),
-    base_edge_grid: (u32, u32),
-    pose_limit: Grid1DLimit,
-    steps: Vec<StepCapacity>,
-    per_frame_cpu_to_gpu_bytes_when_delivered: u32,
-    hue_mapping: &'static str,
-    projection_validity: &'static str,
-    completion: &'static str,
-    capabilities: crate::compute::CapabilityFacts,
-}
-
-#[derive(Clone, Serialize)]
-struct StepCapacity {
-    step: u32,
-    axes: [u32; 5],
-    copies: u64,
-    requested_edges: u64,
-    output_side: u64,
-    output_bytes: u64,
-    fifth_range: f64,
-    arithmetically_deliverable: bool,
-    refusal: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct StepReport {
-    requested_step: u32,
-    requested_axes: [u32; 5],
-    requested_edges: u64,
-    delivered_edges: u64,
-    shown_step: u32,
-    shown_axes: [u32; 5],
-    shown_edges: u64,
-    instances: u64,
-    draw_calls: u32,
-    compute_passes: u32,
-    per_frame_cpu_to_gpu_bytes: u32,
-    output_grid: Option<(u32, u32)>,
-    output_bytes: u64,
-    visible: &'static str,
-    refusal: Option<String>,
 }
 
 struct StepResources {
@@ -440,8 +389,10 @@ impl Demo {
                 info.name
             },
             backend: format!("{:?}", info.backend),
-            vertices: object.vertices.len(),
-            edges: object.edges.len(),
+            vertices: u32::try_from(object.vertices.len())
+                .map_err(|_| LayerError::Resource("vertex count exceeds u32".into()))?,
+            edges: u32::try_from(object.edges.len())
+                .map_err(|_| LayerError::Resource("edge count exceeds u32".into()))?,
             derived_edge_length: object.edge_length,
             cap_circumradius: object.cap_circumradius,
             base_vertex_grid: IndexSpace::Grid1D(1_200).rect(),

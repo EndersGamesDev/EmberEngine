@@ -377,9 +377,18 @@ mod tests {
             64,
             RefinementLevel::Preview,
         );
-        assert_eq!(&shallow.bytes()[32..48], bytemuck::cast_slice(&map[0]));
-        assert_eq!(&shallow.bytes()[80..96], bytemuck::cast_slice(&centre.hi));
-        assert_eq!(&shallow.bytes()[96..112], bytemuck::cast_slice(&centre.lo));
+        assert_eq!(
+            &shallow.bytes()[32..48],
+            bytemuck::cast_slice::<_, u8>(&map[0])
+        );
+        assert_eq!(
+            &shallow.bytes()[80..96],
+            bytemuck::cast_slice::<_, u8>(&centre.hi)
+        );
+        assert_eq!(
+            &shallow.bytes()[96..112],
+            bytemuck::cast_slice::<_, u8>(&centre.lo)
+        );
         assert_eq!(&shallow.bytes()[136..144], &[0; 8]);
         let deep = PerturbUniform::from_parts(
             PLANE,

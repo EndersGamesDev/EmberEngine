@@ -231,11 +231,17 @@ The release workflow performs the authoritative build. A manual compute host can
 
 ```sh
 npm ci
-cargo build --target wasm32-unknown-unknown --release -p fire -p arena -p kings -p what-is-this --lib
+cargo build --target wasm32-unknown-unknown --release -p fire -p arena -p kings -p league -p what-is-this -p end-game -p ember-loader -p ember-julibrot-app -p ember-lab-heap -p ember-lab-layer --lib
 wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/fire.wasm
 wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/arena.wasm
 wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/kings.wasm
 wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/what_is_this.wasm
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/league.wasm
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/end_game.wasm
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/ember_loader.wasm
+wasm-bindgen --target web --out-dir web/labs/julibrot/pkg target/wasm32-unknown-unknown/release/ember_lab_julibrot.wasm
+wasm-bindgen --target web --out-dir web/labs/heap/pkg target/wasm32-unknown-unknown/release/ember_lab_heap.wasm
+wasm-bindgen --target web --out-dir web/labs/layer/pkg target/wasm32-unknown-unknown/release/ember_lab_layer.wasm
 ```
 
-After copying `web/pkg` into the local checkout, install exact Node 24.20.0 and npm 11.19.0 and run `npm ci`; then `EMBER_PAGES_PREBUILT=1 EMBER_PAGES_ARCHIVE=<output.tar.gz> bash deploy/deploy-pages.sh` performs the dry-run assembly without Cargo or wasm-bindgen. Prebuilt mode refuses to emit the archive unless the required JavaScript, declarations and background wasm files are present; it never publishes Pages.
+After copying `web/pkg` and the three lab `pkg` directories into the local checkout, install exact Node 24.20.0 and npm 11.19.0 and run `npm ci`; then `EMBER_PAGES_PREBUILT=1 EMBER_PAGES_ARCHIVE=<output.tar.gz> bash deploy/deploy-pages.sh` performs the dry-run assembly without Cargo or wasm-bindgen. Prebuilt mode refuses to emit the archive unless the required JavaScript, declarations and background wasm files are present; it never publishes Pages.

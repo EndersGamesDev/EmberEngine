@@ -27,6 +27,12 @@ struct WideIntegers {
     precise: i64,
 }
 
+#[derive(Boundary, Serialize)]
+#[boundary(direction = "output")]
+struct StaticText {
+    label: &'static str,
+}
+
 fn workspace(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -160,4 +166,17 @@ fn wide_integer_declarations_reach_descriptors_and_schema() {
         schema["properties"]["precise"]["description"],
         "64-bit integer represented as a JavaScript number; precision bound: -9,007,199,254,740,991..=9,007,199,254,740,991."
     );
+}
+
+#[test]
+fn borrowed_static_text_has_string_boundary_and_json_shape() {
+    let value = StaticText { label: "stable" };
+    assert_eq!(
+        serde_json::to_string(&value).expect("serializes"),
+        r#"{"label":"stable"}"#
+    );
+    let Shape::Object(fields) = StaticText::DESCRIPTION.shape else {
+        panic!("static text fixture must be an object");
+    };
+    assert!(matches!(fields[0].ty, TypeRef::String));
 }

@@ -1,0 +1,5 @@
+error: unsupported boundary field type
+ --> tests/ui/reference_non_str.rs:6:12
+  |
+6 |     value: &'static u8,
+  |            ^^^^^^^^^^^

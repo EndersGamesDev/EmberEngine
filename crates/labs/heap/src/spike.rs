@@ -1,6 +1,6 @@
 //! Browser output-path spike and native contract evidence.
 
-use serde::Serialize;
+use crate::page_reports::CaseResult;
 
 const EXPECTED: [f32; 4] = [0.25, -0.5, 1.5, 7.0];
 const SOURCE: [u32; 3] = [2, 3, 1];
@@ -28,13 +28,6 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) @interpo
 }
 @fragment fn fragment_main(input: VertexOut) -> @location(0) vec4<f32> { return input.value; }
 ";
-
-#[derive(Debug, Serialize)]
-struct CaseResult {
-    name: &'static str,
-    status: &'static str,
-    detail: String,
-}
 
 fn aligned_header_upload(alignment: u32) -> (u32, Vec<u8>) {
     let alignment = alignment.max(16);
@@ -91,13 +84,13 @@ mod browser {
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll, Waker};
 
-    use serde::Serialize;
+    use crate::page_reports::SpikeReport;
     use wasm_bindgen::prelude::*;
     use wgpu::util::DeviceExt;
 
     use super::{
-        CONSUMER_SHADER, CaseResult, DESTINATION, EXPECTED, PRODUCER_SHADER, SOURCE,
-        aligned_header_upload, exact_case, overlap_case,
+        CONSUMER_SHADER, DESTINATION, EXPECTED, PRODUCER_SHADER, SOURCE, aligned_header_upload,
+        exact_case, overlap_case,
     };
 
     const SIDE: u32 = 8;
@@ -105,17 +98,6 @@ mod browser {
     const DEADLINE_MS: f64 = 4_000.0;
 
     thread_local! { static GENERATION: Cell<u64> = const { Cell::new(0) }; }
-
-    #[derive(Serialize)]
-    struct SpikeReport {
-        adapter: String,
-        backend: String,
-        header_stride: u32,
-        source: [u32; 3],
-        destination: [u32; 3],
-        expected: [f32; 4],
-        cases: Vec<CaseResult>,
-    }
 
     struct Spike {
         device: wgpu::Device,

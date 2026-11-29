@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use serde::Serialize;
 use thiserror::Error;
 use wgpu::util::DeviceExt;
 
@@ -145,56 +144,7 @@ pub enum LayerError {
     Mapping(String),
 }
 
-/// Facts proved before any user kernel is accepted.
-#[derive(Clone, Debug, Serialize)]
-pub struct CapabilityFacts {
-    /// Stable format used by every slot.
-    pub slot_format: &'static str,
-    /// Exposed MRT attachment count.
-    pub max_color_attachments: u32,
-    /// Exposed sampled-texture count per shader stage.
-    pub vertex_texture_units: u32,
-    /// Exposed two-dimensional texture limit.
-    pub max_texture_dimension_2d: u32,
-    /// Configured device buffer limit, also used as the layer's aggregate texture budget.
-    pub max_buffer_size: u64,
-    /// Whether RGBA32F advertises both rendering and sampling.
-    pub rgba32f_render_and_sample: bool,
-    /// Golden output checksum after rendering and mapping.
-    pub golden_checksum: Option<f64>,
-}
-
-/// Runtime ceiling for one square-packed `Grid1D` allocation.
-#[derive(Clone, Debug, Serialize)]
-pub struct Grid1DLimit {
-    /// Number of RGBA32F slots in the allocation.
-    pub slot_count: u32,
-    /// Bytes occupied by one logical element across every slot.
-    pub bytes_per_element: u64,
-    /// Maximum logical elements permitted by the texture dimension.
-    pub dimension_elements: u64,
-    /// Maximum logical elements permitted by the layer's square-padded byte budget.
-    pub byte_budget_elements: u64,
-    /// Maximum logical elements addressable by the dialect's `u32` index.
-    pub address_elements: u64,
-    /// Tightest of the dimension, byte-budget, and address ceilings.
-    pub max_elements: u64,
-    /// Aggregate byte ceiling used for this allocation class.
-    pub aggregate_byte_ceiling: u64,
-}
-
-impl Grid1DLimit {
-    /// Exact square-padded allocation bytes for a logical element count.
-    #[must_use]
-    pub fn required_bytes(&self, elements: u64) -> Option<u64> {
-        let side = if elements == 0 {
-            0
-        } else {
-            elements.saturating_sub(1).isqrt().saturating_add(1)
-        };
-        side.checked_mul(side)?.checked_mul(self.bytes_per_element)
-    }
-}
+pub use ember_lab_layer_boundary::capability::{CapabilityFacts, Grid1DLimit};
 
 struct Slot {
     texture: wgpu::Texture,
