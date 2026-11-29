@@ -20,6 +20,20 @@ pub struct OverlayDraw {
     pub textures_delta: egui::TexturesDelta,
     pub primitives: Vec<egui::ClippedPrimitive>,
     pub screen: egui_wgpu::ScreenDescriptor,
+    pub resume: bool,
+    pub quit: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct MenuView<'a> {
+    pub open: bool,
+    pub base_hint: bool,
+    pub fullscreen: bool,
+    pub keyboard_hint: &'static str,
+    pub exit_warning: Option<&'static str>,
+    pub capture_error: Option<&'static str>,
+    pub title: &'a str,
+    pub message: &'a str,
 }
 
 pub struct Overlay {
@@ -58,9 +72,14 @@ impl Overlay {
 
     /// Feed a window event; true when egui consumed it (visible overlay
     /// interaction — don't also treat it as game input).
-    pub fn on_window_event(&mut self, window: &Window, event: &winit::event::WindowEvent) -> bool {
+    pub fn on_window_event(
+        &mut self,
+        window: &Window,
+        event: &winit::event::WindowEvent,
+        menu_open: bool,
+    ) -> bool {
         let response = self.state.on_window_event(window, event);
-        self.visible && response.consumed
+        (self.visible || menu_open) && response.consumed
     }
 
     /// Build this frame's UI. `scene_age_ms` = how stale the presented
@@ -71,6 +90,7 @@ impl Overlay {
         frame_dt: f32,
         scene_age_ms: f32,
         size: [u32; 2],
+        menu: MenuView<'_>,
     ) -> OverlayDraw {
         if frame_dt > 0.0 {
             let fps = 1.0 / frame_dt;
@@ -80,8 +100,11 @@ impl Overlay {
         let mut throttle_on = self.throttle_on;
         let mut slider_hz = self.slider_hz;
         let fps = self.fps_smoothed;
+        let mut resume = false;
+        let mut quit = false;
         let output = self.ctx.run(raw, |ctx| {
-            egui::Window::new("ATW rig")
+            if self.visible {
+                egui::Window::new("ATW rig")
                 .default_pos([12.0, 12.0])
                 .resizable(false)
                 .show(ctx, |ui| {
@@ -97,6 +120,45 @@ impl Overlay {
                     ui.label(format!("scene-frame age: {scene_age_ms:6.1} ms"));
                     ui.small("age >> frame time = presenter re-presenting (warp rig)");
                 });
+            }
+            if menu.open {
+                egui::Window::new(menu.title)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .resizable(false)
+                    .collapsible(false)
+                    .show(ctx, |ui| {
+                        ui.label("Esc: leave fullscreen → release mouse → toggle menu; one step per press");
+                        ui.label("Esc or Resume: return with mouse free");
+                        ui.label(menu.message);
+                        if ui.button("Resume — mouse stays free").clicked() { resume = true; }
+                        if ui.button("Quit game").clicked() { quit = true; }
+                    });
+            }
+            if menu.base_hint && !menu.open {
+                egui::Area::new("mouse-free-hint".into())
+                    .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0])
+                    .show(ctx, |ui| {
+                        if menu.exit_warning.is_some() {
+                            ui.label("Mouse free — click game to capture · Esc for menu");
+                        } else if menu.fullscreen {
+                            ui.label("Mouse free — click game to capture · Esc leaves fullscreen");
+                        } else {
+                            ui.label("Mouse free — click game to capture · Esc for menu");
+                        }
+                        if let Some(error) = menu.capture_error {
+                            ui.label(error);
+                        }
+                        if let Some(warning) = menu.exit_warning {
+                            ui.label(warning);
+                        }
+                        ui.label(menu.keyboard_hint);
+                    });
+            }
+            if !menu.base_hint && !menu.open && let Some(warning) = menu.exit_warning {
+                egui::Area::new("fullscreen-exit-hint".into())
+                    .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0])
+                    .show(ctx, |ui| { ui.label(warning); });
+            }
         });
         self.throttle_on = throttle_on;
         self.slider_hz = slider_hz;
@@ -112,6 +174,8 @@ impl Overlay {
                 size_in_pixels: size,
                 pixels_per_point: output.pixels_per_point,
             },
+            resume,
+            quit,
         }
     }
 }

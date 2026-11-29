@@ -41,6 +41,7 @@ pub struct Game {
     previous: u32,
     guard_release_required: bool,
     third_person: bool,
+    snapshot_mode: bool,
     feedback: Feedback,
     wake: f32,
     stair_eye: camera::StairEye,
@@ -103,10 +104,52 @@ mod tests {
             previous: 0,
             guard_release_required: false,
             third_person: false,
+            snapshot_mode: false,
             feedback: Feedback::default(),
             wake: 0.0,
             stair_eye: camera::StairEye::default(),
         }
+    }
+
+    #[test]
+    fn native_menu_pauses_and_resume_returns_to_running_simulation() {
+        let mut g = game();
+        let before = g.sim.time;
+        g.menu_changed(true);
+        g.update(&InputState::default(), STEP * 3.0);
+        assert_eq!(g.sim.time, before);
+        g.menu_changed(false);
+        g.update(&InputState::default(), STEP * 3.0);
+        assert!(g.sim.time > before);
+    }
+
+    #[test]
+    fn native_focus_loss_pauses_until_focus_returns_without_a_menu() {
+        let mut g = game();
+        let before = g.sim.time;
+        g.focus_changed(false, false);
+        g.update(&InputState::default(), STEP * 3.0);
+        assert_eq!(g.sim.time, before);
+        g.focus_changed(true, false);
+        g.update(&InputState::default(), STEP * 3.0);
+        assert!(g.sim.time > before);
+        let resumed = g.sim.time;
+        g.focus_changed(false, true);
+        g.focus_changed(true, true);
+        g.update(&InputState::default(), STEP * 3.0);
+        assert_eq!(g.sim.time, resumed);
+    }
+
+    #[test]
+    fn snapshot_pause_survives_focus_and_menu_changes() {
+        let mut g = game();
+        g.snapshot_mode = true;
+        g.menu_changed(false);
+        g.focus_changed(false, false);
+        g.focus_changed(true, false);
+        let before = g.sim.time;
+        g.update(&InputState::default(), STEP * 3.0);
+        assert_eq!(g.sim.time, before);
     }
 
     #[test]
@@ -821,6 +864,7 @@ pub fn run() {
         previous: 0,
         guard_release_required: false,
         third_person: false,
+        snapshot_mode: false,
         feedback: Feedback::default(),
         wake: 1.0,
         stair_eye: camera::StairEye::default(),
@@ -830,6 +874,7 @@ pub fn run() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var_os("EMBER_CAPTURE_PATH").is_some() {
         passive = true;
+        game.snapshot_mode = true;
         game.wake = 0.0;
         match std::env::var("END_GAME_SCENE").as_deref() {
             Ok("castle") | Ok("enemy") => {
@@ -1176,6 +1221,30 @@ pub fn run() {
 }
 
 impl EmberGame for Game {
+    fn menu_message(&self) -> &'static str {
+        "Game paused."
+    }
+
+    fn menu_changed(&mut self, open: bool) {
+        UI.with(|cell| {
+            let mut ui = cell.borrow_mut();
+            ui.paused = self.snapshot_mode || open;
+            ui.guard_reset = open;
+            ui.actions = 0;
+            ui.attacks = 0;
+        });
+    }
+
+    fn focus_changed(&mut self, focused: bool, menu_open: bool) {
+        UI.with(|cell| {
+            let mut ui = cell.borrow_mut();
+            ui.paused = self.snapshot_mode || !focused || menu_open;
+            ui.guard_reset = !focused || menu_open;
+            ui.actions = 0;
+            ui.attacks = 0;
+        });
+    }
+
     fn update(&mut self, input: &InputState, dt: f32) -> Frame {
         let ui = UI.with(|cell| {
             let mut value = cell.borrow_mut();
