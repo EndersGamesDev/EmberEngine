@@ -182,6 +182,10 @@ The frozen diagnostic source keeps its historical behavior while its lint annota
 
 The diagnostic crate's client-network dependency is now wasm-only, matching its sole caller and removing it from native builds (`9324f9af`).
 
+### Julibrot Lab engineering
+
+The directed interval hypot regression now checks enclosure of the exact value between adjacent binary64 numbers without pinning the platform's scalar hypot result. Narrowing the interval past either neighbour still fails the test; production arithmetic is unchanged (`587f1d73`).
+
 ### Engine and workspace debt cleanup
 
 The compiler-owned boundary foundation now describes every Rust protocol, loader event and catalog or host-book value that crosses into scripts, including directional omission and nullability, Serde tags and casing, League's intersected command payload and generated JSON Schema validation (`a9a30aca`, `0868bd83`).

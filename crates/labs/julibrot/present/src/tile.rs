@@ -1570,18 +1570,17 @@ mod tests {
     }
 
     #[test]
-    fn directed_interval_hypot_encloses_exact_value_when_scalar_forms_differ() {
+    fn directed_interval_hypot_encloses_exact_value_between_adjacent_floats() {
         const EXACT_VALUE_FLOOR: f64 = f64::from_bits(0x3fc2_1a18_51ff_630a);
         const EXACT_VALUE_CEILING: f64 = f64::from_bits(0x3fc2_1a18_51ff_630b);
 
+        // Exact arithmetic puts hypot(0.1, 0.1) strictly between these adjacent
+        // binary64 values. Scalar hypot may return either one on different platforms.
+        assert_eq!(
+            EXACT_VALUE_CEILING.to_bits(),
+            EXACT_VALUE_FLOOR.to_bits() + 1
+        );
         let input = 0.1_f64;
-        let platform_value = input.hypot(input);
-        let squared = input * input;
-        let square_sum_value = (squared + squared).sqrt();
-        assert_eq!(platform_value.to_bits(), EXACT_VALUE_FLOOR.to_bits());
-        assert_eq!(square_sum_value.to_bits(), EXACT_VALUE_CEILING.to_bits());
-        assert_ne!(platform_value.to_bits(), square_sum_value.to_bits());
-
         let point = DirectedInterval::point(input).expect("finite interval point");
         let enclosure = point.hypot(point).expect("finite composed hypot interval");
         assert!(enclosure.lower <= EXACT_VALUE_FLOOR);
