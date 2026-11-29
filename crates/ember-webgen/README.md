@@ -1,6 +1,6 @@
 # Typed web generator
 
-`ember-webgen` is the native release-artifact generator for compiler-owned web boundary declarations. It links the Arena, Fire, Kings, League, loader and catalog/address-book registration slices directly, renders strict embedded Minijinja templates, and writes JSON schemas from the same descriptions. It is a standalone native tool; none of its dependencies enters a game or loader wasm graph.
+`ember-webgen` is the native release-artifact generator for compiler-owned web boundary declarations. It links the Arena, Fire, Kings, League, what-is-this-boundary, loader and catalog/address-book registration slices directly, renders strict embedded Minijinja templates, and writes JSON schemas from the same descriptions. The diagnostic report's description comes from a host-only data crate, without linking its numerical or graphics application.
 
 Run `cargo run -p ember-webgen --release -- --out target/web-generated/$SOURCE_SHA` from the repository root. The source identifier is `EMBER_SOURCE_SHA` when set and otherwise `git rev-parse HEAD`; an empty identifier is refused. The SHA-scoped directory owns provenance and the manifest, while every run removes and refreshes `target/web-generated/ts` and `target/web-generated/node-ts` as exact copies of the scoped compiler inputs. The checked-in TypeScript projects therefore retain stable, reviewable paths without losing commit-specific output.
 

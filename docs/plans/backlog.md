@@ -55,6 +55,9 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## platform-web-deploy
 
+- The checked what-is-this page has emitted Node smokes for failed wasm loading and a distinct-realm Julibrot lab, but its nine stages have not been run in a real browser; needs: serve the assembled page in a browser with and without WebGPU and verify per-stage failure text, download and opt-in submission.
+- `deploy/tests/test-typescript.sh` still permits assigning `JSON.parse` directly to an implicit `any` in a template; extend the existing source-AST gate with a negative fixture that rejects an unannotated parse result without rejecting guarded `unknown` decoders.
+- The what-is-this Pages fixture assembles with shims; needs: run an unshimmed Pages archive assembly from a source tree with the required live publication inputs and compare the stamped `main.js` bytes with the emitted module.
 - Typed-web wasm-glue detection keys on a literal `wasm` path segment in `deploy/tests/test-typescript.sh`, coupled to `deploy/stage-wasm-types.sh:89-95` as its sole writer; a tracked declaration-origin manifest would make the gate independent of directory spelling.
 - The source-side qualified-name selection in `deploy/tests/test-typescript.sh` takes the outermost segment while the declaration walker takes the innermost, so one shared entity-name resolver should define both selections.
 - Typed-web production policy excludes `*.test.*` sources, leaving `web/games/fire/v2/fire.test.mts.j2` outside the compiler-API gate; a separately scoped test-source policy would close that coverage gap without treating fixtures as production.
