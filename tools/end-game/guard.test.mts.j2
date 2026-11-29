@@ -15,6 +15,7 @@ interface TestEvent extends UnknownRecord {
   target: unknown;
   currentTarget: unknown;
   preventDefault(): void;
+  stopImmediatePropagation(): void;
 }
 type Listener = (event: TestEvent) => unknown;
 interface ParameterDouble {
@@ -104,13 +105,14 @@ function fixture() {
     constructor(tagName='div',id='') { this.id=id;this.tagName=tagName.toUpperCase(); }
     addEventListener(name: string,fn: Listener) { const list=this.handlers.get(name)||[];list.push(fn);this.handlers.set(name,list); }
     emit(name: string,props: UnknownRecord = {}) {
-      const event = {pointerId:1,pointerType:'touch',button:0,buttons:0,repeat:false,preventDefault(){event.prevented=true;},target:this,currentTarget:this,...props} as TestEvent;
+      const event = {pointerId:1,pointerType:'touch',button:0,buttons:0,repeat:false,preventDefault(){event.prevented=true;},stopImmediatePropagation(){},target:this,currentTarget:this,...props} as TestEvent;
       for(const listener of this.handlers.get(name)||[]) listener(event);
+      if(name==='click') this.onclick?.(event);
       return event;
     }
     querySelector(selector: string): ElementDouble | null { return get(selector); }
     querySelectorAll(_selector?: string): ElementDouble[] { return []; }
-    setPointerCapture() {} focus() {} append() {} replaceChildren() {} close() {this.open=false;} showModal(){this.open=true;}
+    setPointerCapture() {} requestPointerLock() {calls.push(['request-lock']);return Promise.resolve();} focus() {} append() {} replaceChildren() {} close() {this.open=false;} showModal(){this.open=true;}
     getContext(){return null;} getBoundingClientRect(){return {left:0,top:0,width:100,height:100};}
   }
   class HTMLElementDouble extends ElementDouble {}
@@ -153,6 +155,8 @@ function fixture() {
   const heavyMatch=html.match(/<button[^>]*class="touch-heavy"[^>]*data-action="(\d+)"/);assert.ok(heavyMatch);
   heavy.dataset['action']=heavyMatch[1] ?? '';
   const document=new HTMLElementDouble('document');document.body=elementFor('body');document.getElementById=id=>nodes.get(id)||null;
+  Reflect.set(document,'exitPointerLock',()=>{calls.push(['exit-lock']);Reflect.set(document,'pointerLockElement',null);});
+  Reflect.set(document,'exitFullscreen',()=>{calls.push(['exit-fullscreen']);Reflect.set(document,'fullscreenElement',null);return Promise.resolve();});
   document.createElement=tagName=>elementFor(tagName);document.querySelector=selector=>selector.startsWith('.')?classes.get(selector.trim().split(/\s+/).at(-1)?.slice(1)||'')||null:get(selector);
   document.querySelectorAll=(selector: string)=>selector==='[data-action],[data-hold]'?[guard,crouch,strike,heavy,jump]:[];
   for(const element of [...nodes.values(),...classes.values()])element.ownerDocument=document;
@@ -182,6 +186,7 @@ function fixture() {
 
 test('right mouse and F hold independently and right click never attacks',()=>{
   const f=fixture(),canvas=f.get('canvas');canvas.tagName='CANVAS';
+  Reflect.set(f.document,'pointerLockElement',canvas);
   f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:2,target:canvas});
   f.get('ember-root').emit('mousedown',{pointerType:'mouse',button:2,target:canvas});
   assert.equal(f.held(),4);assert.equal(f.calls.some(c=>c[0]==='action'),false);
@@ -214,8 +219,9 @@ test('pause, blur and hidden document clear guard; key repeat cannot resume it',
   for(const pause of [(f: ReturnType<typeof fixture>)=>f.run('setPause(true)'), (f: ReturnType<typeof fixture>)=>f.window.emit('blur'), (f: ReturnType<typeof fixture>)=>{f.document.hidden=true;f.document.emit('visibilitychange');}]) {
     const f=fixture();f.document.emit('keydown',{code:'KeyF'});f.guard.emit('pointerdown');pause(f);
     assert.equal(f.held(),0);assert.equal(f.run('paused'),true);
+    assert.equal(f.get('settings').open,false);
     f.guard.emit('pointerdown');assert.equal(f.held(),0);
-    f.run('setPause(false)');f.document.emit('keydown',{code:'KeyF',repeat:true});assert.equal(f.held(),0);
+    f.run('setPause(false)');f.document.hidden=false;f.window.emit('focus');f.document.emit('keydown',{code:'KeyF',repeat:true});assert.equal(f.held(),0);
     f.document.emit('keyup',{code:'KeyF'});f.document.emit('keydown',{code:'KeyF'});assert.equal(f.held(),4);
   }
 });
@@ -276,6 +282,7 @@ test('only final castle escape opens completion and stops new strikes',()=>{
 
 test('R, middle click and the actual touch Heavy button count separate heavy presses',()=>{
   const f=fixture(),canvas=f.get('canvas');canvas.tagName='CANVAS';
+  Reflect.set(f.document,'pointerLockElement',canvas);
   assert.equal(f.heavy.dataset['action'],'64');
   f.document.emit('keydown',{code:'KeyR'});
   f.document.emit('keydown',{code:'KeyR',repeat:true});
@@ -441,4 +448,115 @@ test('a deflection rings and flashes differently from a block',()=>{
   assert.equal(f.calls.filter(c=>c[0]==='parry').length,1);
   assert.deepEqual(f.calls.filter(c=>c[0]==='metal'),[]);
   assert.equal(f.get('guard-flash').dataset['parry'],'true');
+});
+
+test('lost lock and focus loss stay in base; Escape and Return toggle the menu',()=>{
+  const f=fixture();
+  f.run('started=true;paused=false;');
+  Reflect.set(f.document,'pointerLockElement',f.get('canvas'));
+  f.document.emit('pointerlockchange');
+  Reflect.set(f.document,'pointerLockElement',null);
+  f.document.emit('pointerlockchange');
+  assert.equal(f.get('settings').open,false);
+  assert.match(f.get('shortcuts').textContent,/Mouse free/);
+  f.window.emit('blur');
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),true);
+  assert.match(f.get('shortcuts').textContent,/refocus/);
+  Reflect.set(f.document,'hidden',true);
+  f.document.emit('visibilitychange');
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),true);
+  Reflect.set(f.document,'hidden',false);
+  f.document.emit('visibilitychange');
+  f.window.emit('focus');
+  assert.equal(f.run('paused'),false);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  f.document.emit('keyup',{code:'Escape'});
+  f.get('resume').emit('click');
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),false);
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,0);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  f.document.emit('keyup',{code:'Escape'});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,false);
+});
+
+test('focus and visibility do not resume a finished game',()=>{
+  const f=fixture();
+  f.run('ended=true; paused=true;');
+  f.window.emit('blur');
+  f.window.emit('focus');
+  f.document.hidden=true;
+  f.document.emit('visibilitychange');
+  f.document.hidden=false;
+  f.document.emit('visibilitychange');
+  assert.equal(f.run('paused'),true);
+  assert.equal(f.calls.some(call=>call[0]==='pause' && call[1]===false),false);
+});
+
+test('the recovery click captures and cannot also strike',()=>{
+  const f=fixture();
+  const canvas=f.get('canvas');
+  f.run('started=true;paused=false;');
+  f.get('ember-root').emit('mousedown',{pointerType:'mouse',button:2,target:canvas});
+  assert.equal(f.held(),0);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,1);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+  f.window.emit('pointerup',{pointerType:'mouse',button:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.deepEqual(f.calls.filter(c=>c[0]==='action').map(c=>c[1]),[2]);
+  f.get('ember-root').emit('mousedown',{pointerType:'mouse',button:2,target:canvas});
+  assert.equal(f.held(),4);
+  Reflect.set(f.document,'pointerLockElement',null);
+  f.document.emit('pointerlockchange');
+  assert.equal(f.held(),0);
+});
+
+test('locked and fullscreen Escape each requests one platform action before any menu',()=>{
+  const f=fixture(),canvas=f.get('canvas');
+  f.run('started=true;paused=false;');
+  Reflect.set(f.document,'pointerLockElement',canvas);
+  Reflect.set(f.document,'fullscreenElement',f.get('game'));
+  f.document.emit('keydown',{code:'Escape'});
+  assert.deepEqual(f.calls.filter(c=>String(c[0]).startsWith('exit-')).map(c=>c[0]),['exit-fullscreen']);
+  assert.equal(f.get('settings').open,false);
+  f.document.emit('keyup',{code:'Escape'});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.deepEqual(f.calls.filter(c=>String(c[0]).startsWith('exit-')).map(c=>c[0]),['exit-fullscreen','exit-lock']);
+  assert.equal(f.get('settings').open,false);
+  f.document.emit('keyup',{code:'Escape'});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+});
+
+test('focus change resets Escape latch without unpausing an open menu',()=>{
+  const f=fixture();f.run('started=true;paused=false;');
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  f.window.emit('blur');f.window.emit('focus');
+  assert.equal(f.run('paused'),true);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),false);
+});
+
+test('late lock under a paused menu is released and a lock error offers retry',()=>{
+  const f=fixture(),canvas=f.get('canvas');f.run('started=true;paused=false;');
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,1);
+  f.run('openSettings()');
+  Reflect.set(f.document,'pointerLockElement',canvas);
+  f.document.emit('pointerlockchange');
+  assert.equal(f.calls.filter(c=>c[0]==='exit-lock').length,2);
+  assert.equal(Reflect.get(f.document,'pointerLockElement'),null);
+  assert.equal(f.get('settings').open,true);
+  f.run('closeSettings()');
+  f.document.emit('pointerlockerror');
+  assert.match(f.get('shortcuts').textContent,/refused/);
 });

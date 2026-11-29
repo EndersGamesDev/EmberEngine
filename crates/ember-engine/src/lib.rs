@@ -44,6 +44,18 @@ pub use winit::keyboard::KeyCode;
 pub trait EmberGame {
     fn update(&mut self, input: &InputState, dt: f32) -> Frame;
 
+    /// Native menu state changed. Single-player games may pause their
+    /// simulation; networked games can keep their session running.
+    fn menu_changed(&mut self, _open: bool) {}
+
+    /// Native focus changed; a single-player game may suspend its simulation.
+    fn focus_changed(&mut self, _focused: bool, _menu_open: bool) {}
+
+    /// Short status shown in the native menu while it is open.
+    fn menu_message(&self) -> &'static str {
+        "Online matches continue; other players can hit you."
+    }
+
     /// Called by the platform right after `update`, once per frame, for
     /// what the player should feel: rumble today. The default returns
     /// nothing, so pong, fire, kings and the editor are untouched by the

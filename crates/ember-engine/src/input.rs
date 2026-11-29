@@ -130,6 +130,8 @@ pub struct InputState {
     paused: bool,
     pressed: HashSet<KeyCode>,
     mouse: HashSet<MouseButton>,
+    mouse_enabled: bool,
+    suppressed_mouse: HashSet<MouseButton>,
     /// Cursor in normalized device coordinates (-1..1, +y up), if the
     /// cursor is over the window.
     cursor_ndc: Option<[f32; 2]>,
@@ -151,6 +153,8 @@ impl Default for InputState {
             paused: false,
             pressed: HashSet::new(),
             mouse: HashSet::new(),
+            mouse_enabled: true,
+            suppressed_mouse: HashSet::new(),
             cursor_ndc: None,
             aspect: 16.0 / 9.0,
             mouse_delta: (0.0, 0.0),
@@ -202,7 +206,7 @@ impl InputState {
 
     #[must_use]
     pub fn mouse_down(&self, button: MouseButton) -> bool {
-        self.mouse.contains(&button)
+        self.mouse_enabled && self.mouse.contains(&button)
     }
 
     #[must_use]
@@ -219,7 +223,11 @@ impl InputState {
     /// Only meaningful while the cursor is captured (mouse-look).
     #[must_use]
     pub const fn mouse_delta(&self) -> (f32, f32) {
-        self.mouse_delta
+        if self.mouse_enabled {
+            self.mouse_delta
+        } else {
+            (0.0, 0.0)
+        }
     }
 
     /// The first connected gamepad, or `None` when there is none, when the
@@ -242,7 +250,7 @@ impl InputState {
     }
 
     pub(crate) fn add_mouse_delta(&mut self, dx: f32, dy: f32) {
-        if !self.paused {
+        if !self.paused && self.mouse_enabled {
             self.mouse_delta.0 += dx;
             self.mouse_delta.1 += dy;
         }
@@ -264,13 +272,27 @@ impl InputState {
     }
 
     pub(crate) fn mouse_press(&mut self, button: MouseButton) {
-        if !self.paused {
+        if !self.paused && self.mouse_enabled && !self.suppressed_mouse.contains(&button) {
             self.mouse.insert(button);
         }
     }
 
     pub(crate) fn mouse_release(&mut self, button: MouseButton) {
         self.mouse.remove(&button);
+        self.suppressed_mouse.remove(&button);
+    }
+
+    pub(crate) fn suppress_mouse_button(&mut self, button: MouseButton) {
+        self.mouse.remove(&button);
+        self.suppressed_mouse.insert(button);
+    }
+
+    pub(crate) fn set_mouse_enabled(&mut self, enabled: bool) {
+        if self.mouse_enabled != enabled {
+            self.mouse.clear();
+            self.mouse_delta = (0.0, 0.0);
+        }
+        self.mouse_enabled = enabled;
     }
 
     pub(crate) const fn set_cursor_ndc(&mut self, ndc: Option<[f32; 2]>) {
@@ -298,12 +320,18 @@ impl InputState {
     pub(crate) fn clear(&mut self) {
         self.pressed.clear();
         self.mouse.clear();
+        self.suppressed_mouse.clear();
         self.mouse_delta = (0.0, 0.0);
         self.pad = None;
     }
 
     pub(crate) const fn paused(&self) -> bool {
         self.paused
+    }
+
+    #[must_use]
+    pub const fn mouse_enabled(&self) -> bool {
+        self.mouse_enabled
     }
 
     /// Opening, closing and remaining inside a menu all discard held/transient
@@ -430,5 +458,34 @@ mod tests {
         let mut input = InputState::from_parts(&[], &[], (300.0, -200.0), None);
         input.clear();
         assert_eq!(input.mouse_delta(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn free_pointer_keeps_keyboard_and_pad_but_masks_mouse() {
+        let mut input = InputState::default();
+        input.set_mouse_enabled(false);
+        input.press(KeyCode::KeyW);
+        input.set_pad(Some(PadState::default()));
+        input.mouse_press(MouseButton::Left);
+        input.add_mouse_delta(8.0, -3.0);
+        assert!(input.down(KeyCode::KeyW));
+        assert!(input.pad().is_some());
+        assert!(!input.mouse_down(MouseButton::Left));
+        assert_eq!(input.mouse_delta(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn capture_click_is_suppressed_through_button_up() {
+        let mut input = InputState::default();
+        input.set_mouse_enabled(false);
+        input.suppress_mouse_button(MouseButton::Left);
+        input.set_mouse_enabled(true);
+        input.mouse_press(MouseButton::Left);
+        assert!(!input.mouse_down(MouseButton::Left));
+        input.mouse_release(MouseButton::Left);
+        input.mouse_press(MouseButton::Left);
+        assert!(input.mouse_down(MouseButton::Left));
+        input.set_mouse_enabled(false);
+        assert!(!input.mouse_down(MouseButton::Left));
     }
 }

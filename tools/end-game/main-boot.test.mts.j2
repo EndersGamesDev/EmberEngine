@@ -140,7 +140,8 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
       impactEvent: 0, impactStrength: 0, aimedZone: null, aimProjection: null,
       impactZone: null, impactSurface: null, impactKind: null, impactLeft: 0, active: null},
   };
-  const api = {action() {}, pause() {}, start() {}, state_json: () => JSON.stringify(state), touch_input() {}};
+  const pauses: boolean[] = [];
+  const api = {action() {}, pause(value: boolean) { pauses.push(value); }, start() {}, state_json: () => JSON.stringify(state), touch_input() {}};
   let handoffs = 0;
   const emberLoad = async (value: unknown) => {
     const options = record(value);
@@ -184,8 +185,17 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
     renderCastle() {}, CASTLE_LINES: {}, __emberLoad: emberLoad,
   });
   vm.runInContext(executable, context);
+  for (const listener of windowDouble.handlers.get('blur') || []) listener({});
+  documentDouble.hidden = true;
   await vm.runInContext('begin()', context);
   assert.equal(handoffs, 1);
+  assert.deepEqual(pauses, [true]);
+  assert.equal(vm.runInContext('paused', context), true);
+  for (const listener of windowDouble.handlers.get('focus') || []) listener({});
+  assert.deepEqual(pauses, [true]);
+  documentDouble.hidden = false;
+  for (const listener of documentDouble.handlers.get('visibilitychange') || []) listener({});
+  assert.deepEqual(pauses, [true, false]);
   assert.ok(frame);
   Reflect.apply(frame, undefined, [100]);
   assert.equal(nodes.get('health')?.value, 75);

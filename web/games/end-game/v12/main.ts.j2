@@ -287,7 +287,7 @@ let lastEvent = -1, lastSteps = 0, lastMessageAt = 0, lastTime = performance.now
 let movement: [number, number] = [0, 0], look: [number, number] = [0, 0];
 let held = 0, volume = 0.55, audioContext: AudioContext | undefined;
 let padPrevious: boolean[] = [];
-let releaseGate: number | null = null, hadPointerLock = false;
+let releaseGate: number | null = null, captureMouseDown = false, escapeDown = false, pageFocused = true, focusSuspended = false;
 let lastWhoosh = 0, lastImpact = 0, swingNoise: AudioBuffer | undefined;
 let lastKnifeAttack = 0, lastKnifeHit = 0;
 let lastBlock = 0, lastGuardBreak = 0, lastParry = 0, parryFlashUntil = 0, parryOpenUntil = 0;
@@ -475,17 +475,38 @@ function setHeld(source: string, mask: number) {
   for (const value of heldSources.values()) held |= value;
   api?.touch_input(movement[0], movement[1], 0, 0, held);
 }
-const playing = () => started && !paused && !ended;
+const playing = () => started && !paused && !ended && pageFocused && !document.hidden;
+function showPointerPrompt() {
+  if (!started || ended || (paused && pageFocused && !document.hidden)) return;
+  $('shortcuts').textContent = !pageFocused || document.hidden
+    ? 'Mouse free — refocus the game · Esc for menu after focus returns'
+    : document.fullscreenElement
+    ? 'Esc: leave fullscreen → release mouse → toggle menu · Your browser may combine the first two steps'
+    : document.pointerLockElement
+      ? 'LMB strike · R / middle click heavy · Space then heavy · Tap F / right mouse to parry, hold to guard'
+      : 'Mouse free — click game to capture · Esc for menu · Keyboard play continues; game is running';
+}
 // Count actual mouse presses, including a down/up pair between render frames.
 $('ember-root').addEventListener('pointerdown',event=>{
-  if(event.pointerType==='mouse' && [0,1].includes(event.button) && playing() && !(held & 4) && event.target instanceof HTMLCanvasElement) {
+  if (event.pointerType === 'mouse' && event.button === 0 && playing() && event.target instanceof HTMLCanvasElement && !document.pointerLockElement) {
+    captureMouseDown = true; Reflect.set(globalThis, '__emberCaptureClickHeld', true);
+    event.preventDefault();
+    try {
+      const request = event.target.requestPointerLock();
+      request?.catch?.(() => { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); $('shortcuts').textContent = 'Mouse capture was refused — click game to try again · Esc for menu'; });
+    } catch { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); $('shortcuts').textContent = 'Mouse capture was refused — click game to try again · Esc for menu'; }
+    return;
+  }
+  if(event.pointerType==='mouse' && [0,1].includes(event.button) && playing() && document.pointerLockElement && !captureMouseDown && !(held & 4) && event.target instanceof HTMLCanvasElement) {
     if(event.button===1) event.preventDefault();
     api?.action(event.button===1 ? 64 : 2);
   }
 });
+window.addEventListener('pointerup', event => { if (event.pointerType === 'mouse' && event.button === 0) { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); } });
+window.addEventListener('pointercancel', event => { if (event.pointerType === 'mouse') { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); } });
 $('ember-root').addEventListener('mousedown', event => {
   if (event.button === 1 && playing() && event.target instanceof HTMLCanvasElement) event.preventDefault();
-  if (event.button === 2 && playing() && event.target instanceof HTMLCanvasElement) {
+  if (event.button === 2 && playing() && document.pointerLockElement && event.target instanceof HTMLCanvasElement) {
     event.preventDefault(); setHeld('mouse-guard', 4);
   }
 });
@@ -497,17 +518,19 @@ for (const name of ['pointercancel', 'lostpointercapture'] as const) window.addE
 window.addEventListener('mousemove', event => { if (!(event.buttons & 2) && heldSources.has('mouse-guard')) setHeld('mouse-guard', 0); });
 function clearTouch() { movement = [0, 0]; look = [0, 0]; held = 0; heldSources.clear(); stickPointer = null; lookPointer = null; $('stick-knob').style.transform = ''; api?.touch_input(0, 0, 0, 0, 0); }
 function setPause(value: boolean) {
+  if (!value && (!pageFocused || document.hidden)) return;
+  if (!value) focusSuspended = false;
   paused = value; Reflect.set(globalThis, '__emberInputPaused', value); api?.pause(value); clearTouch();
   dialogue.setPaused(value && !ended);
   castleDialogue.setPaused(value && !ended);
-  if (value) { document.exitPointerLock?.(); ambience.pause(); castleAmbience.pause(); }
+  if (value) { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); document.exitPointerLock?.(); ambience.pause(); castleAmbience.pause(); }
   else if (started && !ended) { unlockAudio(); queryElement($('ember-root'), 'canvas', HTMLCanvasElement).focus(); }
   $('touch').hidden = !coarse || value || !started || ended;
 }
 function openSettings() {
   if ($('settings').open || loading || $('prologue').open) return;
   if (started) setPause(true);
-  $('resume').textContent = started ? 'Return to the castle' : 'Return';
+  $('resume').textContent = started ? 'Return — mouse stays free' : 'Return';
   $('settings').showModal(); $('resume').focus();
 }
 function closeSettings(button: number | null = null) { $('settings').close(); if (started && !ended) { if (Number.isInteger(button)) releaseGate = button; else setPause(false); } }
@@ -539,7 +562,7 @@ async function begin() {
       start: (exports: unknown) => { endGameApiFrom(exports).start(); },
     });
     api = endGameApiFrom(ember.exports); started = true; loading = false;
-    if (releaseGate !== null) setPause(true);
+    if (releaseGate !== null || !pageFocused || document.hidden) setPause(true);
     $('title-screen').hidden = true; $('menu-button').hidden = false; $('restart').hidden = false;
     $('boot-detail').textContent = 'Lighting the torches…';
     window.setTimeout(() => {
@@ -578,20 +601,31 @@ document.addEventListener('keydown', event => {
   if (event.code === 'KeyF' && playing()) {
     event.preventDefault(); if (!event.repeat) setHeld('keyboard-guard', 4);
   }
-  if (event.repeat && event.code === 'Escape') { event.preventDefault(); return; }
-  if (event.code === 'Escape' && started && !ended && !$('prologue').open) { event.preventDefault(); if ($('settings').open) closeSettings(); else openSettings(); }
+  if (event.code === 'Escape' && started && !ended && !$('prologue').open) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (event.repeat || escapeDown) return;
+    escapeDown = true;
+    if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+    if (document.pointerLockElement) { document.exitPointerLock?.(); return; }
+    if ($('settings').open) closeSettings(); else openSettings();
+    return;
+  }
   if (['Space','AltLeft','ArrowUp','ArrowDown'].includes(event.code) && started && !paused) event.preventDefault();
   if ((event.code === 'Enter' || event.code === 'Space') && !started && !loading && !$('settings').open && !$('prologue').open && event.target === document.body) { event.preventDefault(); begin(); }
 });
-document.addEventListener('keyup', event => { if (event.code === 'KeyF') setHeld('keyboard-guard', 0); });
-window.addEventListener('blur', () => { clearTouch(); if (started && !ended) openSettings(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTouch(); if (started && !ended) openSettings(); } });
+document.addEventListener('keyup', event => { if (event.code === 'KeyF') setHeld('keyboard-guard', 0); if (event.code === 'Escape') escapeDown = false; });
+window.addEventListener('blur', () => { pageFocused = false; focusSuspended = true; if (started && !ended) setPause(true); clearTouch(); captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); escapeDown = false; showPointerPrompt(); });
+window.addEventListener('focus', () => { pageFocused = true; if (started && !ended && focusSuspended && !document.hidden && !$('settings').open && !$('prologue').open && releaseGate === null) setPause(false); showPointerPrompt(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { focusSuspended = true; if (started && !ended) setPause(true); clearTouch(); captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); escapeDown = false; } else if (started && !ended && focusSuspended && pageFocused && !$('settings').open && !$('prologue').open && releaseGate === null) setPause(false); showPointerPrompt(); });
 document.addEventListener('pointerlockchange', () => {
   const locked = !!document.pointerLockElement;
+  if (locked && (paused || $('settings').open || !pageFocused || document.hidden)) { document.exitPointerLock?.(); return; }
   if (locked) unlockAudio();
-  else if (hadPointerLock && started && !paused && !ended) openSettings();
-  hadPointerLock = locked;
+  else setHeld('mouse-guard', 0);
+  showPointerPrompt();
 });
+document.addEventListener('pointerlockerror', () => { captureMouseDown = false; Reflect.set(globalThis, '__emberCaptureClickHeld', false); if (started && !paused && !ended) $('shortcuts').textContent = 'Mouse capture was refused — click game to try again · Esc for menu'; });
+document.addEventListener('fullscreenchange', showPointerPrompt);
 window.addEventListener('resize', () => { quality.display = {...quality.display, width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1}; quality.clamp(); Reflect.set(globalThis, '__emberRenderScale', quality.scale); });
 
 let stickPointer: number | null = null, lookPointer: number | null = null;
@@ -757,7 +791,8 @@ function loop(now: number) {
   }
   $('message').style.opacity = now - lastMessageAt < 6000 ? '1' : '0';
   if (state.footsteps !== lastSteps) { lastSteps = state.footsteps; if (!state.crouched) sound(); }
-  $('shortcuts').textContent = state.pad ? 'R1 strike · R2 heavy · × then R2 jump heavy · Tap L2 parry / hold guard · Options menu' : document.pointerLockElement ? 'LMB strike · R / middle click heavy · Space then heavy · Tap F / right mouse to parry, hold to guard' : 'Click to look · WASD move · LMB strike · R heavy · F guard (tap to parry)';
+  if (state.pad) $('shortcuts').textContent = 'R1 strike · R2 heavy · × then R2 jump heavy · Tap L2 parry / hold guard · Options menu';
+  else showPointerPrompt();
   const canvas = $('ember-root').querySelector('canvas');
   $('performance').textContent = canvas ? `${canvas.width} × ${canvas.height} · ${quality.fps || '—'} FPS · ${quality.mode === 'auto' ? 'ADAPTIVE' : quality.mode.toUpperCase()}` : '';
   if (state.finished && !ended) { ended = true; dialogue.finish(); castleDialogue.setPaused(true); setPause(true); $('complete').hidden = false; $('hud').hidden = true; $('menu-button').hidden = true; $('play-again').focus(); }
