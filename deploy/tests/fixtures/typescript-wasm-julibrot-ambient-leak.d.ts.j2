@@ -1,0 +1,4 @@
+declare global {
+  interface JulibrotAmbientLeak { payload: any; }
+}
+export function leak(): JulibrotAmbientLeak;

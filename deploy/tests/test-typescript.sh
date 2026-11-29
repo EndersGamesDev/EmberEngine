@@ -148,6 +148,11 @@ converted_javascript=(
     tools/v30/release-scope.cjs
     tools/v30/release-scope.test.cjs
     tools/v30/settings.test.cjs
+    web/labs/julibrot/lab.js
+    web/labs/julibrot/main.js
+    web/labs/julibrot/worker.js
+    web/labs/julibrot/drive.js
+    deploy/tests/fixtures/julibrot-main-boot.mjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -168,6 +173,7 @@ no_inline_pages=(
     "web/games/league/v4/index.html|  <script type=\"module\">import './ui.js?v=1';</script>"
     "web/games/arena/v31/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/what-is-this/v1/index.html|  <script type=\"module\">import \"./main.js?v=1\";</script>"
+    "web/labs/julibrot/drive.html|  <script type=\"module\" src=\"./drive.js?v=1\"></script>"
 )
 for specification in "${no_inline_pages[@]}"; do
     page="${specification%%|*}"
@@ -290,6 +296,17 @@ function scanWasmDeclaration(declaration, importedNames, origin) {
       : null;
   }
   for (const statement of source.statements) {
+    // A referenced name may be declared only inside a same-file global
+    // augmentation. Index those declarations without scanning unrelated
+    // ambient declarations when an ordinary platform type is referenced.
+    if (ts.isModuleDeclaration(statement) && statement.name.text === 'global'
+      && statement.body && ts.isModuleBlock(statement.body)) {
+      for (const ambient of statement.body.statements) {
+        if (ambient.name && ts.isIdentifier(ambient.name)) {
+          add(declarations, ambient.name.text, ambient);
+        }
+      }
+    }
     if (ts.isVariableStatement(statement)) {
       for (const declarationNode of statement.declarationList.declarations) {
         if (ts.isIdentifier(declarationNode.name)) add(declarations, declarationNode.name.text, declarationNode);
@@ -805,6 +822,8 @@ declare global {
 }
 TS
 cp deploy/tests/fixtures/typescript-wasm-payload.d.ts.j2 "$TMP/ast/wasm/payload.d.ts"
+cp deploy/tests/fixtures/typescript-wasm-julibrot-ambient-safe.d.ts.j2 "$TMP/ast/wasm/julibrot-ambient-safe.d.ts"
+cp deploy/tests/fixtures/typescript-wasm-julibrot-ambient-leak.d.ts.j2 "$TMP/ast/wasm/julibrot-ambient-leak.d.ts"
 cat > "$TMP/ast/wasm/assignment-alias.d.ts" <<'TS'
 import Model = require('./assignment-model.js');
 import Alias = Model.Unsafe;
@@ -860,6 +879,7 @@ else
 fi
 
 for fixture in ambient global-any named-clean named-transitive namespace overload variable export-alias inherited \
+    ambient-clean ambient-leak \
     type-alias import-type named-reexport nested-type nested-typeof pick-shadow pick-selected; do
     cp "deploy/tests/fixtures/typescript-wasm-$fixture.ts.j2" \
         "$TMP/ast/typescript-wasm-$fixture.ts"
@@ -920,6 +940,19 @@ else
     contains "$(cat "$TMP/typescript-wasm-global-any.log")" \
         "wasm declaration exposes AnyKeyword" \
         "a same-file global AnyKeyword is rejected"
+fi
+if source_ast_gate "$TMP/ast/typescript-wasm-ambient-clean.ts"; then
+    ok "an ambient platform reference passes without a whole-file declaration scan"
+else
+    bad "an ambient platform reference scanned an unrelated declaration"
+fi
+if source_ast_gate "$TMP/ast/typescript-wasm-ambient-leak.ts" \
+    > "$TMP/typescript-wasm-ambient-leak.log" 2>&1; then
+    bad "an AnyKeyword reached through a same-file global declaration was accepted"
+else
+    contains "$(cat "$TMP/typescript-wasm-ambient-leak.log")" \
+        "wasm declaration exposes AnyKeyword" \
+        "a named import scans its same-file global declaration"
 fi
 if source_ast_gate "$TMP/ast/typescript-wasm-named-transitive.ts" \
     > "$TMP/typescript-wasm-named-transitive.log" 2>&1; then
@@ -1021,7 +1054,11 @@ ok "the clean generated tree compiles after the failure fixture"
 
 echo "== emitted browser modules and explicit Node suites =="
 mapped_tsc -p tsconfig.web.json
+mapped_tsc -p tsconfig.worker.json
 mapped_tsc -p tsconfig.node.json
+node target/web-generated/node-js/deploy/tests/fixtures/julibrot-main-boot.mjs \
+    target/web-generated/js/labs/julibrot/main.js web/labs/julibrot/index.html
+ok "emitted Julibrot control page binds every control through its first frame"
 end_game_modules=(
     target/web-generated/js/games/end-game/v12/main.js
     target/web-generated/js/games/end-game/v12/dialogue.js

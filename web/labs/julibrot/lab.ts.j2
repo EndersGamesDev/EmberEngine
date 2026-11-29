@@ -41,7 +41,53 @@ const FRAME_FALLBACK_MS = 250;
 // longer than any level this lab has been measured at and far shorter than a driver's patience.
 const SETTLE_TIMEOUT_MS = 120_000;
 
-const versioned = (url, version) =>
+type WasmExports = Pick<typeof import('../../wasm/ember_lab_julibrot/ember_lab_julibrot.js'),
+  'julibrot_abi_version' | 'julibrot_package_version'
+  | 'start_julibrot' | 'start_julibrot_on_canvas'
+  | 'app_apply_saved_view' | 'app_clear_crosshair' | 'app_crosshair_json'
+  | 'app_facts_json' | 'app_frame_capture_json' | 'app_morph_view'
+  | 'app_needs_refresh' | 'app_pan_px' | 'app_preset' | 'app_refresh'
+  | 'app_request_frame' | 'app_request_frame_capture' | 'app_request_measurement'
+  | 'app_saved_view_json' | 'app_set_camera' | 'app_set_camera_angles'
+  | 'app_set_camera_translation' | 'app_set_distances' | 'app_set_height'
+  | 'app_set_iteration_cap' | 'app_set_object_angles' | 'app_set_palette'
+  | 'app_set_plane_origin' | 'app_set_precision_mode' | 'app_set_scale'
+  | 'app_set_scene_mode' | 'app_set_target' | 'app_take_frame_rgba'
+  | 'app_update_scene' | 'app_zoom_box'>;
+// wasm-bindgen's default initializer returns InitOutput, whose internal table
+// exposes unrelated `any` declarations. The page observes only its completion.
+type WasmModule = WasmExports & { default: (source: string) => Promise<unknown> };
+type Facts = PageFactsWire;
+type SavedRow = PageSavedViewWire;
+type Capture = FrameCaptureWire;
+type LabOptions = { canvas?: HTMLCanvasElement; pkgUrl?: string; workerUrl?: string;
+  wasmUrl?: string; version?: string | number | null; statusId?: string };
+type SettleOptions = { level?: string; timeoutMs?: number; requireNewScene?: boolean };
+type FrameOptions = { timeoutMs?: number; allowOlderScene?: boolean };
+type TurnListener = (facts: Facts | null, failure: unknown | null) => void;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+
+function fromJson<T extends object>(text: string): T {
+  const value: unknown = JSON.parse(text);
+  if (!record(value)) throw new Error('Julibrot wasm JSON is not an object');
+  // The Rust serializer and its native parity test own the full field contract.
+  return value as T;
+}
+
+function moduleFrom(value: unknown): WasmModule {
+  const fields = record(value);
+  if (!fields || typeof fields['default'] !== 'function' ||
+      typeof fields['julibrot_abi_version'] !== 'function') {
+    throw new Error('Julibrot wasm module has no boot exports');
+  }
+  return value as WasmModule;
+}
+
+const versioned = (url: string, version: string | number | null | undefined): string =>
   version === undefined || version === null ? url : `${url.split("?")[0]}?v=${version}`;
 
 // The fields a row carries that are also individual controls, by the name `set` accepts. The
@@ -54,7 +100,8 @@ const ORIGIN_FIELDS = ["z_re", "z_im", "c_re", "c_im"];
 
 /// A settle that ends without its level is an error carrying the facts that explain why.
 class SettleError extends Error {
-  constructor(message, facts) {
+  facts: Facts | null;
+  constructor(message: string, facts: Facts | null) {
     super(message);
     this.name = "SettleError";
     this.facts = facts;
@@ -68,14 +115,17 @@ class SettleError extends Error {
  * canvas and nothing else, and a typed startup failure still reaches the console and the returned
  * promise's rejection. The control page passes its own canvas and gets the identical object.
  */
-export async function openLab({ canvas, pkgUrl, workerUrl, wasmUrl, version, statusId } = {}) {
+export async function openLab({ canvas, pkgUrl, workerUrl, wasmUrl, version, statusId }: LabOptions = {}): Promise<Lab> {
   if (!canvas || typeof canvas.getContext !== "function") {
     throw new Error("openLab needs a canvas element");
   }
   // Published before the module is imported, because the worker owner reads the global when the
   // channel is built and a URL that arrives later is a URL the channel never saw.
-  globalThis.JULIBROT_WORKER_URL = versioned(workerUrl ?? DEFAULT_WORKER_URL, version);
-  const api = await import(versioned(pkgUrl ?? DEFAULT_PKG_URL, version));
+  (globalThis as typeof globalThis & { JULIBROT_WORKER_URL: string }).JULIBROT_WORKER_URL =
+    versioned(workerUrl ?? DEFAULT_WORKER_URL, version);
+  const pkgPath: string = versioned(pkgUrl ?? DEFAULT_PKG_URL, version);
+  const imported: unknown = await import(pkgPath);
+  const api = moduleFrom(imported);
   await api.default(versioned(wasmUrl ?? DEFAULT_WASM_URL, version));
   const moduleVersion = api.julibrot_abi_version();
   if (moduleVersion !== ABI) {
@@ -92,15 +142,15 @@ export async function openLab({ canvas, pkgUrl, workerUrl, wasmUrl, version, sta
  * The frame loop and the app boundary, with the DOM left to whoever owns the document.
  */
 class Lab {
-  #api;
-  #canvas;
+  #api: WasmModule;
+  #canvas: HTMLCanvasElement;
   #rafPending = false;
   #ticket = 0;
-  #fallbackTimer = null;
-  #turnListeners = new Set();
+  #fallbackTimer: number | null = null;
+  #turnListeners = new Set<TurnListener>();
   #stopped = false;
-  #wake;
-  #visibility;
+  #wake: () => void;
+  #visibility: () => void;
   #counts = {
     frame_schedules: 0,
     frames_from_raf: 0,
@@ -109,7 +159,7 @@ class Lab {
     frame_loop_wakeups: 0,
   };
 
-  constructor(api, canvas) {
+  constructor(api: WasmModule, canvas: HTMLCanvasElement) {
     this.#api = api;
     this.#canvas = canvas;
     this.#wake = () => {
@@ -142,8 +192,8 @@ class Lab {
   }
 
   /** The app's full honest facts snapshot, parsed. */
-  facts() {
-    return JSON.parse(this.#api.app_facts_json());
+  facts(): Facts {
+    return fromJson<Facts>(this.#api.app_facts_json());
   }
 
   /**
@@ -151,7 +201,7 @@ class Lab {
    * the page's own row load uses. The stored slice point is cleared first, because a row replaces
    * the picture the point was named on.
    */
-  applyRow(row) {
+  applyRow(row: SavedRow | string): this {
     const text = typeof row === "string" ? row : JSON.stringify(row);
     this.#api.app_clear_crosshair();
     this.#api.app_apply_saved_view(text);
@@ -167,14 +217,16 @@ class Lab {
    * setter for is refused rather than silently dropped, so a driver that names a control wrongly
    * learns it here instead of measuring an unchanged picture.
    */
-  set(field, value) {
+  set(field: string, value: string | number): this {
     const api = this.#api;
     const number = Number(value);
-    const view = () => JSON.parse(api.app_saved_view_json());
-    const angles = (names, setter) => {
-      const row = view();
+    const view = (): SavedRow => fromJson<SavedRow>(api.app_saved_view_json());
+    type AngleSetter = typeof api.app_set_object_angles |
+      typeof api.app_set_camera_angles | typeof api.app_set_camera_translation;
+    const angles = (names: readonly string[], setter: AngleSetter): void => {
+      const row = view() as SavedRow & Record<string, unknown>;
       const values = names.map(name => (name === field ? number : Number(row[name])));
-      setter(...values);
+      Reflect.apply(setter, undefined, values);
     };
     if (OBJECT_FIELDS.includes(field)) {
       angles(OBJECT_FIELDS, api.app_set_object_angles);
@@ -187,7 +239,7 @@ class Lab {
       const origin = ORIGIN_FIELDS.map((name, index) =>
         name === field ? number : Number(row.origin[index]),
       );
-      api.app_set_plane_origin(...origin);
+      api.app_set_plane_origin(origin[0]!, origin[1]!, origin[2]!, origin[3]!);
     } else if (field === "height_scale" || field === "height") {
       api.app_set_height(number);
     } else if (field === "zoom_log2" || field === "scale") {
@@ -247,7 +299,7 @@ class Lab {
    * The control page renders its overlay from this, so the page's picture and the driver's numbers
    * come from one loop rather than from two that could disagree.
    */
-  onTurn(listener) {
+  onTurn(listener: TurnListener): () => boolean {
     this.#turnListeners.add(listener);
     return () => this.#turnListeners.delete(listener);
   }
@@ -296,13 +348,13 @@ class Lab {
   // One turn per schedule, whichever path arrives with it. A stale animation callback carries an
   // older ticket, and the timer behind a callback that already ran finds the flag clear, so neither
   // can run a turn twice; the flag is cleared before the body so the turn may schedule the next.
-  #runTurn(ticket, nowMs, viaFallback) {
+  #runTurn(ticket: number, nowMs: number, viaFallback: boolean): void {
     if (!this.#rafPending || ticket !== this.#ticket) return;
     this.#rafPending = false;
     if (viaFallback) this.#counts.frames_from_fallback += 1;
     else this.#counts.frames_from_raf += 1;
-    let facts = null;
-    let failure = null;
+    let facts: Facts | null = null;
+    let failure: unknown | null = null;
     try {
       this.#api.app_refresh(nowMs);
       facts = this.facts();
@@ -344,22 +396,22 @@ class Lab {
    * A settle on a picture that is already finished and current resolves on the first turn. That is
    * not a loophole: it is the correct answer to "is this finished", asked of something that is.
    */
-  settle({ level = "Final", timeoutMs = SETTLE_TIMEOUT_MS, requireNewScene = false } = {}) {
-    let baselineScene = null;
+  settle({ level = "Final", timeoutMs = SETTLE_TIMEOUT_MS, requireNewScene = false }: SettleOptions = {}): Promise<Facts> {
+    let baselineScene: number | null = null;
     try {
       baselineScene = this.facts().completed_scene_id;
     } catch (error) {
       console.error(error);
     }
-    return new Promise((resolve, reject) => {
-      let timer = null;
-      let release = null;
-      const finish = (settle, value) => {
+    return new Promise<Facts>((resolve, reject) => {
+      let timer: number | null = null;
+      let release: (() => boolean) | null = null;
+      const finish = <T>(settle: (value: T) => void, value: T): void => {
         if (timer !== null) clearTimeout(timer);
         if (release) release();
         settle(value);
       };
-      const consider = facts => {
+      const consider = (facts: Facts | null): boolean => {
         if (!facts) return false;
         if (facts.loop_stopped_reason) {
           finish(reject, new SettleError(`the loop stopped: ${facts.loop_stopped_reason}`, facts));
@@ -414,8 +466,10 @@ class Lab {
    * completed since is a refusal rather than a quietly older picture; `allowOlderScene` is for a
    * caller who wants the bytes anyway and will say so in what it reports.
    */
-  async frame({ timeoutMs = SETTLE_TIMEOUT_MS, allowOlderScene = false } = {}) {
-    const capture = JSON.parse(this.#api.app_frame_capture_json());
+  async frame({ timeoutMs = SETTLE_TIMEOUT_MS, allowOlderScene = false }: FrameOptions = {}): Promise<{
+    width: number; height: number; route: string | null; scene_id: number | null; rgba: Uint8Array;
+  }> {
+    const capture = fromJson<Capture>(this.#api.app_frame_capture_json());
     if (!capture.frame_capture_supported) {
       throw new Error(`this device cannot copy a presented frame: ${capture.frame_capture_status}`);
     }
@@ -425,7 +479,7 @@ class Lab {
     for (;;) {
       // The extent is read before the bytes, because taking the bytes takes the copy: asking a
       // consumed capture how big it was is asking about a copy nobody holds any more.
-      const state = JSON.parse(this.#api.app_frame_capture_json());
+      const state = fromJson<Capture>(this.#api.app_frame_capture_json());
       if (state.frame_capture_refusal) {
         throw new Error(`the frame copy was refused: ${state.frame_capture_refusal}`);
       }
@@ -474,10 +528,10 @@ class Lab {
    * no turns and clears its listeners, and a waiter must still come back to re-read its own
    * deadline rather than hang on a turn that is never coming.
    */
-  #nextTurn() {
-    return new Promise(resume => {
-      let release = null;
-      let timer = null;
+  #nextTurn(): Promise<void> {
+    return new Promise<void>(resume => {
+      let release: (() => boolean) | null = null;
+      let timer: number | null = null;
       let settled = false;
       const finish = () => {
         if (settled) return;

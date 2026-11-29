@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+pub use ember_julibrot_boundary::timing::TimingLevel;
 use ember_julibrot_kernels::RefinementLevel;
 use ember_julibrot_present::SubmissionMeasurement;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
@@ -9,24 +10,11 @@ use serde::{Serialize, Serializer, ser::SerializeSeq};
 /// Maximum number of per-level observations retained for the facts overlay.
 pub const LEVEL_TIMING_CAPACITY: usize = 64;
 
-/// Stable JSON name for a progressive-refinement level.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub enum TimingLevel {
-    /// Coarse feedback level.
-    Preview,
-    /// Half-extent intermediate level.
-    Interactive,
-    /// Full delivered extent and cap.
-    Final,
-}
-
-impl From<RefinementLevel> for TimingLevel {
-    fn from(level: RefinementLevel) -> Self {
-        match level {
-            RefinementLevel::Preview => Self::Preview,
-            RefinementLevel::Interactive => Self::Interactive,
-            RefinementLevel::Final => Self::Final,
-        }
+const fn timing_level(level: RefinementLevel) -> TimingLevel {
+    match level {
+        RefinementLevel::Preview => TimingLevel::Preview,
+        RefinementLevel::Interactive => TimingLevel::Interactive,
+        RefinementLevel::Final => TimingLevel::Final,
     }
 }
 
@@ -133,7 +121,7 @@ impl LevelTimingLedger {
             scene_id,
             record: LevelTimingRecord {
                 edit,
-                level: level.into(),
+                level: timing_level(level),
                 dispatch_us: None,
                 scene_us: None,
                 warp_us: None,

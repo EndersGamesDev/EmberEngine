@@ -1022,9 +1022,9 @@ impl ViewerController {
         reason = "validation, bit comparison, staging, and the single navigation decision stay one transaction"
     )]
     pub fn apply_saved_view(&mut self, row: &SavedView) -> Result<(), AppError> {
-        let requested_object = row.object_angles();
+        let requested_object = crate::saved::saved_object_angles(row);
         let origin = row.origin;
-        let view = row.view();
+        let view = crate::saved::saved_view_controls(row);
         let requested_zoom_log2 = row.zoom_log2;
         if !requested_object.is_valid() {
             return Err(AppError::Math(
@@ -1053,9 +1053,8 @@ impl ViewerController {
         let object = object_from_orientation(&orientation)?;
         let exponent = quantize_zoom_log2(requested_zoom_log2)?;
         let zoom_log2 = zoom_log2_from_exponent(exponent);
-        let centre = fixed_centre_from_big(&row.centre()?)?;
-        let target = row
-            .target()?
+        let centre = fixed_centre_from_big(&crate::saved::saved_centre(row)?)?;
+        let target = crate::saved::saved_target(row)?
             .as_ref()
             .map(fixed_centre_from_big)
             .transpose()?;
@@ -1249,7 +1248,7 @@ impl ViewerController {
     ///
     /// Returns the typed failure of whichever staged control refused.
     pub fn apply_preset(&mut self, row: PresetRow) -> Result<(), AppError> {
-        let saved = SavedView::from_preset(row)?;
+        let saved = crate::saved::saved_view_from_preset(row)?;
         self.apply_saved_view(&saved)
     }
 
@@ -1803,7 +1802,7 @@ mod tests {
         ViewerState, WorkerChannel, WorkerConfig, WorkerMode,
     };
 
-    use crate::{AppError, SavedView};
+    use crate::AppError;
 
     use super::{
         BOX_CLICK_THRESHOLD_PX, ExactCentre, ExactView, INITIAL_ITERATION_CAP,
@@ -2567,7 +2566,7 @@ mod tests {
     #[test]
     fn centre_revision_refusal_leaves_the_complete_saved_view_transaction_unchanged() {
         let mut viewer = ViewerController::new(REFERENCE_GRID).expect("canonical viewer");
-        let mut saved = SavedView::capture(&viewer).expect("canonical row");
+        let mut saved = crate::saved::capture_saved_view(&viewer).expect("canonical row");
         saved.object[1] = 0.25;
         saved.origin = [0.125, -0.25, 0.375, -0.5];
         saved.zoom_log2 = 1.0;
@@ -3404,7 +3403,8 @@ mod tests {
         let camera_before = viewer.camera;
         let revision_before = viewer.owner.staged_snapshot().main.centre_revision;
 
-        let mut row = SavedView::from_preset(PRESET_ROWS[0]).expect("row zero is valid");
+        let mut row =
+            crate::saved::saved_view_from_preset(PRESET_ROWS[0]).expect("row zero is valid");
         row.centre.precision_bits = LEGACY_SAVED_WIDTH_BITS;
         row.target
             .as_mut()

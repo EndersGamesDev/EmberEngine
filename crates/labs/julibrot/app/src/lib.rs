@@ -2,8 +2,9 @@
 
 mod camera;
 mod error;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod facts;
+mod facts_wire;
 mod frame;
 mod measurement;
 mod saved;
@@ -17,6 +18,10 @@ mod runtime;
 pub use error::AppError;
 #[cfg(target_arch = "wasm32")]
 pub use facts::PageFacts;
+pub use facts_wire::{
+    FrameCaptureWire, LevelTimingRecordWire, PageFactsWire, PageSavedViewWire,
+    PresentationLedgerEntryWire, WorkerPageFactsWire,
+};
 #[cfg(target_arch = "wasm32")]
 pub use frame::BrowserFrameLoop;
 pub use frame::{RefinementSchedule, SceneMode};
@@ -29,7 +34,11 @@ pub use measurement::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use runtime::{BrowserRuntime, DeviceFacts, install_julibrot_panic_hook, take_julibrot_panic};
-pub use saved::{SavedCentre, SavedCoordinate, SavedView};
+pub use saved::{
+    SavedCentre, SavedCoordinate, SavedView, capture_saved_view, decode_saved_centre,
+    lerp_saved_view, saved_centre, saved_object_angles, saved_target, saved_view_controls,
+    saved_view_from_page_json, saved_view_from_preset, saved_view_to_page_json,
+};
 pub use state::{
     BOX_CLICK_THRESHOLD_PX, HotFrame, INITIAL_ITERATION_CAP, IntoGridExtent, NavigationEdit,
     PRESET_ROWS, PresetRow, RequestedControls, SCALE_RANGE_LOG2, ViewerController, anchor_px_up,
@@ -37,6 +46,10 @@ pub use state::{
 };
 pub use surface::{PendingSurface, SurfaceAction, SurfaceState};
 pub use timing::{LEVEL_TIMING_CAPACITY, LevelTimingLedger, LevelTimingRecord, TimingLevel};
+
+/// Rust-owned descriptions consumed by the typed Julibrot templates.
+#[cfg(not(target_arch = "wasm32"))]
+pub use facts_wire::boundary_descriptions;
 
 /// Main integration object combining browser ownership and worker-published controls.
 #[cfg(target_arch = "wasm32")]
@@ -216,7 +229,6 @@ impl App {
 ///
 /// A device that cannot copy its surface says so rather than answering an empty picture, and a
 /// copy that was refused names its refusal rather than staying silently absent.
-#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameCaptureFacts<'a> {
     /// Whether the surface exposes the copy usage a readback needs.
@@ -235,6 +247,48 @@ pub struct FrameCaptureFacts<'a> {
     pub extent: Option<[u32; 2]>,
     /// The typed reason the last copy did not happen.
     pub refusal: Option<&'a str>,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn capture_json(facts: FrameCaptureFacts<'_>) -> serde_json::Result<String> {
+    let extent = facts.extent.unwrap_or([0, 0]);
+    serde_json::to_string(&serde_json::json!({
+        "frame_capture_supported": facts.supported,
+        "frame_capture_status": facts.status,
+        "frame_capture_route": facts.route,
+        "frame_capture_copy_route": facts.copy_route,
+        "frame_capture_scene_id": facts.scene_id,
+        "frame_capture_pending": facts.pending,
+        "frame_capture_ready": facts.extent.is_some(),
+        "frame_capture_width": extent[0],
+        "frame_capture_height": extent[1],
+        "frame_capture_refusal": facts.refusal,
+    }))
+}
+
+#[cfg(test)]
+#[test]
+fn frame_capture_description_round_trips_the_real_serializer() {
+    let facts = FrameCaptureFacts {
+        supported: true,
+        status: "ready",
+        route: "surface",
+        copy_route: Some("surface"),
+        scene_id: Some(42),
+        pending: false,
+        extent: Some([16, 8]),
+        refusal: None,
+    };
+    let real: serde_json::Value = serde_json::from_str(
+        &capture_json(facts).expect("the real capture serializer accepts the facts"),
+    )
+    .expect("capture JSON parses");
+    let described: crate::facts_wire::FrameCaptureWire = serde_json::from_value(real.clone())
+        .expect("the strict owned description accepts every capture field");
+    assert_eq!(
+        serde_json::to_value(described).expect("the description serializes"),
+        real,
+    );
 }
 
 /// Version shared by the loader, wasm module, worker entry, and wire protocol.
@@ -411,7 +465,7 @@ mod wasm_entry {
     use ember_julibrot_present::PaletteId;
 
     use crate::{
-        App, JULIBROT_ABI_VERSION, PageFacts, SavedCentre, SavedView, SceneMode, anchor_px_up,
+        App, JULIBROT_ABI_VERSION, PageFacts, SavedCentre, SceneMode, anchor_px_up, capture_json,
         css_from_anchor_px_up, drag_delta_px_down, is_box_selection, preset_row,
     };
 
@@ -490,20 +544,7 @@ mod wasm_entry {
     pub fn app_frame_capture_json() -> Result<String, JsValue> {
         with_app(|app| {
             let facts = app.frame_capture_facts();
-            let extent = facts.extent.unwrap_or([0, 0]);
-            serde_json::to_string(&serde_json::json!({
-                "frame_capture_supported": facts.supported,
-                "frame_capture_status": facts.status,
-                "frame_capture_route": facts.route,
-                "frame_capture_copy_route": facts.copy_route,
-                "frame_capture_scene_id": facts.scene_id,
-                "frame_capture_pending": facts.pending,
-                "frame_capture_ready": facts.extent.is_some(),
-                "frame_capture_width": extent[0],
-                "frame_capture_height": extent[1],
-                "frame_capture_refusal": facts.refusal,
-            }))
-            .map_err(|error| JsValue::from_str(&error.to_string()))
+            capture_json(facts).map_err(|error| JsValue::from_str(&error.to_string()))
         })
     }
 
@@ -805,10 +846,11 @@ mod wasm_entry {
     pub fn app_preset(id: u32) -> Result<String, JsValue> {
         let row = preset_row(id)
             .ok_or_else(|| JsValue::from_str("preset identifier is outside its range"))?;
-        let saved = SavedView::from_preset(row).map_err(app_js_error)?;
-        let mut value: serde_json::Value =
-            serde_json::from_str(&saved.to_page_json().map_err(app_js_error)?)
-                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        let saved = crate::saved::saved_view_from_preset(row).map_err(app_js_error)?;
+        let mut value: serde_json::Value = serde_json::from_str(
+            &crate::saved::saved_view_to_page_json(&saved).map_err(app_js_error)?,
+        )
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
         value
             .as_object_mut()
             .ok_or_else(|| JsValue::from_str("preset row is not a JSON object"))?
@@ -823,15 +865,15 @@ mod wasm_entry {
     #[wasm_bindgen]
     pub fn app_saved_view_json() -> Result<String, JsValue> {
         with_app(|app| {
-            let saved = SavedView::capture(app.viewer()).map_err(app_js_error)?;
-            saved.to_page_json().map_err(app_js_error)
+            let saved = crate::saved::capture_saved_view(app.viewer()).map_err(app_js_error)?;
+            crate::saved::saved_view_to_page_json(&saved).map_err(app_js_error)
         })
     }
 
     /// Applies every field of one saved or morphed row through one navigation transaction.
     #[wasm_bindgen]
     pub fn app_apply_saved_view(row_json: String) -> Result<(), JsValue> {
-        let row = SavedView::from_page_json(&row_json).map_err(app_js_error)?;
+        let row = crate::saved::saved_view_from_page_json(&row_json).map_err(app_js_error)?;
         with_app_mut(|app| {
             app.viewer_mut()
                 .apply_saved_view(&row)
@@ -848,17 +890,17 @@ mod wasm_entry {
     pub fn app_set_centre(centre_json: String) -> Result<(), JsValue> {
         let centre: SavedCentre = serde_json::from_str(&centre_json)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let decoded = centre.decode().map_err(app_js_error)?;
+        let decoded = crate::saved::decode_saved_centre(&centre).map_err(app_js_error)?;
         with_app_mut(|app| app.viewer_mut().set_centre(&decoded).map_err(app_js_error))
     }
 
     /// Returns the row `t` of the way from one stored row to another.
     #[wasm_bindgen]
     pub fn app_morph_view(from_json: String, to_json: String, t: f64) -> Result<String, JsValue> {
-        let from = SavedView::from_page_json(&from_json).map_err(app_js_error)?;
-        let to = SavedView::from_page_json(&to_json).map_err(app_js_error)?;
-        let morphed = SavedView::lerp(&from, &to, t).map_err(app_js_error)?;
-        morphed.to_page_json().map_err(app_js_error)
+        let from = crate::saved::saved_view_from_page_json(&from_json).map_err(app_js_error)?;
+        let to = crate::saved::saved_view_from_page_json(&to_json).map_err(app_js_error)?;
+        let morphed = crate::saved::lerp_saved_view(&from, &to, t).map_err(app_js_error)?;
+        crate::saved::saved_view_to_page_json(&morphed).map_err(app_js_error)
     }
 
     fn with_view(edit: impl FnOnce(&mut ViewControls)) -> Result<(), JsValue> {

@@ -1,0 +1,145 @@
+// Load the emitted control page against its tracked HTML tags and a small lab double.
+// Its preset row follows the generated Rust wire description used by the page.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+type Call = [string, ...unknown[]];
+type Listener = () => void;
+
+test('emitted Julibrot main binds controls and lists a built-in row', async () => {
+  const [modulePath, pagePath] = process.argv.slice(2);
+  assert.ok(modulePath && pagePath, 'emitted module and tracked page paths are required');
+  const html = fs.readFileSync(pagePath, 'utf8');
+  const elements = new Map<string, HTMLElementDouble>();
+
+  class HTMLElementDouble {
+    id: string;
+    value = '1';
+    style: Record<string, unknown> = {};
+    listeners = new Map<string, Listener>();
+    children: HTMLElementDouble[] = [];
+    hidden = false;
+    disabled = false;
+    className = '';
+    textContent = '';
+    constructor(id = '') { this.id = id; }
+    addEventListener(name: string, listener: Listener) { this.listeners.set(name, listener); }
+    append(...children: HTMLElementDouble[]) { this.children.push(...children); }
+    replaceChildren(...children: HTMLElementDouble[]) { this.children = children; }
+    focus() {}
+    select() {}
+  }
+  class HTMLInputDouble extends HTMLElementDouble {}
+  class HTMLSelectDouble extends HTMLElementDouble {}
+  class HTMLCanvasDouble extends HTMLElementDouble {
+    getBoundingClientRect() { return { width: 960, height: 540 }; }
+  }
+  class HTMLTextAreaDouble extends HTMLElementDouble {}
+  class HTMLButtonDouble extends HTMLElementDouble {}
+  class HTMLPreDouble extends HTMLElementDouble {}
+  Object.assign(globalThis, {
+    HTMLElement: HTMLElementDouble, HTMLInputElement: HTMLInputDouble,
+    HTMLSelectElement: HTMLSelectDouble, HTMLCanvasElement: HTMLCanvasDouble,
+    HTMLTextAreaElement: HTMLTextAreaDouble, HTMLButtonElement: HTMLButtonDouble,
+    HTMLPreElement: HTMLPreDouble,
+  });
+  const classes: Record<string, new (id?: string) => HTMLElementDouble> = {
+    input: HTMLInputDouble, select: HTMLSelectDouble, canvas: HTMLCanvasDouble,
+    textarea: HTMLTextAreaDouble, button: HTMLButtonDouble, pre: HTMLPreDouble,
+  };
+  for (const match of html.matchAll(/<([a-z]+)\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
+    const tag = match[1];
+    const id = match[2];
+    if (!tag || !id) continue;
+    const Constructor = classes[tag] ?? HTMLElementDouble;
+    elements.set(id, new Constructor(id));
+  }
+  assert.ok(elements.size > 30, 'the real control markup was read');
+  const element = (id: string): HTMLElementDouble => {
+    const found = elements.get(id);
+    assert.ok(found, `missing ${id}`);
+    return found;
+  };
+  Reflect.set(globalThis, 'document', {
+    title: '',
+    getElementById(id: string) { return elements.get(id) ?? null; },
+    createElement(tag: string) { return new (classes[tag] ?? HTMLElementDouble)(); },
+  });
+  Reflect.set(globalThis, 'localStorage', { getItem() { return null; }, setItem() {} });
+  Reflect.set(globalThis, 'fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }));
+
+  const preset: PageSavedViewWire & { name: string } = {
+    name: 'Mandelbrot', origin: [0, 0, 0, 0], camera_yaw: 0, camera_pitch: 0,
+    height_scale: 0, distance_five: 4, distance_four: 4, zoom_log2: 0,
+    centre: { precision_bits: 64, coords: [0, 0, 0, 0].map(() => ({ sign: 0, exponent: 0, limbs: [] })) },
+    target: null, centre_f64: [0, 0, 0, 0],
+    o12: 0, o13: 0, o14: 0, o23: 0, o24: 0, o34: 0,
+    q12: 0, q13: 0, q14: 0, q23: 0, q24: 0, q34: 0,
+    q15: 0, q25: 0, q35: 0, q45: 0,
+    t1: 0, t2: 0, t3: 0, t4: 0, t5: 0,
+  };
+  const calls: Call[] = [];
+  const api = new Proxy({
+    julibrot_package_version: () => '1.0.0',
+    app_preset: (id: number) => {
+      if (id === 0) return JSON.stringify(preset);
+      throw new Error('no more presets');
+    },
+    app_crosshair_json: () => '{"crosshair_present":false}',
+    app_facts_json: () => '{"requested_zoom_log2":0}',
+  }, {
+    get(target, name) {
+      if (name in target) return Reflect.get(target, name);
+      return (...args: unknown[]) => { calls.push([String(name), ...args]); };
+    },
+  });
+  Reflect.set(globalThis, '__julibrotSmoke', {
+    openLab: async () => ({
+      api,
+      facts: () => ({ loop_stopped_reason: null }),
+      counts: () => ({}),
+      onTurn() {},
+      schedule() { calls.push(['schedule']); },
+      turning: () => true,
+    }),
+  });
+
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'julibrot-main-boot-'));
+  try {
+    fs.writeFileSync(path.join(temporary, 'package.json'), '{"type":"module"}\n');
+    fs.copyFileSync(modulePath, path.join(temporary, 'main.js'));
+    fs.writeFileSync(path.join(temporary, 'lab.js'),
+      'export const openLab = (...args) => globalThis.__julibrotSmoke.openLab(...args);\n');
+    const imported: unknown = await import(pathToFileURL(path.join(temporary, 'main.js')).href);
+    assert.ok(imported, 'emitted control module loaded');
+    for (let attempt = 0; attempt < 100 && !calls.some(call => call[0] === 'schedule'); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    assert.notEqual(element('status').className, 'status failed', element('status').textContent);
+    assert.ok(calls.some(call => call[0] === 'app_request_frame'),
+      'bindControls reached its final frame request');
+    for (const id of ['palette', 'iteration-cap', 'precision', 'copy-current', 'measure']) {
+      assert.ok(element(id).listeners.size, `${id} listener was installed`);
+    }
+    for (const box of ['a', 'b']) {
+      assert.ok(element(`rows-${box}`).children.some(option =>
+        option.value === 'preset:0' && option.textContent === preset.name),
+      `built-in row is listed in ${box}`);
+    }
+    element('palette').value = '3';
+    element('palette').listeners.get('change')?.();
+    element('iteration-cap').value = '1024';
+    element('iteration-cap').listeners.get('change')?.();
+    element('precision').value = '2';
+    element('precision').listeners.get('change')?.();
+    assert.ok(calls.some(call => call[0] === 'app_set_palette' && call[1] === 3));
+    assert.ok(calls.some(call => call[0] === 'app_set_iteration_cap' && call[1] === 1024));
+    assert.ok(calls.some(call => call[0] === 'app_set_precision_mode' && call[1] === 2));
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});

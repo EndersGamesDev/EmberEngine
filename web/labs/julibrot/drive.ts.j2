@@ -1,0 +1,170 @@
+    // A page with no controls, for measuring rather than for driving by hand.
+    //
+    // Everything the control page carries — sliders, view boxes, storage, a facts grid — is a way
+    // for a person to reach the lab, and every one of them is a thing between a measurement and the
+    // picture it is about. This page has a canvas and a report, and it takes its row from the query
+    // string or from a message, so a driver states the row and reads the answer without editing
+    // anything. The lab object is published as `globalThis.lab`, so a driver that wants to go on
+    // moving controls after the first settle can.
+    type LabModule = typeof import('./lab.js');
+    const labPath: string = './lab.js?v=1';
+    const labImported: unknown = await import(labPath);
+    if (!labImported || typeof labImported !== 'object' ||
+        typeof Reflect.get(labImported, 'openLab') !== 'function') {
+      throw new Error('Julibrot lab module has no openLab export');
+    }
+    const { openLab } = labImported as LabModule;
+
+    type Lab = Awaited<ReturnType<typeof openLab>>;
+    type Row = PageSavedViewWire;
+    type Facts = PageFactsWire;
+    type Options = { level: string; timeoutMs?: number; requireNewScene?: boolean };
+    // Browser driver input, consumed by this page's message listener; Rust has no JulibrotRow type.
+    type JulibrotRowMessage = { kind: 'JulibrotRow'; row: Row | string; options?: Partial<Options> };
+
+    function node<T extends HTMLElement>(id: string, ctor: { new(): T }): T {
+      const found = document.getElementById(id);
+      if (!(found instanceof ctor)) throw new Error(`Julibrot ${id} is missing or has the wrong element type`);
+      return found;
+    }
+    function record(value: unknown): Record<string, unknown> | null {
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown> : null;
+    }
+    function rowFrom(value: unknown): Row | string | null {
+      if (value === null || value === undefined || value === '') return null;
+      if (typeof value === 'string') return value;
+      // Rust's saved-view parser owns the field refusal; even an object without
+      // centre must reach it and report an error to the outside driver.
+      if (typeof value === 'object') return value as Row;
+      throw new Error('Julibrot row must be an object or a JSON string');
+    }
+    function optionsFrom(value: unknown): Partial<Options> {
+      const fields = record(value);
+      if (!fields) return {};
+      const result: Partial<Options> = {};
+      if (fields['level'] !== undefined) {
+        if (typeof fields['level'] !== 'string') throw new Error('Julibrot level must be a string');
+        result.level = fields['level'];
+      }
+      if (fields['timeoutMs'] !== undefined) {
+        const timeout = Number(fields['timeoutMs']);
+        if (!Number.isFinite(timeout)) throw new Error('Julibrot timeoutMs must be numeric');
+        result.timeoutMs = timeout;
+      }
+      if (fields['requireNewScene'] !== undefined) {
+        if (typeof fields['requireNewScene'] !== 'boolean') {
+          throw new Error('Julibrot requireNewScene must be a boolean');
+        }
+        result.requireNewScene = fields['requireNewScene'];
+      }
+      return result;
+    }
+    const REPORT = node("report", HTMLPreElement);
+    const CANVAS = node("julibrot", HTMLCanvasElement);
+
+    // The four classes the orchestrator's proofs use, in this order because they overlap: the pass
+    // clear is an exact colour that also satisfies the exterior band, so an exact test that runs
+    // second would never fire. `other` is everything left, which is the relief palette.
+    function census(rgba: Uint8Array): { sky: number; passclear: number; exterior: number; other: number } {
+      const counts = { sky: 0, passclear: 0, exterior: 0, other: 0 };
+      for (let index = 0; index + 3 < rgba.length; index += 4) {
+        const r = rgba[index]!;
+        const g = rgba[index + 1]!;
+        const b = rgba[index + 2]!;
+        if (r === 13 && g === 13 && b === 13) counts.sky += 1;
+        else if (r === 255 && g === 129 && b === 129) counts.passclear += 1;
+        else if (r > 200 && g > 100 && g < 190 && b > 90 && b < 170) counts.exterior += 1;
+        else counts.other += 1;
+      }
+      return counts;
+    }
+
+    function say(text: string): void {
+      REPORT.textContent = text;
+    }
+
+    function rowFromQuery(): Row | string | null {
+      const query = new URLSearchParams(globalThis.location.search);
+      const row = query.get("row");
+      return row === null ? null : rowFrom(JSON.parse(row) as unknown);
+    }
+
+    function optionsFromQuery(): Options {
+      const query = new URLSearchParams(globalThis.location.search);
+      const level = query.get("level");
+      const timeout = Number(query.get("timeoutMs"));
+      return {
+        level: level === null ? "Final" : level,
+        ...(Number.isFinite(timeout) && timeout > 0 ? { timeoutMs: timeout } : {}),
+      };
+    }
+
+    // One run: hold the row, settle it, then report the facts and the census of the pixels the
+    // browser actually presented. The census is stated beside the facts rather than instead of
+    // them, because a count of colours is not a reading of a picture on its own.
+    async function run(lab: Lab, row: Row | string, options: Options): Promise<{ facts: Facts; counts: ReturnType<typeof census> }> {
+      say("applying the row");
+      lab.applyRow(row);
+      say(`settling to ${options.level}`);
+      const facts = await lab.settle(options);
+      say("copying the frame");
+      const frame = await lab.frame();
+      // The census is about one row or it is about nothing. The copy names the scene it came from
+      // and the facts name the scene that has completed; a report that did not say they agree
+      // would be a set of numbers with no row attached to them.
+      const after = lab.facts();
+      if (frame.scene_id !== (after.completed_scene_id ?? null)) {
+        throw new Error(`the copy is of scene ${frame.scene_id} and the completed scene is ${after.completed_scene_id}`);
+      }
+      const counts = census(frame.rgba);
+      const total = frame.width * frame.height;
+      const share = (value: number): number => (total === 0 ? 0 : value / total);
+      say(
+        [
+          `settled ${facts.refinement_level} ${facts.delivered_width}x${facts.delivered_height} at cap ${facts.delivered_iteration_cap}`,
+          `frame ${frame.width}x${frame.height} rgba ${frame.rgba.length} bytes, ${frame.route}, scene ${frame.scene_id} = completed scene ${after.completed_scene_id}`,
+          `census sky ${counts.sky} (${share(counts.sky).toFixed(4)}) passclear ${counts.passclear} (${share(counts.passclear).toFixed(4)}) exterior ${counts.exterior} (${share(counts.exterior).toFixed(4)}) other ${counts.other} (${share(counts.other).toFixed(4)})`,
+          "",
+          JSON.stringify(facts),
+        ].join("\n"),
+      );
+      globalThis.dispatchEvent(new CustomEvent("julibrot-settled", { detail: { facts, counts, width: frame.width, height: frame.height } }));
+      return { facts, counts };
+    }
+
+    async function boot() {
+      try {
+        const lab = await openLab({ canvas: CANVAS });
+        (globalThis as typeof globalThis & { lab: Lab; census: typeof census }).lab = lab;
+        (globalThis as typeof globalThis & { lab: Lab; census: typeof census }).census = census;
+        say("lab open; no row yet");
+        // A row posted into the page runs the same path a row in the query string takes, so a
+        // driver that cannot put a nine-hundred-byte row in a URL is not driving a different page.
+        globalThis.addEventListener("message", event => {
+          try {
+            const data = record((event as MessageEvent<unknown>).data);
+            const row = data?.['kind'] === 'JulibrotRow' ? rowFrom(data['row']) : null;
+            const message: JulibrotRowMessage | null = row ? {
+              kind: 'JulibrotRow', row,
+              options: optionsFrom(data?.['options']),
+            } : null;
+            if (message) void run(lab, message.row, { ...optionsFromQuery(), ...(message.options ?? {}) }).catch(reportFailure);
+          } catch (error) {
+            reportFailure(error);
+          }
+        });
+        const row = rowFromQuery();
+        if (row) await run(lab, row, optionsFromQuery());
+      } catch (error) {
+        reportFailure(error);
+      }
+    }
+
+    function reportFailure(error: unknown): void {
+      const facts = record(error)?.['facts'] ? `\n\n${JSON.stringify(record(error)?.['facts'])}` : "";
+      say(`failed: ${String(error)}${facts}`);
+      console.error(error);
+    }
+
+    void boot();
