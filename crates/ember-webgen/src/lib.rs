@@ -81,6 +81,8 @@ const V31_SHOTGUN_EVENTS_TEST_TEMPLATE: &str =
     include_str!("../../../tools/v31/shotgun-events.test.cts.j2");
 const V31_NETWORK_SHOTGUN_TEMPLATE: &str =
     include_str!("../../../tools/v31/network-shotgun.cts.j2");
+const END_GAME_V10_ASSET_VOICE_TEMPLATE: &str =
+    include_str!("../../../assets/end-game/v10/voice-lines.ts.j2");
 const V30_BROWSER_KILLSHOT_TEMPLATE: &str =
     include_str!("../../../tools/v30/browser-killshot.cts.j2");
 const V30_BROWSER_SUPPLIES_TEMPLATE: &str =
@@ -207,7 +209,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 115] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 116] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1456,6 +1458,13 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 115] = [
             specifier: "../../../ts/arena-core.js",
             names: &["C2SInput", "PStateOutput", "S2COutput"],
         }],
+    },
+    BehaviourTemplate {
+        name: "end-game-v10-asset-voice-lines",
+        source_path: "assets/end-game/v10/voice-lines.ts.j2",
+        output_path: "ts/assets/end-game/v10/voice-lines.ts",
+        source: END_GAME_V10_ASSET_VOICE_TEMPLATE,
+        imports: &[],
     },
 ];
 

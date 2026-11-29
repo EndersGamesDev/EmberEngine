@@ -242,6 +242,7 @@ converted_javascript=(
     tools/v31/shotgun-events.cjs
     tools/v31/shotgun-events.test.cjs
     tools/v31/network-shotgun.cjs
+    assets/end-game/v10/voice-lines.js
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1366,6 +1367,26 @@ mapped_tsc -p tsconfig.web.json
 mapped_tsc -p tsconfig.worker.json
 mapped_tsc -p tsconfig.node.json
 mapped_tsc -p tsconfig.node-browser.json
+if "$PY" - <<'PY'
+import json
+from pathlib import Path
+
+manifest = json.loads(Path('assets/end-game/v10/voice-manifest.json').read_text(encoding='utf-8'))
+expected = {row['id']: {key: row[key] for key in ('file', 'text', 'duration', 'speaker')}
+            for row in manifest['files']}
+def table(path, marker):
+    text = Path(path).read_text(encoding='utf-8')
+    return json.loads(text.split(marker, 1)[1].split(';', 1)[0])
+asset = table('assets/end-game/v10/voice-lines.ts.j2', 'export const CASTLE_LINES: VoiceLines = ')
+live = table('web/games/end-game/v12/voice-lines.ts.j2', 'export const CASTLE_LINES: VoiceLines = ')
+emitted = table('target/web-generated/js/assets/end-game/v10/voice-lines.js', 'export const CASTLE_LINES = ')
+assert asset == live == emitted == expected
+PY
+then
+    ok "asset voice template, emitted data, live page and PCM manifest agree"
+else
+    bad "asset voice data diverged from its generated or live contract"
+fi
 emitted_legacy_tools=(
     target/web-generated/node-js/tools/v28/browser-controls.cjs
     target/web-generated/node-js/tools/v28/public-release.cjs
