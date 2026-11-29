@@ -1,6 +1,7 @@
 # ci: the required integration gate for pull requests and pushes to develop.
 # The focused server tests protect the host runtime, the shell suites protect
-# repository and deployment contracts, and the workspace job proves formatting,
+# repository and deployment contracts, the typed web job checks generated Rust
+# boundaries against live page templates, and the workspace job proves formatting,
 # linting and all remaining packages before a commit can integrate.
 #
 # A pull request gates its synthetic merge commit, while every develop push

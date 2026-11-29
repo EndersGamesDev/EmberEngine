@@ -8,6 +8,9 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## release-governance
 
+- The release procedure checks the branch, archive and stamp but has no served user-path verification after publication; needs: define a public-site or browser walkthrough and record its outcome for a release.
+- As read on 2026-11-29, fork pull-request workflows require approval for first-time contributors only, the default workflow token is read-only, and workflows cannot approve pull requests; needs: decide whether first-time-only approval should be stricter and record where this external setting is governed.
+- The tracked ruleset payloads other than `deploy/rulesets/develop.json` have not been compared parameter by parameter with their live counterparts; needs: read each live ruleset through repository administration, compare every parameter with its tracked body, and update any incomplete payload before a replacement call.
 - The second identified release signer has no armored public key in `deploy/keys`; a pull request adding that key is required before that signer's tags can pass release validation, while the present key remains the only accepted signing material.
 - Required approvals on `develop` start at 0 because CI is the merge gate and review is recorded in the pull-request body; revisit the count after the process has operating evidence.
 - GitHub repository rulesets are applied outside this repository; `docs/branching.md` is their specification, and drift between the live settings and that specification is checked by hand.

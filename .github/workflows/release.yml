@@ -165,7 +165,7 @@ jobs:
           import pathlib
           import sys
 
-          required = {"cores + servers", "deploy scripts", "workspace"}
+          required = {"cores + servers", "deploy scripts", "typed web", "workspace"}
           payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           jobs = payload.get("jobs", [])
           names = [job.get("name") for job in jobs]
@@ -174,7 +174,7 @@ jobs:
           failed = [job.get("name") for job in jobs if job.get("conclusion") != "success"]
           if failed:
               raise SystemExit("release: ci.yml run %s has unsuccessful required jobs: %s" % (sys.argv[2], ", ".join(sorted(failed))))
-          print("release: ci.yml run %s has exactly three successful required jobs" % sys.argv[2])
+          print("release: ci.yml run %s has exactly %d successful required jobs" % (sys.argv[2], len(required)))
           PY
       - name: require the series manifest version
         env:
