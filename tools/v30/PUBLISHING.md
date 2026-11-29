@@ -8,7 +8,7 @@ The inherited v29 guard contract is in `tools/v29/README.md`. Run Node at Idle p
 
 ## Offline gates
 
-Run `node --test target/web-generated/node-js/tools/v30/release-book.test.cjs target/web-generated/node-js/tools/v30/release-scope.test.cjs`. These tests set their own process priority to Idle and inject every mirror/socket/commit lookup. They never access the network. Coverage includes bound mirrors, stale protocol metadata, exact live build identity, ambiguous commits, mirror rotation, peer host fields, frozen v29 catalog history, the single launcher fallback change and the eight-path allowlist. Syntax-check the three operational modules with `node --check` only; running the preparation tool intentionally fetches Git refs, probes public servers and creates a retained temporary worktree.
+Run `node --test target/web-generated/node-js/tools/v30/release-book.test.cjs target/web-generated/node-js/tools/v30/release-scope.test.cjs`. These tests set their own process priority to Idle and inject every mirror/socket/commit lookup. They never access the network. Coverage includes bound mirrors, stale protocol metadata, exact live build identity, ambiguous commits, mirror rotation, peer host fields, frozen v29 catalog history, the single launcher fallback change and the eight-path allowlist. The TypeScript gate compiles all ten templates, and the seven emitted operational modules can also be syntax-checked with `node --check`; running the preparation tool intentionally fetches Git refs, probes public servers and creates a retained temporary worktree.
 
 ## Server-first release
 
