@@ -1,10 +1,13 @@
 'use strict';
-const os = require('node:os');
+import os = require('node:os');
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const scope = require('./release-scope.cjs');
-const fixture = () => {
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import scope = require('./release-scope.cjs');
+type FixtureVersion = Partial<Pick<GameRelease, 'path' | 'live' | 'proto' | 'v' | 'note'>>;
+interface FixtureGame { id: string; title?: string; versions: FixtureVersion[]; extra?: unknown }
+interface FixtureCatalog { future?: string; games: FixtureGame[] }
+const fixture = (): { previous: FixtureCatalog; source: FixtureCatalog } => {
   const previous = { future: 'keep', games: [
     { id: 'fire', title: 'Peer release', versions: [{ v: 'v2', path: 'games/fire/v2/', live: true, proto: 2 }], extra: { keep: true } },
     { id: 'arena', title: 'Arena', versions: [
@@ -12,7 +15,7 @@ const fixture = () => {
       { v: 'v28', path: 'games/arena/v28/', live: false, proto: 21 },
     ] },
   ] };
-  const arena = previous.games[1];
+  const arena = previous.games[1]!;
   const source = { games: [{ ...arena, title: 'Killshot', versions: [
     { v: 'v30', path: 'games/arena/v30/', live: true, proto: 23 },
     ...arena.versions.map(version => ({ ...version, live: false })),
@@ -26,26 +29,27 @@ test('single fallback changes without replacing peer-authored launcher content',
 });
 test('only Arena display metadata and new live version change; peers and frozen history survive', () => {
   const { previous, source } = fixture(), untouched = structuredClone(previous);
-  const next = scope.catalog(previous, source);
+  const next = scope.catalog(previous, source) as GameCatalog & { future?: string };
   assert.deepEqual(previous, untouched);
   assert.equal(next.future, 'keep');
   assert.deepEqual(next.games[0], untouched.games[0]);
-  assert.equal(next.games[1].title, 'Killshot');
-  assert.deepEqual(next.games[1].versions[1], { ...previous.games[1].versions[0], live: false });
-  assert.deepEqual(next.games[1].versions[2], previous.games[1].versions[1]);
+  assert.equal(next.games[1]!.title, 'Killshot');
+  assert.deepEqual(next.games[1]!.versions[1], { ...previous.games[1]!.versions[0], live: false });
+  assert.deepEqual(next.games[1]!.versions[2], previous.games[1]!.versions[1]);
 });
 test('lost history, changed frozen metadata, wrong protocol, duplicates and unexpected live release fail closed', () => {
-  for (const mutate of [
-    ({ source }) => source.games[0].versions.pop(),
-    ({ source }) => { source.games[0].versions[1].note = 'rewritten'; },
-    ({ source }) => { source.games[0].versions[0].proto = 22; },
-    ({ source }) => { source.games[0].versions[1].live = true; },
-    ({ source }) => { source.games[0].id = 'killshot'; },
-    ({ source }) => source.games.push(source.games[0]),
-    ({ source }) => source.games[0].versions.push(source.games[0].versions[0]),
-    ({ previous }) => { previous.games[1].versions[0].path = 'games/arena/v31/'; },
-    ({ source }) => { source.games[0].title = 'Arena'; },
-  ]) {
+  const mutators: Array<(value: { previous: FixtureCatalog; source: FixtureCatalog }) => unknown> = [
+    ({ source }) => source.games[0]!.versions.pop(),
+    ({ source }) => { source.games[0]!.versions[1]!.note = 'rewritten'; },
+    ({ source }) => { source.games[0]!.versions[0]!.proto = 22; },
+    ({ source }) => { source.games[0]!.versions[1]!.live = true; },
+    ({ source }) => { source.games[0]!.id = 'killshot'; },
+    ({ source }) => source.games.push(source.games[0]!),
+    ({ source }) => source.games[0]!.versions.push(source.games[0]!.versions[0]!),
+    ({ previous }) => { previous.games[1]!.versions[0]!.path = 'games/arena/v31/'; },
+    ({ source }) => { source.games[0]!.title = 'Arena'; },
+  ];
+  for (const mutate of mutators) {
     const value = fixture(); mutate(value);
     assert.throws(() => scope.catalog(value.previous, value.source));
   }

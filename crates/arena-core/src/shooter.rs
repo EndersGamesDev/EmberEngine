@@ -358,6 +358,8 @@ impl WeaponSlot {
     };
 }
 
+#[derive(ember_boundary::Boundary)]
+#[boundary(direction = "output")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupplyKind {
@@ -365,6 +367,8 @@ pub enum SupplyKind {
     Health,
 }
 
+#[derive(ember_boundary::Boundary)]
+#[boundary(direction = "output")]
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SupplySpawn {
     pub pos: [f32; 2],

@@ -16,11 +16,13 @@
 //     404s, a host that never answers — each is an absence, never an
 //     exception. A page that cannot reach anything still renders.
 
+import type { HostsModule, NormalisedHost as SharedNormalisedHost, ProbeResult as SharedProbeResult } from './hosts.contract.js';
+
 type UnknownRecord = Record<string, unknown>;
 type GameName = ServerGameId | string | null | undefined;
 type HostKeys = { ws: string; proto: string };
 type VersionKeys = { version: string; commit: string };
-type NormalisedHost = HostEntry & UnknownRecord & { legacy?: boolean };
+type NormalisedHost = SharedNormalisedHost<HostEntry>;
 type ServedMirror = { name: string; entry: unknown };
 
 interface HostSocket {
@@ -33,9 +35,7 @@ interface HostSocket {
 }
 
 type SocketFactory = (url: string) => HostSocket;
-type ProbeFailure = { ok: false; reason: string };
-type ProbeSuccess = { ok: true; rttMs: number; welcome: UnknownRecord };
-export type ProbeResult = ProbeFailure | ProbeSuccess;
+export type ProbeResult = SharedProbeResult;
 type ProbeGetter = {
   get(name: string): ProbeResult | undefined;
 };
@@ -607,3 +607,14 @@ export function renderChip(el: ChipElement | null, choice: ChipChoice | null, { 
     choice.url || null,
   ].filter(Boolean).join('\n');
 }
+
+// Keep the publisher's shared declaration tied to the functions this module
+// actually exports. These checks are type-only and emit no JavaScript.
+type AssertTrue<T extends true> = T;
+type Conforms<T extends HostsModule<HostEntry>> = T;
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+export type HostsModuleConformance = Conforms<{ mergeBook: typeof mergeBook; probeHost: typeof probeHost }>;
+export type HostsMergeBookParametersConformance = AssertTrue<Same<Parameters<typeof mergeBook>, Parameters<HostsModule<HostEntry>['mergeBook']>>>;
+type ContractProbeOptions = NonNullable<Parameters<HostsModule<HostEntry>['probeHost']>[1]>;
+type LiveProbeOptions = NonNullable<Parameters<typeof probeHost>[1]>;
+export type HostsProbeOptionsConformance = AssertTrue<Exclude<keyof ContractProbeOptions, keyof LiveProbeOptions> extends never ? true : false>;

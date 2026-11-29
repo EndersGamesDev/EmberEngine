@@ -1,5 +1,7 @@
 # Killshot v30 web contract
 
+Before running the emitted Node tools below, render and compile them as described in [README.md](README.md).
+
 `web/games/arena/v30/index.html` and `settings.js` are new frozen-release sources. Never rewrite v29 or another game's page to release v30. Keep the catalog ID `arena` for existing discovery and handover URLs; its user-facing name is now Killshot. Protocol 23 is required.
 
 ## Gameplay telemetry
@@ -20,6 +22,6 @@ The host's Create sends `loadout: "classic" | "custom"` and `starting_weapon: 1.
 
 ## Verification
 
-Run `node --experimental-vm-modules tools/v30/settings.test.cjs` for configuration, migration, pure HUD sanitization, the actual renderer against a small DOM stand-in, inline syntax, and denied/quota-storage startup checks. The initial 129 checks passed in 11.285 ms; syntax plus this suite took 0.132 seconds at Idle priority. These are not browser layout or GPU verification.
+Run `node --experimental-vm-modules target/web-generated/node-js/tools/v30/settings.test.cjs` for configuration, migration, pure HUD sanitization, the actual renderer against a small DOM stand-in, inline syntax, and denied/quota-storage startup checks. The initial 129 checks passed in 11.285 ms; syntax plus this suite took 0.132 seconds at Idle priority. These are not browser layout or GPU verification.
 
-`browser-killshot.cjs` retains the previous actual-WASM controls suite and adds a private protocol-23 custom/Classic lobby, LIFE/ammo/nine-slot HUD checks at 390 and 1600 pixels, reload cancellation and ammo conservation, all seven weapon reload captures, paused slot safety and passive second-player state agreement at matching server ticks. It accepts the same `EMBER_QA_PLAYWRIGHT`, `EMBER_QA_BROWSER`, `EMBER_QA_SERVER`, and `EMBER_QA_OUTPUT` environment variables as the v29 fixture. It refuses occupied ports 8088 and 7788, owns its disposable server, hides all browser/server windows, uses only authored DOM events, and stubs OS-facing focus/pointer/fullscreen APIs. No trusted-user-gesture, physical controller or native settings UI claim is made. The root worker must run the GPU fixture serially and record its actual result before publishing; its initial syntax check is not an execution claim.
+`target/web-generated/node-js/tools/v30/browser-killshot.cjs` retains the previous actual-WASM controls suite and adds a private protocol-23 custom/Classic lobby, LIFE/ammo/nine-slot HUD checks at 390 and 1600 pixels, reload cancellation and ammo conservation, all seven weapon reload captures, paused slot safety and passive second-player state agreement at matching server ticks. It accepts the same `EMBER_QA_PLAYWRIGHT`, `EMBER_QA_BROWSER`, `EMBER_QA_SERVER`, and `EMBER_QA_OUTPUT` environment variables as the v29 fixture. It refuses occupied ports 8088 and 7788, owns its disposable server, hides all browser/server windows, uses only authored DOM events, and stubs OS-facing focus/pointer/fullscreen APIs. No trusted-user-gesture, physical controller or native settings UI claim is made. Run the GPU fixture serially and record its actual result before publishing; its initial syntax check is not an execution claim.

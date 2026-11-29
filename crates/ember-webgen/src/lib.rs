@@ -20,6 +20,7 @@ const DECLARATION_TEMPLATE: &str = include_str!("../templates/declaration.d.ts.j
 const EXHAUSTIVE_TEMPLATE: &str = include_str!("../templates/exhaustive-consumer.ts.j2");
 const WASM_BINDGEN_COMPAT_TEMPLATE: &str = include_str!("../templates/wasm-bindgen-compat.d.ts.j2");
 const HOSTS_TEMPLATE: &str = include_str!("../../../web/hosts.ts.j2");
+const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.d.ts.j2");
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
@@ -51,6 +52,21 @@ const END_GAME_QUALITY_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/quality.test.mts.j2");
 const END_GAME_MAIN_BOOT_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/main-boot.test.mts.j2");
+const V30_BROWSER_KILLSHOT_TEMPLATE: &str =
+    include_str!("../../../tools/v30/browser-killshot.cts.j2");
+const V30_BROWSER_SUPPLIES_TEMPLATE: &str =
+    include_str!("../../../tools/v30/browser-supplies.cts.j2");
+const V30_NETWORK_KILLSHOT_TEMPLATE: &str =
+    include_str!("../../../tools/v30/network-killshot.cts.j2");
+const V30_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v30/public-release.cts.j2");
+const V30_PUBLISH_ARENA_TEMPLATE: &str = include_str!("../../../tools/v30/publish-arena.cts.j2");
+const V30_RELEASE_BOOK_TEMPLATE: &str = include_str!("../../../tools/v30/release-book.cts.j2");
+const V30_RELEASE_BOOK_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v30/release-book.test.cts.j2");
+const V30_RELEASE_SCOPE_TEMPLATE: &str = include_str!("../../../tools/v30/release-scope.cts.j2");
+const V30_RELEASE_SCOPE_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v30/release-scope.test.cts.j2");
+const V30_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v30/settings.test.cts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -73,7 +89,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 22] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 34] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -84,6 +100,20 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 22] = [
             specifier: "./ember-boundary.js",
             names: &["HostBook", "HostEntry", "Mirror", "ServerGameId"],
         }],
+    },
+    BehaviourTemplate {
+        name: "hosts-contract-web",
+        source_path: "web/hosts.contract.d.ts.j2",
+        output_path: "ts/hosts.contract.d.ts",
+        source: HOSTS_CONTRACT_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "hosts-contract-node",
+        source_path: "web/hosts.contract.d.ts.j2",
+        output_path: "node-ts/tools/v30/hosts.contract.d.cts",
+        source: HOSTS_CONTRACT_TEMPLATE,
+        imports: &[],
     },
     BehaviourTemplate {
         name: "loader",
@@ -335,6 +365,104 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 22] = [
         source_path: "tools/end-game/main-boot.test.mts.j2",
         output_path: "node-ts/tools/end-game/main-boot.test.mts",
         source: END_GAME_MAIN_BOOT_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v30-browser-killshot",
+        source_path: "tools/v30/browser-killshot.cts.j2",
+        output_path: "node-ts/tools/v30/browser-killshot.cts",
+        source: V30_BROWSER_KILLSHOT_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v30-browser-supplies",
+        source_path: "tools/v30/browser-supplies.cts.j2",
+        output_path: "node-ts/tools/v30/browser-supplies.cts",
+        source: V30_BROWSER_SUPPLIES_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["SupplySpawn"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-network-killshot",
+        source_path: "tools/v30/network-killshot.cts.j2",
+        output_path: "node-ts/tools/v30/network-killshot.cts",
+        source: V30_NETWORK_KILLSHOT_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v30-public-release",
+        source_path: "tools/v30/public-release.cts.j2",
+        output_path: "node-ts/tools/v30/public-release.cts",
+        source: V30_PUBLIC_RELEASE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-publish-arena",
+        source_path: "tools/v30/publish-arena.cts.j2",
+        output_path: "node-ts/tools/v30/publish-arena.cts",
+        source: V30_PUBLISH_ARENA_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-release-book",
+        source_path: "tools/v30/release-book.cts.j2",
+        output_path: "node-ts/tools/v30/release-book.cts",
+        source: V30_RELEASE_BOOK_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook", "HostEntry"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-release-book.test",
+        source_path: "tools/v30/release-book.test.cts.j2",
+        output_path: "node-ts/tools/v30/release-book.test.cts",
+        source: V30_RELEASE_BOOK_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook", "HostEntry"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-release-scope",
+        source_path: "tools/v30/release-scope.cts.j2",
+        output_path: "node-ts/tools/v30/release-scope.cts",
+        source: V30_RELEASE_SCOPE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "Game"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-release-scope.test",
+        source_path: "tools/v30/release-scope.test.cts.j2",
+        output_path: "node-ts/tools/v30/release-scope.test.cts",
+        source: V30_RELEASE_SCOPE_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "GameRelease"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v30-settings.test",
+        source_path: "tools/v30/settings.test.cts.j2",
+        output_path: "node-ts/tools/v30/settings.test.cts",
+        source: V30_SETTINGS_TEST_TEMPLATE,
         imports: &[],
     },
 ];
