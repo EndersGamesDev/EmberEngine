@@ -9,7 +9,7 @@ use ember_boundary::Boundary;
 use serde::{Deserialize, Serialize};
 
 use crate::parkour::ParkourState;
-use crate::shooter::{HILL_FREE, ShieldState, WeaponSlot};
+use crate::shooter::{HILL_FREE, ShieldState, SupplyKind, SupplySpawn, WeaponSlot};
 
 /// Protocol v9 adds the reflecting off-hand shield.
 ///
@@ -768,6 +768,8 @@ pub const fn boundary_descriptions() -> &'static [&'static ember_boundary::Descr
         ParkourState,
         ShieldState,
         WeaponSlot,
+        SupplyKind,
+        SupplySpawn,
         C2S,
         S2C,
     ]
@@ -836,7 +838,7 @@ mod tests {
 
     #[test]
     fn every_boundary_type_is_enumerated() {
-        assert_eq!(boundary_descriptions().len(), 9);
+        assert_eq!(boundary_descriptions().len(), 11);
     }
 
     #[test]

@@ -134,6 +134,16 @@ converted_javascript=(
     web/games/end-game/v12/castle-ui.js
     web/games/end-game/v12/quality.js
     web/games/end-game/v12/voice-lines.js
+    tools/v30/browser-killshot.cjs
+    tools/v30/browser-supplies.cjs
+    tools/v30/network-killshot.cjs
+    tools/v30/public-release.cjs
+    tools/v30/publish-arena.cjs
+    tools/v30/release-book.cjs
+    tools/v30/release-book.test.cjs
+    tools/v30/release-scope.cjs
+    tools/v30/release-scope.test.cjs
+    tools/v30/settings.test.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1039,12 +1049,15 @@ node_suites=(
     target/web-generated/node-js/tools/end-game/guard.test.mjs
     target/web-generated/node-js/tools/end-game/quality.test.mjs
     target/web-generated/node-js/tools/end-game/main-boot.test.mjs
+    target/web-generated/node-js/tools/v30/release-book.test.cjs
+    target/web-generated/node-js/tools/v30/release-scope.test.cjs
+    target/web-generated/node-js/tools/v30/settings.test.cjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
-node --test "${node_suites[@]}"
-ok "all ten explicit emitted Node suites pass"
+node --experimental-vm-modules --test "${node_suites[@]}"
+ok "all thirteen explicit emitted Node suites pass"
 
 echo "== unavailable optional toolchains skip for distinct reasons =="
 mkdir -p "$TMP/node-free-path" "$TMP/mismatch-path"

@@ -4,22 +4,109 @@
 // Build/bind separately; this script does not build or edit production code.
 // EMBER_QA_TIMING=1 adds 8 warmups + 32 GPU-completed frame-latency samples
 // per view. This serializes rendering for measurement, not FPS/GPU-only time.
-const assert = require('node:assert/strict');
-const os = require('node:os');
-const fs = require('node:fs');
-const path = require('node:path');
-const http = require('node:http');
-const crypto = require('node:crypto');
-const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
-const webRoot = path.resolve(process.env.EMBER_QA_WEB_ROOT || 'web');
-const output = path.resolve(process.env.EMBER_QA_OUTPUT || 'target/killshot-supplies');
+import assert = require('node:assert/strict');
+import os = require('node:os');
+import fs = require('node:fs');
+import path = require('node:path');
+import http = require('node:http');
+import crypto = require('node:crypto');
+// Playwright is supplied by the operator at runtime; this local adapter covers
+// only the calls made by this fixture and adds no package dependency.
+interface QaWebSocketRoute {
+  url(): string; close(): void; send(data: string): void;
+  onMessage(listener: (data: string | Buffer) => void): void; onClose(listener: () => void): void;
+}
+interface QaPage {
+  evaluate<T, A = void>(callback: (arg: A) => T | Promise<T>, arg?: A): Promise<T>;
+  waitForTimeout(ms: number): Promise<void>;
+  waitForFunction(callback: () => unknown, arg?: unknown, options?: { timeout: number }): Promise<void>;
+  on(event: 'pageerror', listener: (error: Error) => void): void;
+  on(event: 'console', listener: (message: { type(): string; text(): string }) => void): void;
+  route(pattern: string, listener: (route: { request(): { url(): string }; continue(): Promise<void>; abort(): Promise<void> }) => unknown): Promise<void>;
+  routeWebSocket(pattern: string, listener: (route: QaWebSocketRoute) => void): Promise<void>;
+  addInitScript<A>(script: (arg: A) => void, arg: A): Promise<void>;
+  goto(url: string): Promise<void>;
+  screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>;
+  setContent(html: string): Promise<void>;
+}
+interface QaContext { newPage(): Promise<QaPage> }
+interface QaBrowser { newContext(options: { viewport: { width: number; height: number }; deviceScaleFactor: number }): Promise<QaContext>; close(): Promise<void> }
+const { chromium } = require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright') as { chromium: { launch(options: Record<string, unknown>): Promise<QaBrowser> } };
+
+// Synthetic Arena protocol 23 packets mirror games/arena/v30; live protocol 24
+// has different wire messages. Rust-source SupplySpawn positions use the live
+// boundary above, while kind below matches the Rust variant token in harbor.rs.
+type Vec2 = [number, number];
+type Vec3 = [number, number, number];
+interface View { name: string; supply: number; eye: Vec3; target: Vec3 }
+// The source regex reads Rust variant names; serialization uses snake_case.
+type Supply = Pick<SupplySpawn, 'pos'> & { kind: 'Health' | 'Ammo' };
+interface FixturePlayer { id: number; x: number; y: number; z: number; ack: number; [key: string]: unknown }
+// Fixture tick and seed are protocol 23 u64 values bounded below 2^53; JSON numbers preserve these small authored values exactly.
+interface FixtureState { t: 'state'; tick: number; players: FixturePlayer[]; supplies: boolean[]; [key: string]: unknown }
+interface InputPacket { seq: number; ax: number; az: number; pitch: number; t?: string }
+interface TimingSample { milliseconds: number; drawsPerFrame: number }
+interface TimingResult { warmupFrames: number; samples: TimingSample[]; virtualClockEnd: number;
+  milliseconds?: { min: number; max: number; median: number; p95: number; mean: number }; percentileMethod?: string }
+interface ShaderRecord { type: unknown; source: string; patched: boolean; originalShadowFunction?: string }
+interface QaClock { freeze(): void; advance(frames: number): Promise<void>; read(): { paused: boolean; now: number; budget: number } }
+interface QaTiming { warmup(): void; sample(expectedWarmups: number): void; stop(expectedSamples: number): TimingResult }
+// Browser-only names are scoped to this harness's page callbacks. The Node
+// TypeScript project keeps its ES2022 library without browser globals.
+type FrameRequestCallback = (timestamp: number) => void;
+interface QaElement { dispatchEvent(event: Event): boolean; requestPointerLock(): Promise<void>;
+  setPointerCapture(id: number): void; releasePointerCapture(id: number): void; focus(): void;
+  textContent: string | null }
+type Element = QaElement;
+type HTMLElement = QaElement;
+interface WebGL2RenderingContext {
+  VERSION: number; RENDERER: number; VIEWPORT: number; SHADER_TYPE: number;
+  finish(): void; getError(): number; getParameter(name: number): number[];
+  getExtension(name: string): { UNMASKED_RENDERER_WEBGL: number } | null;
+  getShaderParameter(shader: unknown, name: number): unknown;
+  shaderSource(shader: unknown, source: string): void;
+  drawArrays(...args: number[]): void; drawElements(...args: number[]): void;
+  drawArraysInstanced(...args: number[]): void; drawElementsInstanced(...args: number[]): void;
+}
+interface HTMLCanvasElement extends QaElement { getContext(type: string, ...args: unknown[]): WebGL2RenderingContext | null }
+declare const Element: { prototype: Element };
+declare const HTMLElement: { prototype: HTMLElement };
+declare const HTMLCanvasElement: { prototype: HTMLCanvasElement };
+declare const WebGL2RenderingContext: { prototype: WebGL2RenderingContext };
+declare const document: { querySelector(selector: string): QaElement | null };
+declare const navigator: { gpu?: unknown; getGamepads(): unknown[] };
+declare const performance: { now(): number };
+declare const FocusEvent: { new(type: string, options?: { bubbles?: boolean }): Event };
+declare const PointerEvent: { new(type: string, options?: Record<string, unknown>): Event };
+declare const MessageEvent: { new(type: string, options?: { data: string }): Event };
+declare const window: {
+  __qaSocket: WebSocket; __qaInput?: InputPacket; __qaPacket?: FixtureState;
+  __qaDraws: number; __qaGl: WebGL2RenderingContext; __qaGpu: { version: unknown; renderer: unknown };
+  __qaClock: QaClock; __qaTiming: QaTiming; __qaShaders: ShaderRecord[];
+  WebSocket: new(url: string | URL, protocols?: string | string[]) => WebSocket;
+  focus(): void; dispatchEvent(event: Event): boolean;
+  requestAnimationFrame(callback: FrameRequestCallback): number; cancelAnimationFrame(id: number): void;
+};
+interface Capture { view: View; file: string; timing?: TimingResult }
+interface Detail { status: string; draws: number; gpu: { version: unknown; renderer: unknown };
+  glError: number; viewport: number[]; clock: ReturnType<QaClock['read']>; packet: FixtureState; drawsPerFrame?: number }
+interface Result {
+  purpose: string; webRoot: string; output: string; map: string; arenaHalf: number; expectedProtocol: number;
+  fixtureSpawns: Vec2[]; supplySpawns: Supply[]; syntheticAvailability: boolean[];
+  dimensions: { width: number; height: number }; maxDrawsPerFrame: number; captures: Capture[];
+  errors: string[]; warnings: string[]; harborBuildLogs: string[]; contactBuildLogs: string[];
+  timing?: Record<string, unknown>; shaderDiagnostic?: string; wasm?: { path: string; bytes: number; sha256: string };
+  bindingsSha256?: string; protocol?: number; shaderSources?: ShaderRecord[]; passed?: boolean; elapsedSeconds?: number;
+}
+const webRoot = path.resolve(process.env['EMBER_QA_WEB_ROOT'] || 'web');
+const output = path.resolve(process.env['EMBER_QA_OUTPUT'] || 'target/killshot-supplies');
 const started = Date.now();
 const map = 'harbor', arenaHalf = 48, proto = 23;
 // Authored capture fixtures, not geometry or spawn-allocation verification.
 // Gameplay belongs to the separately gated real-server network tests.
-const spawns = [[-37, 42], [-37, -42], [-13, 42], [-13, -42], [11, 42], [11, -42], [35, 42], [35, -42]];
+const spawns: Vec2[] = [[-37, 42], [-37, -42], [-13, 42], [-13, -42], [11, 42], [11, -42], [35, 42], [35, -42]];
 // These are the exact Level::harbor order/coordinates, not generated props.
-const supplySpawns = [
+const supplySpawns: Supply[] = [
   { pos: [-36, -12], kind: 'Health' }, { pos: [-36, 12], kind: 'Health' },
   { pos: [36, -12], kind: 'Health' }, { pos: [36, 12], kind: 'Health' },
   { pos: [-8, -18], kind: 'Ammo' }, { pos: [8, 18], kind: 'Ammo' },
@@ -29,24 +116,24 @@ const levelSource = fs.readFileSync(path.resolve('crates/arena-core/src/harbor.r
 const measuredSpawns = [...levelSource.matchAll(/SupplySpawn\s*\{\s*pos:\s*\[(-?[\d.]+),\s*(-?[\d.]+)\],\s*kind:\s*SupplyKind::(Health|Ammo)/g)]
   .map(match => ({ pos: [Number(match[1]), Number(match[2])], kind: match[3] }));
 assert.deepEqual(measuredSpawns, supplySpawns, 'Harbor supply slots changed; re-author the fixture against the real level');
-const viewpoints = [
+const viewpoints: View[] = [
   { name: 'health-west-close', supply: 0, eye: [-36.9, 1.45, -14.2], target: [-36, 0.32, -12] },
   { name: 'health-quay-context', supply: 3, eye: [34.5, 1.45, 15.0], target: [36, 0.32, 12] },
   { name: 'ammo-south-close', supply: 4, eye: [-9.1, 1.45, -20.2], target: [-8, 0.32, -18] },
   { name: 'ammo-north-context', supply: 5, eye: [6.2, 1.45, 21.0], target: [8, 0.32, 18] },
 ];
-const wanted = process.env.EMBER_QA_VIEWS?.split(',');
+const wanted = process.env['EMBER_QA_VIEWS']?.split(',');
 if (wanted) assert(wanted.length && new Set(wanted).size === wanted.length && wanted.every(name => viewpoints.some(v => v.name === name)), 'EMBER_QA_VIEWS contains unknown or duplicate views');
-const views = wanted ? wanted.map(name => viewpoints.find(v => v.name === name)) : viewpoints;
-const maxDraws = Number(process.env.EMBER_QA_MAX_DRAWS || 2000);
-const shadowDiagnostic = process.env.EMBER_QA_SHADOW_DIAGNOSTIC || '';
-const timingOption = process.env.EMBER_QA_TIMING || '';
+const views = wanted ? wanted.map(name => viewpoints.find(v => v.name === name)!) : viewpoints;
+const maxDraws = Number(process.env['EMBER_QA_MAX_DRAWS'] || 2000);
+const shadowDiagnostic = process.env['EMBER_QA_SHADOW_DIAGNOSTIC'] || '';
+const timingOption = process.env['EMBER_QA_TIMING'] || '';
 assert(['', '0', '1'].includes(timingOption), 'EMBER_QA_TIMING must be 0, 1, or unset');
 const timingEnabled = timingOption === '1';
 const timingWarmups = 8, timingSampleCount = 32;
 assert(['', 'dump', 'unshadowed'].includes(shadowDiagnostic), 'Unknown shader diagnostic mode');
 assert(Number.isFinite(maxDraws) && maxDraws > 0, 'EMBER_QA_MAX_DRAWS must be positive');
-const result = { purpose: 'Real v30/proto23 WASM rendering-only supply fixtures. Eight supply flags are injected true in exact Level order; no collection, health/ammo replenishment, collision, multiplayer or performance proof',
+const result: Result = { purpose: 'Real v30/proto23 WASM rendering-only supply fixtures. Eight supply flags are injected true in exact Level order; no collection, health/ammo replenishment, collision, multiplayer or performance proof',
   webRoot, output, map, arenaHalf, expectedProtocol: proto, fixtureSpawns: spawns, supplySpawns, syntheticAvailability: Array(8).fill(true),
   dimensions: { width: 1600, height: 900 }, maxDrawsPerFrame: maxDraws, captures: [], errors: [], warnings: [], harborBuildLogs: [], contactBuildLogs: [] };
 if (timingEnabled) {
@@ -63,30 +150,32 @@ if (shadowDiagnostic) {
   result.shaderDiagnostic = shadowDiagnostic;
   result.purpose = 'ISOLATED SHADER DIAGNOSTIC, NOT A RELEASE CAPTURE: ' + result.purpose;
 }
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-let server, browser, page, socket, stream, latestInput, ack = 0, tick = 0;
-let current = views[0], observerAlive = true;
+const sha = (bytes: Buffer): string => crypto.createHash('sha256').update(bytes).digest('hex');
+let server: http.Server | undefined, browser: QaBrowser | undefined, page!: QaPage;
+let socket: QaWebSocketRoute | null = null, stream: ReturnType<typeof setInterval> | undefined;
+let ack = 0, tick = 0;
+let current = views[0]!, observerAlive = true;
 const html = '<!doctype html><meta charset="utf-8"><title>Killshot supply rendering fixture</title>'
   + '<style>html,body{margin:0;background:#171b20;color:white}#ember-root{width:1600px;height:900px}canvas{width:1600px!important;height:900px!important}#status,#scoreboard{display:none}</style>'
   + '<div id="ember-root"><span id="loading">Loading real Killshot supply geometry</span></div><div id="status"></div><div id="scoreboard"></div>';
-function state() {
+function state(): FixtureState {
   const players = spawns.map(([x, z], id) => ({ id, x, z, y: 0, vy: 0,
     ax: x > 0 ? -1 : 1, az: 0, pitch: 0, hp: 5, score: 0, alive: true,
-    crouch: false, shield: false, weapon: id % 7 + 1, ammo: [6, 30, 30, 30, 6, 5, 1][id % 7], reserve: 60,
-    reloading: false, reload_remaining: 0, inventory: Array.from({ length: 9 }, (_, slot) => ({ weapon: slot === id % 7 ? slot + 1 : 0, ammo: slot === id % 7 ? [6,30,30,30,6,5,1][slot] : 0, reserve: slot === id % 7 ? 60 : 0 })), ads_fraction: 0, spread: 0.026, recoil_bloom: 0, deaths: 0,
+    crouch: false, shield: false, weapon: id % 7 + 1, ammo: [6, 30, 30, 30, 6, 5, 1][id % 7]!, reserve: 60,
+    reloading: false, reload_remaining: 0, inventory: Array.from({ length: 9 }, (_, slot) => ({ weapon: slot === id % 7 ? slot + 1 : 0, ammo: slot === id % 7 ? [6,30,30,30,6,5,1][slot]! : 0, reserve: slot === id % 7 ? 60 : 0 })), ads_fraction: 0, spread: 0.026, recoil_bloom: 0, deaths: 0,
     ack, ack_age_ticks: 0, team: id % 2 }));
-  Object.assign(players[0], { x: current.eye[0], y: current.eye[1] - 1.45, z: current.eye[2],
+  Object.assign(players[0]!, { x: current.eye[0], y: current.eye[1] - 1.45, z: current.eye[2],
     alive: observerAlive, hp: observerAlive ? 5 : 0, weapon: 1 });
   // A spawn camera replaces that spawn's occupant. Move the displaced
   // fixture player to spawn0, rather than filming through a remote body.
   for (const p of players.slice(1)) {
     if (Math.hypot(p.x - current.eye[0], p.z - current.eye[2]) < 2) {
-      [p.x, p.z] = spawns[0];
+      [p.x, p.z] = spawns[0]!;
     }
   }
   return { t: 'state', tick: ++tick, players, bullets: [], pads: [], loot: [], supplies: supplySpawns.map(() => true), team_score: [0, 0], hill: 255, round_pause: 0 };
 }
-function installFixture({ shadowDiagnostic, timingEnabled }) {
+function installFixture({ shadowDiagnostic, timingEnabled }: { shadowDiagnostic: string; timingEnabled: boolean }): void {
   Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
   Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
   HTMLElement.prototype.focus = function() {};
@@ -96,17 +185,17 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
   Element.prototype.releasePointerCapture = function() {};
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = class extends NativeWebSocket {
-    constructor(...args) { super(...args); window.__qaSocket = this; }
-    send(data) {
-      const packet = JSON.parse(data);
+    constructor(...args: ConstructorParameters<typeof window.WebSocket>) { super(...args); window.__qaSocket = this; }
+    override send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+      const packet = JSON.parse(data as string) as InputPacket;
       if (packet.t === 'input') window.__qaInput = packet;
       return super.send(data);
     }
   };
   const rawNow = performance.now.bind(performance), rawRaf = window.requestAnimationFrame.bind(window);
-  let paused = false, now = 0, budget = 0, queued = false, next = 1, finish;
-  let timingPhase = 'off', timingWarmupFrames = 0, timingSamples = [];
-  const pending = new Map();
+  let paused = false, now = 0, budget = 0, queued = false, next = 1, finish: (() => void) | undefined;
+  let timingPhase = 'off', timingWarmupFrames = 0, timingSamples: TimingSample[] = [];
+  const pending = new Map<number, FrameRequestCallback>();
   Object.defineProperty(performance, 'now', { configurable: true, value: () => paused ? now : rawNow() });
   const schedule = () => {
     if (queued || !pending.size || (paused && budget === 0)) return;
@@ -118,7 +207,7 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
         now += 1000 / 60; budget--;
         const packet = window.__qaPacket;
         if (packet) {
-          packet.tick++; packet.players[0].ack = window.__qaInput?.seq || 0;
+          packet.tick++; packet.players[0]!.ack = window.__qaInput?.seq || 0;
           window.__qaSocket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(packet) }));
         }
       }
@@ -147,7 +236,7 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
   window.cancelAnimationFrame = id => pending.delete(id);
   window.__qaClock = {
     freeze() { now = rawNow(); paused = true; },
-    advance(frames) {
+    advance(frames: number) {
       if (!paused || finish || !Number.isInteger(frames) || frames < 1) throw new Error('Invalid frame advance');
       return new Promise(resolve => { budget = frames; finish = resolve; schedule(); });
     },
@@ -164,12 +253,12 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
         window.__qaGl.finish();
         timingWarmupFrames = 0; timingSamples = []; timingPhase = 'warmup';
       },
-      sample(expectedWarmups) {
+      sample(expectedWarmups: number) {
         requireIdle();
         if (timingPhase !== 'warmup' || timingWarmupFrames !== expectedWarmups) throw new Error('Timing warmup count mismatch');
         timingPhase = 'sample';
       },
-      stop(expectedSamples) {
+      stop(expectedSamples: number) {
         requireIdle();
         if (timingPhase !== 'sample' || timingSamples.length !== expectedSamples) throw new Error('Timing sample count mismatch');
         timingPhase = 'off';
@@ -182,7 +271,7 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
   if (shadowDiagnostic) {
     const shaderSource = WebGL2RenderingContext.prototype.shaderSource;
     WebGL2RenderingContext.prototype.shaderSource = function(shader, source) {
-      const record = { type: this.getShaderParameter(shader, this.SHADER_TYPE), source, patched: false };
+      const record: ShaderRecord = { type: this.getShaderParameter(shader, this.SHADER_TYPE), source, patched: false };
       if (shadowDiagnostic === 'unshadowed') {
         const match = /float\s+(shadow_visibility\w*)\s*\(/.exec(source);
         if (match) {
@@ -204,30 +293,30 @@ function installFixture({ shadowDiagnostic, timingEnabled }) {
     };
   }
   const getContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function(type, ...args) {
-    const gl = getContext.call(this, type, ...args);
+  HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+    const gl = getContext.apply(this, [type, ...args] as [string]) as WebGL2RenderingContext | null;
     if (type === 'webgl2' && gl) {
       window.__qaGl = gl;
       const extension = gl.getExtension('WEBGL_debug_renderer_info');
       window.__qaGpu = { version: gl.getParameter(gl.VERSION), renderer: gl.getParameter(extension ? extension.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
     }
     return gl;
-  };
-  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
-    const original = WebGL2RenderingContext.prototype[method];
-    WebGL2RenderingContext.prototype[method] = function(...args) { window.__qaDraws++; return original.apply(this, args); };
+  } as typeof HTMLCanvasElement.prototype.getContext;
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) {
+    const original = WebGL2RenderingContext.prototype[method] as (...args: number[]) => void;
+    (WebGL2RenderingContext.prototype[method] as (...args: number[]) => void) = function(this: WebGL2RenderingContext, ...args: number[]) { window.__qaDraws++; return original.apply(this, args); };
   }
 }
-async function advance(frames) {
+async function advance(frames: number): Promise<void> {
   await page.evaluate(async frames => {
-    let timer;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try { await Promise.race([window.__qaClock.advance(frames), new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('Controlled frames stalled')), 20000);
     })]); } finally { clearTimeout(timer); }
   }, frames);
   await page.waitForTimeout(25);
 }
-async function pointCamera(view) {
+async function pointCamera(view: View) {
   const dx = view.target[0] - view.eye[0], dy = view.target[1] - view.eye[1], dz = view.target[2] - view.eye[2];
   const yaw = Math.atan2(dz, dx), pitch = Math.atan2(dy, Math.hypot(dx, dz));
   for (let iteration = 0; iteration < 3; iteration++) {
@@ -241,7 +330,7 @@ async function pointCamera(view) {
       // The DOM focus event tells winit to accept this test document's motion;
       // it does not focus a window, element, or the operator's desktop.
       const canvas = document.querySelector('canvas');
-      canvas.dispatchEvent(new FocusEvent('focus'));
+      canvas!.dispatchEvent(new FocusEvent('focus'));
       const motion = new PointerEvent('pointermove', { bubbles: true, pointerId: 1,
         pointerType: 'mouse', isPrimary: true, button: -1, buttons: 0,
         movementX: Math.round(deltaYaw / 0.0026), movementY: Math.round(-deltaPitch / 0.0026) });
@@ -252,13 +341,13 @@ async function pointCamera(view) {
     }, { deltaYaw, deltaPitch: pitch - old.pitch });
     await advance(6);
   }
-  const actual = await page.evaluate(() => window.__qaInput);
+  const actual = (await page.evaluate(() => window.__qaInput))!;
   const dot = actual.ax * Math.cos(yaw) + actual.az * Math.sin(yaw);
   assert(dot > 0.9999 && Math.abs(actual.pitch - pitch) < 0.004,
     `Camera aim did not reach ${view.name}: ${JSON.stringify({ actual, yaw, pitch, dot })}`);
   return { desiredYaw: yaw, desiredPitch: pitch, actualInput: actual };
 }
-async function measureViewTiming() {
+async function measureViewTiming(): Promise<TimingResult> {
   await page.evaluate(() => window.__qaTiming.warmup());
   await advance(timingWarmups);
   await page.evaluate(expected => window.__qaTiming.sample(expected), timingWarmups);
@@ -272,22 +361,22 @@ async function measureViewTiming() {
   }
   const sorted = timing.samples.map(sample => sample.milliseconds).sort((a, b) => a - b);
   timing.milliseconds = {
-    min: sorted[0], max: sorted.at(-1),
-    median: (sorted[timingSampleCount / 2 - 1] + sorted[timingSampleCount / 2]) / 2,
-    p95: sorted[Math.ceil(timingSampleCount * 0.95) - 1],
+    min: sorted[0]!, max: sorted.at(-1)!,
+    median: (sorted[timingSampleCount / 2 - 1]! + sorted[timingSampleCount / 2]!) / 2,
+    p95: sorted[Math.ceil(timingSampleCount * 0.95) - 1]!,
     mean: sorted.reduce((sum, value) => sum + value, 0) / timingSampleCount,
   };
   timing.percentileMethod = 'Nearest-rank p95; median averages the two middle samples';
   return timing;
 }
-async function main() {
+async function main(): Promise<void> {
   os.setPriority(0, os.constants.priority.PRIORITY_LOW);
   fs.mkdirSync(output, { recursive: true });
   const wasm = path.join(webRoot, 'pkg/arena_bg.wasm'), bindings = path.join(webRoot, 'pkg/arena.js');
   result.wasm = { path: wasm, bytes: fs.statSync(wasm).size, sha256: sha(fs.readFileSync(wasm)) };
   result.bindingsSha256 = sha(fs.readFileSync(bindings));
   server = http.createServer((request, response) => {
-    const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const pathname = decodeURIComponent(new URL(request.url!, 'http://localhost').pathname);
     if (pathname === '/fixture') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(html); return; }
     if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     const file = path.resolve(webRoot, `.${pathname}`);
@@ -295,9 +384,9 @@ async function main() {
     response.writeHead(200, { 'Content-Type': file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'Cache-Control': 'no-store' });
     fs.createReadStream(file).pipe(response);
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ ...(process.env.EMBER_QA_BROWSER ? { executablePath: process.env.EMBER_QA_BROWSER } : { channel: 'msedge' }),
+  await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(0, '127.0.0.1', resolve); });
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  browser = await chromium.launch({ ...(process.env['EMBER_QA_BROWSER'] ? { executablePath: process.env['EMBER_QA_BROWSER'] } : { channel: 'msedge' }),
     headless: true, args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'] });
   const context = await browser.newContext({ viewport: result.dimensions, deviceScaleFactor: 1 });
   page = await context.newPage();
@@ -318,11 +407,12 @@ async function main() {
         result.protocol = m.proto;
         ws.send(JSON.stringify({ t: 'welcome', proto, motd: 'Rendering fixture', host: 'fixture', version: 'fixture', commit: 'fixture' }));
       } else if (m.t === 'create_lobby') {
+        // Protocol 23 seed is u64; authored seed 12 is below 2^53 and exact as a JSON number.
         ws.send(JSON.stringify({ t: 'game_joined', id: 0, seed: 12, arena_half: arenaHalf, map, mode: 'ffa', loadout: 'classic', starting_weapon: 1,
           players: spawns.map((_, id) => ({ id, handle: id ? `harbor-player-${id}` : 'harbor-camera', color: [0.35 + id * 0.06, 0.5, 0.65] })) }));
-        socket.send(JSON.stringify(state()));
+        socket!.send(JSON.stringify(state()));
         stream = setInterval(() => socket?.send(JSON.stringify(state())), 1000 / 30);
-      } else if (m.t === 'input') { ack = m.seq; latestInput = m; }
+      } else if (m.t === 'input') { ack = m.seq; }
       else if (m.t === 'ping') ws.send(JSON.stringify({ t: 'pong', nonce: m.nonce }));
     });
     ws.onClose(() => { clearInterval(stream); socket = null; });
@@ -330,11 +420,13 @@ async function main() {
   await page.addInitScript(installFixture, { shadowDiagnostic, timingEnabled });
   await page.goto(`${origin}/fixture`);
   await page.evaluate(async origin => {
-    const arena = await import('/pkg/arena.js'); await arena.default();
+    // Frozen v30 wasm-bindgen entry point; the live Arena crate is protocol 24.
+    const module: unknown = await import('/pkg/' + 'arena.js');
+    const arena = module as { default(): Promise<void>; start_online(config: string): void }; await arena.default();
     arena.start_online(JSON.stringify({ url: origin.replace('http:', 'ws:') + '/supplies-fixture',
       action: 'create', lobby: 'supplies-fixture', handle: 'harbor-camera', map: 'harbor', mode: 'ffa', loadout: 'classic', starting_weapon: 1 }));
   }, origin);
-  await page.waitForFunction(() => window.__qaDraws > 100 && /Sidearm/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+  await page.waitForFunction(() => window.__qaDraws > 100 && /Sidearm/.test(document.querySelector('#status')!.textContent!), null, { timeout: 90000 });
   assert.equal(result.protocol, proto, 'Build the current protocol23 WASM, not the previous release');
   clearInterval(stream);
   await page.evaluate(() => window.__qaClock.freeze());
@@ -350,20 +442,20 @@ async function main() {
     await advance(18);
     const before = await page.evaluate(() => window.__qaDraws);
     await advance(1);
-    const detail = await page.evaluate(() => ({ status: document.querySelector('#status').textContent,
+    const detail: Detail = await page.evaluate(() => ({ status: document.querySelector('#status')!.textContent!,
       draws: window.__qaDraws, gpu: window.__qaGpu, glError: window.__qaGl.getError(),
-      viewport: [...window.__qaGl.getParameter(window.__qaGl.VIEWPORT)], clock: window.__qaClock.read(), packet: window.__qaPacket }));
+      viewport: [...window.__qaGl.getParameter(window.__qaGl.VIEWPORT)] as number[], clock: window.__qaClock.read(), packet: window.__qaPacket! }));
     detail.drawsPerFrame = detail.draws - before;
     assert(detail.drawsPerFrame > 0 && detail.drawsPerFrame <= maxDraws, `Unbounded/no rendering: ${detail.drawsPerFrame} draws/frame`);
     assert.equal(detail.glError, 0, 'WebGL error at checkpoint');
     assert.equal(detail.packet.players.length, 8);
     assert.deepEqual(detail.packet.supplies, Array(8).fill(true), 'Supply availability must match all eight real Level slots');
-    assert.deepEqual([view.target[0], view.target[2]], supplySpawns[view.supply].pos, 'View does not target its real supply coordinate');
+    assert.deepEqual([view.target[0], view.target[2]], supplySpawns[view.supply]!.pos, 'View does not target its real supply coordinate');
     assert(detail.packet.players.slice(1).every(p => Math.hypot(p.x - view.eye[0], p.z - view.eye[2]) >= 2),
       'Rendering camera overlaps a synthetic remote body');
     assert(/8 in arena/.test(detail.status), `Client roster did not show eight players: ${detail.status}`);
     const file = path.join(output, `${view.name}.png`), bytes = await page.screenshot({ path: file });
-    const capture = { view, camera, file, sha256: sha(bytes), ...detail };
+    const capture: Capture & Record<string, unknown> = { view, camera, file, sha256: sha(bytes), ...detail };
     result.captures.push(capture);
     if (timingEnabled) capture.timing = await measureViewTiming();
     console.log(JSON.stringify({ view: view.name, file, drawsPerFrame: detail.drawsPerFrame, glError: detail.glError,
@@ -386,11 +478,10 @@ main().catch(async error => {
 }).finally(async () => {
   clearInterval(stream);
   if (browser) await browser.close();
-  if (server) await new Promise(resolve => server.close(resolve));
+  if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
   result.elapsedSeconds = (Date.now() - started) / 1000;
   fs.mkdirSync(output, { recursive: true });
   fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify({ passed: Boolean(result.passed), captures: result.captures.length, elapsedSeconds: result.elapsedSeconds, errors: result.errors, output }));
   if (!result.passed) process.exitCode = 1;
 });
-

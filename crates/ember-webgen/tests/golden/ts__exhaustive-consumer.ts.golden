@@ -1,5 +1,7 @@
 /** Generated release-only exhaustiveness proof. Compile with --noEmit only; never ship. */
 
+import type { SupplyKind as ArenaCoreSupplyKind } from "./arena-core.js";
+
 import type { C2S as ArenaCoreC2S } from "./arena-core.js";
 
 import type { S2C as ArenaCoreS2C } from "./arena-core.js";
@@ -37,6 +39,17 @@ import type { Status as EmberLoaderStatus } from "./ember-loader.js";
 
 function assertNever(value: never): never {
   throw new Error(`unhandled generated boundary variant: ${JSON.stringify(value)}`);
+}
+
+export function checkArenaCoreSupplyKind(value: ArenaCoreSupplyKind): void {
+  switch (value) {
+    case "ammo":
+      return;
+    case "health":
+      return;
+    default:
+      return assertNever(value);
+  }
 }
 
 export function checkArenaCoreC2S(value: ArenaCoreC2S): void {

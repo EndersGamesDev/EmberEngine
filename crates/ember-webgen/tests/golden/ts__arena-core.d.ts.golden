@@ -195,6 +195,28 @@ export type WeaponSlotOutput = {
 
 export type WeaponSlot = WeaponSlotOutput;
 
+export type SupplyKindInput =
+  | "ammo"
+  | "health";
+
+export type SupplyKindOutput =
+  | "ammo"
+  | "health";
+
+export type SupplyKind = SupplyKindOutput;
+
+export type SupplySpawnInput = {
+  "pos": [number, number];
+  "kind": SupplyKindInput;
+};
+
+export type SupplySpawnOutput = {
+  "pos": [number, number];
+  "kind": SupplyKindOutput;
+};
+
+export type SupplySpawn = SupplySpawnOutput;
+
 export type C2SInput =
   | {
   "t": "hello";

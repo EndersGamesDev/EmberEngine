@@ -5,27 +5,30 @@
 // Those values must be recorded by the operator at build/QA time, not guessed here.
 // No builds, service changes, host-list edits, force push or peer rebuilds.
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const os = require('node:os');
-const crypto = require('node:crypto');
-const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { readyHost, arenaBook } = require('./release-book.cjs');
-const scope = require('./release-scope.cjs');
+import fs = require('node:fs');
+import path = require('node:path');
+import os = require('node:os');
+import crypto = require('node:crypto');
+import assert = require('node:assert/strict');
+import child_processModule = require('node:child_process');
+const { execFileSync } = child_processModule;
+import releaseBook = require('./release-book.cjs');
+const { readyHost, arenaBook } = releaseBook;
+import scope = require('./release-scope.cjs');
+declare const WebAssembly: { validate(bytes: Buffer): boolean };
 const root = process.cwd(), started = Date.now();
 const args = process.argv.slice(2);
-const option = name => args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const option = (name: string): string | undefined => args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 assert(!args.includes('--push'), 'Direct Pages publication is retired; release tags publish through Actions');
 assert(args.every(arg => /^--(?:build-commit|wasm-sha256)=/.test(arg)), 'Unknown argument');
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const git = (directory, ...argv) => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', directory, ...argv],
+const sha = (bytes: Buffer | string): string => crypto.createHash('sha256').update(bytes).digest('hex');
+const git = (directory: string, ...argv: string[]): Buffer => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', directory, ...argv],
   { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-const text = (directory, ...argv) => String(git(directory, ...argv)).trim();
-const read = file => fs.readFileSync(path.join(root, file));
+const text = (directory: string, ...argv: string[]): string => String(git(directory, ...argv)).trim();
+const read = (file: string): Buffer => fs.readFileSync(path.join(root, file));
 const entry = scope.ENTRY;
 const allowed = scope.allowed;
-let worktree;
+let worktree: string | undefined;
 async function main() {
   os.setPriority(0, os.constants.priority.PRIORITY_LOW);
   assert.equal(text(root, 'status', '--porcelain'), '', 'Source must be completely clean, including untracked files');
@@ -40,15 +43,15 @@ async function main() {
   git(root, 'fetch', 'origin', 'main', 'gh-pages');
   assert.equal(text(root, 'rev-parse', 'origin/main'), commit, 'HEAD must be the current published main revision');
   const base = text(root, 'rev-parse', 'origin/gh-pages');
-  const getBase = file => git(root, 'show', `${base}:${file}`);
-  const bookBytes = getBase('server.json'), book = JSON.parse(bookBytes);
+  const getBase = (file: string): Buffer => git(root, 'show', `${base}:${file}`);
+  const bookBytes = getBase('server.json'), book = JSON.parse(String(bookBytes)) as HostBook;
   const expected = { fullCommit: commit, version: `r${text(root, 'rev-list', '--count', 'HEAD')}` };
   const selected = await readyHost(book, expected);
   const live = selected.welcome;
   const nextBook = arenaBook(book, selected);
 
-  const priorCatalog = JSON.parse(getBase('games.json'));
-  const sourceCatalog = JSON.parse(read('web/games.json'));
+  const priorCatalog = JSON.parse(String(getBase('games.json'))) as GameCatalog;
+  const sourceCatalog = JSON.parse(String(read('web/games.json'))) as GameCatalog;
   const catalog = scope.catalog(priorCatalog, sourceCatalog);
   const oldIndex = String(getBase('index.html'));
   const index = scope.launcher(oldIndex);
@@ -81,10 +84,10 @@ async function main() {
   assert(changes.length > 0);
   for (const change of changes) {
     const [status, file] = change.split('\t');
-    assert(['A', 'M'].includes(status) && allowed.includes(file), `Out-of-scope staged change: ${change}`);
+    assert(['A', 'M'].includes(status!) && allowed.includes(file!), `Out-of-scope staged change: ${change}`);
   }
   const tree = text(worktree, 'write-tree');
-  assert.deepEqual(JSON.parse(git(worktree, 'show', `${tree}:server.json`)), nextBook, 'Unexpected address-book change');
+  assert.deepEqual(JSON.parse(String(git(worktree, 'show', `${tree}:server.json`))), nextBook, 'Unexpected address-book change');
   const frozen = ['games/fire', 'games/kings', 'games/what-is-this', 'labs', 'games/arena/v29'];
   for (const prefix of frozen) assert.equal(text(root, 'rev-parse', `${base}:${prefix}`),
     text(worktree, 'rev-parse', `${tree}:${prefix}`), `Peer/frozen tree changed: ${prefix}`);
@@ -95,7 +98,7 @@ async function main() {
   assert.equal(rechecked.host.ws, selected.host.ws, 'Host tunnel rotated; rerun preparation');
   const remote = text(root, 'ls-remote', 'origin', 'refs/heads/gh-pages').split(/\s+/)[0];
   assert.equal(remote, base, 'Another worker updated Pages; rerun preparation against their new tree');
-  const report = { prepared: true, pushed: false, sourceCommit: commit, base, tree, worktree, version,
+  const report: Record<string, unknown> & { elapsedSeconds?: number } = { prepared: true, pushed: false, sourceCommit: commit, base, tree, worktree, version,
     wasmSha256: sha(wasm), settingsSha256: settingsHash, liveWelcome: live, selectedHost: selected.host.name, changes,
     frozen, buildAttestation: 'Operator-supplied clean-build revision and tested WASM hash; no compiler is run by this publisher.' };
   report.elapsedSeconds = (Date.now() - started) / 1000;

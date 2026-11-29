@@ -1,4 +1,5 @@
 # One owned private server for the eight-peer gate. Never touches live port7780.
+# First run the render-and-compile gate from the repository root as described in README.md.
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
@@ -17,7 +18,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     Push-Location $root
-    try { node tools/v30/network-killshot.cjs ws://127.0.0.1:7788; $result = $LASTEXITCODE } finally { Pop-Location }
+    try { node target/web-generated/node-js/tools/v30/network-killshot.cjs ws://127.0.0.1:7788; $result = $LASTEXITCODE } finally { Pop-Location }
 } finally {
     if ($null -ne $child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Write-Output ('Network gate wall time: ' + $watch.Elapsed.TotalSeconds + 's')

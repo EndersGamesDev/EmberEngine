@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "21afcdecf7729c2c89f10e4ff89214ad3d41d1aee7afa29f5913e397f58c2bc6";
+const TEMPLATE_HASH: &str = "8a12636516ca3279e08ff2f0688f50d5d9d82a780466c24fc22c775a635b3c4e";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -102,6 +102,7 @@ fn every_emitted_file_has_exactly_one_final_newline() {
 #[test]
 fn every_union_count_is_pinned_to_its_descriptor() {
     let expected = vec![
+        ("arena-core".into(), "SupplyKind".into(), 2),
         ("arena-core".into(), "C2S".into(), 7),
         ("arena-core".into(), "S2C".into(), 14),
         ("fire-core".into(), "Phase".into(), 4),
@@ -183,7 +184,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 55);
+    assert_eq!(manifest.files.len(), 79);
     assert!(
         manifest
             .files
@@ -245,6 +246,69 @@ fn assert_behaviour_input(
             .collect::<Vec<_>>()
     );
 }
+
+const V30_BEHAVIOUR_TEMPLATES: [(&str, &str, &str); 12] = [
+    (
+        "ts/hosts.contract.d.ts",
+        "web/hosts.contract.d.ts.j2",
+        "// Generated from web/hosts.contract.d.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/tools/v30/hosts.contract.d.cts",
+        "web/hosts.contract.d.ts.j2",
+        "// Generated from web/hosts.contract.d.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/tools/v30/browser-killshot.cts",
+        "tools/v30/browser-killshot.cts.j2",
+        "// Generated from tools/v30/browser-killshot.cts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/tools/v30/browser-supplies.cts",
+        "tools/v30/browser-supplies.cts.j2",
+        "// Generated from tools/v30/browser-supplies.cts.j2 at golden. Do not edit.\nimport type { SupplySpawn } from '../../../ts/arena-core.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/network-killshot.cts",
+        "tools/v30/network-killshot.cts.j2",
+        "// Generated from tools/v30/network-killshot.cts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/tools/v30/public-release.cts",
+        "tools/v30/public-release.cts.j2",
+        "// Generated from tools/v30/public-release.cts.j2 at golden. Do not edit.\nimport type { GameCatalog, HostBook } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/publish-arena.cts",
+        "tools/v30/publish-arena.cts.j2",
+        "// Generated from tools/v30/publish-arena.cts.j2 at golden. Do not edit.\nimport type { GameCatalog, HostBook } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/release-book.cts",
+        "tools/v30/release-book.cts.j2",
+        "// Generated from tools/v30/release-book.cts.j2 at golden. Do not edit.\nimport type { HostBook, HostEntry } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/release-book.test.cts",
+        "tools/v30/release-book.test.cts.j2",
+        "// Generated from tools/v30/release-book.test.cts.j2 at golden. Do not edit.\nimport type { HostBook, HostEntry } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/release-scope.cts",
+        "tools/v30/release-scope.cts.j2",
+        "// Generated from tools/v30/release-scope.cts.j2 at golden. Do not edit.\nimport type { GameCatalog, Game } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/release-scope.test.cts",
+        "tools/v30/release-scope.test.cts.j2",
+        "// Generated from tools/v30/release-scope.test.cts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease } from '../../../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/tools/v30/settings.test.cts",
+        "tools/v30/settings.test.cts.j2",
+        "// Generated from tools/v30/settings.test.cts.j2 at golden. Do not edit.\n\n",
+    ),
+];
 
 #[test]
 fn behaviour_inputs_have_exact_bodies_and_adjacent_template_line_maps() {
@@ -337,6 +401,9 @@ fn behaviour_inputs_have_exact_bodies_and_adjacent_template_line_maps() {
         ),
     ];
     for (rendered_path, template_path, expected_preamble) in templates {
+        assert_behaviour_input(&bundle, rendered_path, template_path, expected_preamble);
+    }
+    for (rendered_path, template_path, expected_preamble) in V30_BEHAVIOUR_TEMPLATES {
         assert_behaviour_input(&bundle, rendered_path, template_path, expected_preamble);
     }
 }

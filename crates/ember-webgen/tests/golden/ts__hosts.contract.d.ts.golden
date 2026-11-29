@@ -1,0 +1,12 @@
+// Generated from web/hosts.contract.d.ts.j2 at golden. Do not edit.
+
+// Browser host discovery and the historical publisher share these result
+// types. This declaration contains no DOM names, so Node can consume it.
+export type NormalisedHost<Entry extends object> = Entry & Record<string, unknown> & { legacy?: boolean };
+export type ProbeResult =
+  | { ok: false; reason: string }
+  | { ok: true; rttMs: number; welcome: Record<string, unknown> };
+export interface HostsModule<Entry extends object> {
+  mergeBook(book: unknown, mirrors?: unknown): NormalisedHost<Entry>[];
+  probeHost(url: unknown, options?: { proto?: number | null; timeoutMs?: number; handle?: string }): Promise<ProbeResult>;
+}
