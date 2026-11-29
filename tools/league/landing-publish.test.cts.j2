@@ -1,26 +1,31 @@
 // Isolated local Git fixtures only; no public origin, Pages push or browser.
 'use strict';
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const vm = require('node:vm');
-const { execFileSync } = require('node:child_process');
-const { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK, HUB_MODULE_TAG } = require('./publish-landing.cjs');
-const { hash } = require('./publish.cjs');
+import node_test = require('node:test');
+const { test } = node_test;
+type TestContext = node_test.TestContext;
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import vm = require('node:vm');
+import node_child_process = require('node:child_process');
+const { execFileSync } = node_child_process;
+import league_publish_landing = require('./publish-landing.cjs');
+const { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK, HUB_MODULE_TAG } = league_publish_landing;
+import league_publish = require('./publish.cjs');
+const { hash } = league_publish;
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', cwd, ...args], {
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', cwd, ...args], {
   windowsHide: true, stdio: 'pipe', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'file' },
 }).toString().trim();
-function write(root, name, bytes) { const file = path.join(root, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); }
-function removeTemporary(directory, prefix) {
+function write(root: string, name: string, bytes: string | Buffer) { const file = path.join(root, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); }
+function removeTemporary(directory: string, prefix: string) {
   const absolute = path.resolve(directory);
   assert.equal(path.dirname(absolute), path.resolve(os.tmpdir()), 'Cleanup escaped temporary root');
   assert(path.basename(absolute).startsWith(prefix), 'Unexpected temporary cleanup target');
   fs.rmSync(absolute, { recursive: true, force: true });
 }
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'league-landing-test-'));
   t.after(() => removeTemporary(root, 'league-landing-test-'));
   git(root, 'init', '-q'); git(root, 'config', 'user.name', 'League fixture'); git(root, 'config', 'user.email', 'fixture@example.invalid');
@@ -28,7 +33,7 @@ function fixture(t) {
   return root;
 }
 const HUB = '<!-- unrelated café bytes -->\r\n<script>\nfunction cardFor(g) {\n  const h=1, tag=2, desc=3, update=4, row=5;\n  ' + ANCHOR + '\n}\n</script>\r\n<footer>peer games and accounts stay here</footer>';
-function pages(root) {
+function pages(root: string) {
   write(root, 'index.html', HUB);
   write(root, 'games.json', JSON.stringify({ games: [{ id: 'league', versions: [{ v: 'v3', path: 'games/league/v3/', proto: 2, live: true }] }, { id: 'arena', versions: [] }] }));
   write(root, 'server.json', '{"hosts":[{"name":"peer","ws":"wss://peer.invalid"}]}\n');
@@ -42,7 +47,7 @@ function pages(root) {
   git(root, 'add', '.'); git(root, 'commit', '-qm', 'Pages fixture');
   return git(root, 'rev-parse', 'HEAD');
 }
-function source(root) {
+function source(root: string) {
   write(root, 'tsconfig.web.json', JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ES2022' } }));
   for (const [file, bytes] of Object.entries({
     'index.html': '<a href="./v3/">Play</a>', 'landing.css': 'body{color:jade}',
@@ -59,8 +64,8 @@ function source(root) {
     files: [{ path: `target/web-generated/${commit}/ts/games/league/landing.ts` }],
   }));
 }
-function staged(root) { git(root, 'add', '--all'); return git(root, 'write-tree'); }
-function patchCandidate(root) {
+function staged(root: string) { git(root, 'add', '--all'); return git(root, 'write-tree'); }
+function patchCandidate(root: string) {
   write(root, 'index.html', patchHub(HUB));
   write(root, 'games/league/index.html', 'new landing');
   write(root, 'games/league/media/trailer.webm', 'new trailer');
@@ -97,15 +102,15 @@ test('typed hub is recognized through its emitted module without widening landin
 
 test('hub link is conditional on League and creates only a plain anchor', () => {
   for (const id of ['league', 'arena', 'fire', 'future-game']) {
-    const appended = [], created = [];
+    const appended: Array<unknown> = [], created: Array<{tag: string; style: object; href?: string; textContent?: string}> = [];
     const context = { g: { id }, h: 1, tag: 2, desc: 3, update: 4, row: 5,
-      card: { append: (...values) => appended.push(...values) },
-      document: { createElement: tag => { const node = { tag, style: {} }; created.push(node); return node; } },
+      card: { append: (...values: unknown[]) => appended.push(...values) },
+      document: { createElement: (tag: string) => { const node = { tag, style: {} }; created.push(node); return node; } },
     };
     vm.runInNewContext(patchHub(ANCHOR), context);
     assert.deepEqual(appended.slice(0, 5), [1, 2, 3, 4, 5]);
     assert.equal(created.length, id === 'league' ? 1 : 0);
-    if (id === 'league') assert.deepEqual([created[0].tag, created[0].href, created[0].textContent], ['a', 'games/league/', 'Story & trailer']);
+    if (id === 'league') assert.deepEqual([created[0]!.tag, created[0]!.href, created[0]!.textContent], ['a', 'games/league/', 'Story & trailer']);
   }
 });
 
@@ -127,7 +132,7 @@ test('CLI is explicit and landing paths cannot reach game versions or peer files
 test('source manifest is exact, committed and refuses ignored media', t => {
   const root = fixture(t); source(root);
   const files = landingFiles(root); assert.equal(files.size, 6);
-  assert.equal(files.get('games/league/landing.js').toString(), 'console.log("landing");\n');
+  assert.equal(files.get('games/league/landing.js')!.toString(), 'console.log("landing");\n');
   write(root, 'web/games/league/media/untracked.webp', 'not committed');
   assert.throws(() => landingFiles(root), /untracked, ignored or missing/);
   fs.unlinkSync(path.join(root, 'web/games/league/media/untracked.webp'));
@@ -161,7 +166,7 @@ test('scope proof freezes all three versions, catalog, hostbook and unrelated hu
     ['games/arena/v18/index.html', /Unexpected Pages change/],
     ['games/league/unexpected.txt', /Unexpected Pages change/],
     ['index.html', /exact League discovery patch/],
-  ]) {
+  ] as Array<[string, RegExp]>) {
     git(root, 'reset', '--hard', base); patchCandidate(root);
     write(root, file, file === 'index.html' ? patchHub(HUB).replace('peer games', 'edited peer games') : 'unexpected change');
     assert.throws(() => proveLandingScope(root, base, staged(root)), expected, file);
@@ -190,7 +195,9 @@ test('V4 landing scope also freezes the newly published game version', t => {
 });
 
 test('V4 public landing proof refuses stale V3 Play destinations', () => {
-  const { verifyLinks } = require('./prove-landing.cjs');
+  const proof: unknown = require('./prove-landing.cjs');
+  assert(proof !== null && typeof proof === 'object' && 'verifyLinks' in proof && typeof proof.verifyLinks === 'function', 'landing proof exports verifyLinks');
+  const { verifyLinks } = proof as typeof import('./prove-landing.cjs');
   const html = '<a href="./v4/">Play now</a><video id="trailer-video"><source src="./media/trailer.mp4"></video>';
   const catalog = { games: [{ id: 'league', versions: [{ v: 'v4', path: 'games/league/v4/', live: true, proto: 2 }] }] };
   assert.equal(verifyLinks(html, patchHub(HUB), catalog, 'v4').play.length, 1);

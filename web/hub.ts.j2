@@ -243,9 +243,9 @@
          on click, so a visitor who never presses play pays for one JPEG.
 
          It inserts BEFORE the play row rather than being appended, because
-         `card.append(h, tag, desc, update, row)` above is the exact substring
-         tools/league/publish-landing.cjs asserts on when it patches the
-         published hub, and must stay byte-identical.
+         `card.append(h, tag, desc, update, row)` above was the anchor for
+         the historical inline hub patch. The current League publisher
+         verifies the emitted hub module's story link.
 
          If the poster does not load — the media directory is not published
          yet — the block removes itself rather than leaving a dead frame in
@@ -285,11 +285,10 @@
         fig.append(shot, play);
         card.insertBefore(fig, row);
       }
-      /* game-landing-link:v1 — the generic form. The league block above is left
-         byte-identical on purpose: tools/league/publish-landing.cjs patches the
-         PUBLISHED hub by asserting on that exact substring, so rewriting it
-         here would break the league release. This block reads `landing` from
-         games.json instead, and skips league because it is handled above. */
+      /* game-landing-link:v1 — the generic form. The League block above keeps
+         the historical inline hub link; the current publisher verifies the
+         emitted hub module instead. This block reads `landing` from games.json
+         and skips League because it is handled above. */
       if (g.landing && g.id !== 'league') {
         const landing = document.createElement('a');
         landing.href = g.landing;

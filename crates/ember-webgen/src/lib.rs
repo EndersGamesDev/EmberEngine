@@ -108,6 +108,38 @@ const V29_NETWORK_PARKOUR_TEMPLATE: &str =
 const V29_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v29/public-release.cts.j2");
 const V29_PUBLISH_ARENA_TEMPLATE: &str = include_str!("../../../tools/v29/publish-arena.cts.j2");
 const V29_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v29/settings.test.cts.j2");
+const LEAGUE_PUBLISH_HOST_TEMPLATE: &str =
+    include_str!("../../../tools/league/publish-host.cts.j2");
+const LEAGUE_PREVIEW_TEMPLATE: &str = include_str!("../../../tools/league/preview.cts.j2");
+const LEAGUE_PUBLISH_TEMPLATE: &str = include_str!("../../../tools/league/publish.cts.j2");
+const LEAGUE_PROVE_LIVE_TEMPLATE: &str = include_str!("../../../tools/league/prove-live.cts.j2");
+const LEAGUE_PUBLISH_LANDING_TEMPLATE: &str =
+    include_str!("../../../tools/league/publish-landing.cts.j2");
+const LEAGUE_PROVE_LANDING_TEMPLATE: &str =
+    include_str!("../../../tools/league/prove-landing.cts.j2");
+const LEAGUE_DEPLOYMENT_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/league/deployment.test.cts.j2");
+const LEAGUE_LANDING_PUBLISH_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/league/landing-publish.test.cts.j2");
+const LEAGUE_SERVER_COMPATIBILITY_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/league/server-compatibility.test.mts.j2");
+const LEAGUE_LANDING_SMOKE_TEMPLATE: &str =
+    include_str!("../../../tools/league/landing-smoke.cts.j2");
+const LEAGUE_BROWSER_TYPES_TEMPLATE: &str =
+    include_str!("../../../tools/league/browser-types.cts.j2");
+const LEAGUE_UI_V3_SMOKE_TEMPLATE: &str = include_str!("../../../tools/league/ui-v3-smoke.cts.j2");
+const LEAGUE_DRAFT_RACE_TEMPLATE: &str = include_str!("../../../tools/league/draft-race.cts.j2");
+const LEAGUE_PUBLIC_SMOKE_TEMPLATE: &str =
+    include_str!("../../../tools/league/public-smoke.cts.j2");
+const LEAGUE_BINDINGS_SMOKE_TEMPLATE: &str =
+    include_str!("../../../tools/league/bindings-smoke.cts.j2");
+const LEAGUE_UI_V2_SMOKE_TEMPLATE: &str = include_str!("../../../tools/league/ui-v2-smoke.cts.j2");
+const LEAGUE_VISUAL_V4_TEMPLATE: &str = include_str!("../../../tools/league/visual-v4.cts.j2");
+const LEAGUE_TRAILER_GAMEPLAY_TEMPLATE: &str =
+    include_str!("../../../tools/league/trailer-gameplay.cts.j2");
+const LEAGUE_COMBAT_GALLERY_TEMPLATE: &str =
+    include_str!("../../../tools/league/combat-gallery.cts.j2");
+const LEAGUE_BROWSER_TEMPLATE: &str = include_str!("../../../tools/league/browser.cts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -130,7 +162,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 66] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 86] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -925,6 +957,214 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 66] = [
             names: &["SpikeReportOutput"],
         }],
     },
+    BehaviourTemplate {
+        name: "league-publish-host",
+        source_path: "tools/league/publish-host.cts.j2",
+        output_path: "node-ts/tools/league/publish-host.cts",
+        source: LEAGUE_PUBLISH_HOST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook", "HostEntry"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-preview",
+        source_path: "tools/league/preview.cts.j2",
+        output_path: "node-ts/tools/league/preview.cts",
+        source: LEAGUE_PREVIEW_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-publish",
+        source_path: "tools/league/publish.cts.j2",
+        output_path: "node-ts/tools/league/publish.cts",
+        source: LEAGUE_PUBLISH_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["GameCatalog", "HostBook"],
+            },
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../ts/league-core.js",
+                names: &["S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "league-prove-live",
+        source_path: "tools/league/prove-live.cts.j2",
+        output_path: "node-ts/tools/league/prove-live.cts",
+        source: LEAGUE_PROVE_LIVE_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["GameCatalog", "HostBook", "HostEntry", "GameRelease"],
+            },
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../ts/league-core.js",
+                names: &["S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "league-publish-landing",
+        source_path: "tools/league/publish-landing.cts.j2",
+        output_path: "node-ts/tools/league/publish-landing.cts",
+        source: LEAGUE_PUBLISH_LANDING_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-prove-landing",
+        source_path: "tools/league/prove-landing.cts.j2",
+        output_path: "node-ts/tools/league/prove-landing.cts",
+        source: LEAGUE_PROVE_LANDING_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-deployment.test",
+        source_path: "tools/league/deployment.test.cts.j2",
+        output_path: "node-ts/tools/league/deployment.test.cts",
+        source: LEAGUE_DEPLOYMENT_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-landing-publish.test",
+        source_path: "tools/league/landing-publish.test.cts.j2",
+        output_path: "node-ts/tools/league/landing-publish.test.cts",
+        source: LEAGUE_LANDING_PUBLISH_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-server-compatibility.test",
+        source_path: "tools/league/server-compatibility.test.mts.j2",
+        output_path: "node-ts/tools/league/server-compatibility.test.mts",
+        source: LEAGUE_SERVER_COMPATIBILITY_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-landing-smoke",
+        source_path: "tools/league/landing-smoke.cts.j2",
+        output_path: "node-ts/tools/league/landing-smoke.cts",
+        source: LEAGUE_LANDING_SMOKE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-browser-types",
+        source_path: "tools/league/browser-types.cts.j2",
+        output_path: "node-ts/tools/league/browser-types.cts",
+        source: LEAGUE_BROWSER_TYPES_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-ui-v3-smoke",
+        source_path: "tools/league/ui-v3-smoke.cts.j2",
+        output_path: "node-ts/tools/league/ui-v3-smoke.cts",
+        source: LEAGUE_UI_V3_SMOKE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-draft-race",
+        source_path: "tools/league/draft-race.cts.j2",
+        output_path: "node-ts/tools/league/draft-race.cts",
+        source: LEAGUE_DRAFT_RACE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "league-core",
+            specifier: "../../../ts/league-core.js",
+            names: &["C2SInput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-public-smoke",
+        source_path: "tools/league/public-smoke.cts.j2",
+        output_path: "node-ts/tools/league/public-smoke.cts",
+        source: LEAGUE_PUBLIC_SMOKE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "league-core",
+            specifier: "../../../ts/league-core.js",
+            names: &["C2SInput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "league-bindings-smoke",
+        source_path: "tools/league/bindings-smoke.cts.j2",
+        output_path: "node-ts/tools/league/bindings-smoke.cts",
+        source: LEAGUE_BINDINGS_SMOKE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-ui-v2-smoke",
+        source_path: "tools/league/ui-v2-smoke.cts.j2",
+        output_path: "node-ts/tools/league/ui-v2-smoke.cts",
+        source: LEAGUE_UI_V2_SMOKE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-visual-v4",
+        source_path: "tools/league/visual-v4.cts.j2",
+        output_path: "node-ts/tools/league/visual-v4.cts",
+        source: LEAGUE_VISUAL_V4_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-trailer-gameplay",
+        source_path: "tools/league/trailer-gameplay.cts.j2",
+        output_path: "node-ts/tools/league/trailer-gameplay.cts",
+        source: LEAGUE_TRAILER_GAMEPLAY_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "league-combat-gallery",
+        source_path: "tools/league/combat-gallery.cts.j2",
+        output_path: "node-ts/tools/league/combat-gallery.cts",
+        source: LEAGUE_COMBAT_GALLERY_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../ts/league-core.js",
+                names: &["OnlineConfigInput"],
+            },
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../ts/league-core.js",
+                names: &["C2SInput", "S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "league-browser",
+        source_path: "tools/league/browser.cts.j2",
+        output_path: "node-ts/tools/league/browser.cts",
+        source: LEAGUE_BROWSER_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["GameCatalog", "HostBook"],
+            },
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../ts/league-core.js",
+                names: &["C2SInput", "S2CInput"],
+            },
+        ],
+    },
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1043,7 +1283,7 @@ struct UnionContext {
 
 struct Feed {
     module: &'static str,
-    descriptions: &'static [&'static Description],
+    descriptions: Vec<&'static Description>,
 }
 
 /// Return the stable hash of all production template names and bytes.
@@ -1326,7 +1566,7 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .into_iter()
         .flat_map(|feed| {
             feed.descriptions
-                .iter()
+                .into_iter()
                 .filter(|description| description.variant_count() != 0)
                 .map(move |description| {
                     (
@@ -1339,51 +1579,55 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 11] {
+fn feeds() -> [Feed; 11] {
     [
         Feed {
             module: "arena",
-            descriptions: arena_bridge::boundary_descriptions(),
+            descriptions: arena_bridge::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "arena-core",
-            descriptions: arena_core::proto::boundary_descriptions(),
+            descriptions: arena_core::proto::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "fire-core",
-            descriptions: fire_core::proto::boundary_descriptions(),
+            descriptions: fire_core::proto::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "kings-core",
-            descriptions: kings_core::proto::boundary_descriptions(),
+            descriptions: kings_core::proto::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "league-core",
-            descriptions: league_core::proto::boundary_descriptions(),
+            descriptions: league_core::proto::boundary_descriptions()
+                .iter()
+                .chain(league_bridge::boundary_descriptions())
+                .copied()
+                .collect(),
         },
         Feed {
             module: "ember-loader",
-            descriptions: ember_loader::boundary_descriptions(),
+            descriptions: ember_loader::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "ember-lab-layer",
-            descriptions: ember_lab_layer_boundary::boundary_descriptions(),
+            descriptions: ember_lab_layer_boundary::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "ember-lab-heap",
-            descriptions: ember_lab_heap_boundary::boundary_descriptions(),
+            descriptions: ember_lab_heap_boundary::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "ember-boundary",
-            descriptions: ember_boundary::models::boundary_descriptions(),
+            descriptions: ember_boundary::models::boundary_descriptions().to_vec(),
         },
         Feed {
             module: "what-is-this",
-            descriptions: what_is_this_boundary::report::descriptions(),
+            descriptions: what_is_this_boundary::report::descriptions().to_vec(),
         },
         Feed {
             module: "ember-julibrot-app",
-            descriptions: ember_julibrot_boundary::boundary_descriptions(),
+            descriptions: ember_julibrot_boundary::boundary_descriptions().to_vec(),
         },
     ]
 }
@@ -1509,7 +1753,7 @@ fn validate_behaviour_template(template: &BehaviourTemplate, feeds: &[Feed]) -> 
 
 fn available_import_names(feed: &Feed) -> HashSet<String> {
     let mut names = HashSet::new();
-    for description in feed.descriptions {
+    for description in &feed.descriptions {
         names.insert(description.name.into());
         names.insert(format!("{}Input", description.name));
         names.insert(format!("{}Output", description.name));
@@ -1536,7 +1780,7 @@ fn validate_feeds(feeds: &[Feed]) -> WebgenResult<()> {
             .iter()
             .map(|description| description.name)
             .collect::<HashSet<_>>();
-        for description in feed.descriptions {
+        for description in &feed.descriptions {
             visit_description(description, &mut |ty| {
                 if let TypeRef::Named { name, .. } = ty
                     && !names.contains(name)
@@ -1780,7 +2024,7 @@ fn schema_files() -> WebgenResult<Vec<RenderedFile>> {
 fn integer_64_fields(feeds: &[Feed]) -> WebgenResult<Vec<Integer64Field>> {
     let mut fields = Vec::new();
     for feed in feeds {
-        for description in feed.descriptions {
+        for description in &feed.descriptions {
             match description.shape {
                 Shape::Object(object_fields) => {
                     collect_integer_fields(
@@ -1994,7 +2238,7 @@ mod tests {
     fn undeclared_wide_integer_is_a_named_generator_error() {
         let error = integer_64_fields(&[Feed {
             module: "fixture",
-            descriptions: UNDECLARED_DESCRIPTIONS,
+            descriptions: UNDECLARED_DESCRIPTIONS.to_vec(),
         }])
         .expect_err("missing declarations must fail");
         assert_eq!(

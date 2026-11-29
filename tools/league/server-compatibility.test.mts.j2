@@ -1,14 +1,22 @@
 // Isolated Git fixtures only: no public HTTP, game sockets, runtime or publication.
 'use strict';
-const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {execFileSync}=require('node:child_process');
-const {proveServerCompatibility,SERVER_INPUTS}=require('./publish.cjs');
-const {verifyHost}=require('./prove-live.cjs');
+import node_test = require('node:test');
+const {test} = node_test;
+type TestContext = node_test.TestContext;
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import node_child_process = require('node:child_process');
+const {execFileSync} = node_child_process;
+import league_publish = require('./publish.cjs');
+const {proveServerCompatibility,SERVER_INPUTS} = league_publish;
+import league_prove_live = require('./prove-live.cjs');
+const {verifyHost} = league_prove_live;
 os.setPriority(0,os.constants.priority.PRIORITY_LOW);
-const git=(root,...args)=>execFileSync('git',['-c','core.autocrlf=false','-C',root,...args],{windowsHide:true,stdio:'pipe'}).toString().trim();
-const write=(root,file,bytes)=>{const dest=path.join(root,file);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,bytes);};
-function fixture(t){
+const git=(root: string,...args: string[])=>execFileSync('git',['-c','core.autocrlf=false','-C',root,...args],{windowsHide:true,stdio:'pipe'}).toString().trim();
+const write=(root: string,file: string,bytes: string | Buffer)=>{const dest=path.join(root,file);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,bytes);};
+function fixture(t: TestContext){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'league-server-proof-'));
   t.after(()=>{
     const absolute=path.resolve(root);
@@ -31,12 +39,12 @@ test('default source/server equality remains exact; ancestor reuse records all f
   const reused=proveServerCompatibility(root,client,server);
   assert.equal(reused.reusedServer,true);assert.equal(reused.ancestor,true);
   assert.deepEqual(reused.unchanged.map(row=>row.path),SERVER_INPUTS);
-  assert(reused.unchanged.every(row=>/^[0-9a-f]{40}$/.test(row.oid)));
+  assert(reused.unchanged.every(row=>/^[0-9a-f]{40}$/.test(row.oid ?? '')));
   for(const invalid of ['',server.slice(0,8),'HEAD','0'.repeat(40)])assert.throws(()=>proveServerCompatibility(root,client,invalid));
 });
 for(const input of SERVER_INPUTS)test(`reuse refuses changed ${input}`,t=>{
   const {root,server}=fixture(t);
-  write(root,input.startsWith('crates/')?`${input}/src/lib.rs`:input,'changed server input\n');
+  write(root,input!.startsWith('crates/')?`${input}/src/lib.rs`:input!,'changed server input\n');
   git(root,'add','.');git(root,'commit','-qm','incompatible source');
   assert.throws(()=>proveServerCompatibility(root,git(root,'rev-parse','HEAD'),server),new RegExp(`input changed: ${input.replaceAll('.','\\.')}`));
 });

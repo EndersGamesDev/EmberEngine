@@ -8,7 +8,8 @@
   "scripts": {
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
-    "typecheck:node": "tsc -p tsconfig.node.json --noEmit"
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit",
+    "typecheck:node-browser": "tsc -p tsconfig.node-browser.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "24.13.4",

@@ -568,3 +568,23 @@ export type ChampViewOutput = {
 };
 
 export type ChampView = ChampViewOutput;
+
+export type OnlineConfigInput = {
+  "ws": string;
+  "handle"?: string | null;
+  "lobby"?: string | null;
+  "password"?: string | null;
+  "create"?: boolean | null;
+  "mode"?: number | null;
+};
+
+export type OnlineConfigOutput = {
+  "ws": string;
+  "handle"?: string;
+  "lobby"?: string;
+  "password"?: string;
+  "create"?: boolean;
+  "mode"?: number;
+};
+
+export type OnlineConfig = OnlineConfigInput;

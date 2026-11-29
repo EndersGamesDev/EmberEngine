@@ -1,21 +1,30 @@
 // Offline fixtures only: no public origin, scheduled task, server or tunnel.
 'use strict';
-const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {execFileSync}=require('node:child_process');
-const {parseArgs,validateTarget}=require('./publish-host.cjs');
-const {frozenArtifacts,verifyHost}=require('./prove-live.cjs');
-const {proveScope}=require('./publish.cjs');
-const root=path.resolve(__dirname,'../..'),stamp='a'.repeat(40);
+import node_test = require('node:test');
+const {test} = node_test;
+type TestContext = node_test.TestContext;
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import node_child_process = require('node:child_process');
+const {execFileSync} = node_child_process;
+import league_publish_host = require('./publish-host.cjs');
+const {parseArgs,validateTarget} = league_publish_host;
+import league_prove_live = require('./prove-live.cjs');
+const {frozenArtifacts,verifyHost} = league_prove_live;
+import league_publish = require('./publish.cjs');
+const {proveScope} = league_publish;
+const root=path.resolve(__dirname,'../../../../..'),stamp='a'.repeat(40);
 os.setPriority(0,os.constants.priority.PRIORITY_LOW);
-const git=(cwd,...args)=>execFileSync('git',['-c','core.autocrlf=false','-C',cwd,...args],{windowsHide:true,stdio:'pipe',env:{...process.env,GIT_ALLOW_PROTOCOL:'file'}}).toString().trim();
-function write(root,file,content){const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,content);}
-function cleanup(target,prefix){
+const git=(cwd: string,...args: string[])=>execFileSync('git',['-c','core.autocrlf=false','-C',cwd,...args],{windowsHide:true,stdio:'pipe',env:{...process.env,GIT_ALLOW_PROTOCOL:'file'}}).toString().trim();
+function write(root: string,file: string,content: string | Buffer){const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,content);}
+function cleanup(target: string,prefix: string){
   const absolute=path.resolve(target),parent=path.resolve(os.tmpdir());
   assert.equal(path.dirname(absolute),parent);assert(path.basename(absolute).startsWith(prefix));
   fs.rmSync(absolute,{recursive:true,force:true});
 }
-function fixture(t){
+function fixture(t: TestContext){
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'league-deploy-test-'));
   t.after(()=>cleanup(temp,'league-deploy-test-'));
   git(temp,'init','-q');git(temp,'config','user.name','League fixture');git(temp,'config','user.email','fixture@example.invalid');
@@ -43,24 +52,28 @@ test('canonical writer creates independent v3 while preserving peer book fields'
     {name:'dusky-osprey',league_ws:'wss://old.example',league_proto:1,league_version:'r1590',league_commit:'b'.repeat(40),ws:'wss://arena.example',proto:22,version:'r1590',fire_ws:'wss://fire.example',fire_proto:1,updated:'old'},
     {name:'another-host',ws:'wss://another.example',proto:22,version:'r1600',custom:'preserve'}]};
   write(repo,'server.json',JSON.stringify(before));write(repo,'unrelated.txt','peer bytes');
-  for(const file of ['tools/league/publish-host.cjs','deploy/publish-host.sh'])write(repo,file,fs.readFileSync(path.join(root,file)));
+  for(const file of ['target/web-generated/node-js/tools/league/publish-host.cjs','deploy/publish-host.sh'])write(repo,file,fs.readFileSync(path.join(root,file)));
   git(repo,'add','.');git(repo,'commit','-qm','fixture');git(repo,'remote','add','origin',remote);git(repo,'push','-q','origin','gh-pages');
-  const base=git(repo,'rev-parse','HEAD'),run=args=>{
-    const output=execFileSync(process.execPath,[path.join(repo,'tools/league/publish-host.cjs'),...args],{cwd:repo,windowsHide:true,stdio:'pipe',env:{...process.env,GIT_ALLOW_PROTOCOL:'file'}}).toString();
-    const report=JSON.parse(output.trim().split('\n').at(-1));
+  const base=git(repo,'rev-parse','HEAD'),run=(args: string[])=>{
+    const output=execFileSync(process.execPath,[path.join(repo,'target/web-generated/node-js/tools/league/publish-host.cjs'),...args],{cwd:repo,windowsHide:true,stdio:'pipe',env:{...process.env,GIT_ALLOW_PROTOCOL:'file'}}).toString();
+    const reportValue: unknown=JSON.parse(output.trim().split('\n').at(-1)!);
+    assert(reportValue!==null&&typeof reportValue==='object'&&'worktree' in reportValue&&typeof reportValue.worktree==='string'&&'protocol' in reportValue&&typeof reportValue.protocol==='number'&&'preparedOnly' in reportValue&&typeof reportValue.preparedOnly==='boolean','publisher report needs worktree, protocol and preparation result');
+    const report=reportValue as {worktree:string;protocol:number;preparedOnly:boolean};
     t.after(()=>{const parent=path.dirname(report.worktree);assert.equal(path.basename(report.worktree),'pages');cleanup(parent,'ember-league-book-');});
-    return {report,book:JSON.parse(fs.readFileSync(path.join(report.worktree,'server.json')))};
+    const bookValue: unknown=JSON.parse(fs.readFileSync(path.join(report.worktree,'server.json'),'utf8'));
+    assert(bookValue!==null&&typeof bookValue==='object'&&'hosts' in bookValue&&Array.isArray(bookValue.hosts),'address book needs hosts');
+    return {report,book:bookValue as Record<string, unknown> & {hosts: Array<Record<string, unknown>>}};
   };
   const v3=run([...baseArgs,'dusky-osprey-league-v3','--protocol=2','--prepare']);
   assert.equal(v3.report.protocol,2);assert.equal(v3.report.preparedOnly,true);
   assert.deepEqual(v3.book.hosts.slice(0,2),before.hosts);
-  for(const key of Object.keys(before).filter(key=>!['v','hosts'].includes(key)))assert.deepEqual(v3.book[key],before[key],key);
-  assert.deepEqual(v3.book.hosts[2],{name:'dusky-osprey-league-v3',league_ws:baseArgs[0],league_proto:2,league_version:'r1700',league_commit:stamp,updated:v3.book.hosts[2].updated});
+  for(const key of Object.keys(before).filter(key=>!['v','hosts'].includes(key)))assert.deepEqual(v3.book[key],before[key as keyof typeof before],key);
+  assert.deepEqual(v3.book.hosts[2],{name:'dusky-osprey-league-v3',league_ws:baseArgs[0],league_proto:2,league_version:'r1700',league_commit:stamp,updated:v3.book.hosts[2]!['updated']});
   assert.equal(git(repo,'ls-remote','origin','refs/heads/gh-pages').split(/\s/)[0],base,'prepare must not publish');
   assert.equal(git(v3.report.worktree,'diff','--cached','--name-only'),'server.json');
   const legacy=run([...baseArgs,'dusky-osprey','--prepare']);
-  assert.equal(legacy.book.hosts[0].league_proto,1);assert.equal(legacy.book.ws,before.ws);assert.equal(legacy.book.fire_ws,before.fire_ws);
-  assert.deepEqual(legacy.book.hosts[1],before.hosts[1]);assert.equal(legacy.book.hosts[0].version,'r1590');
+  assert.equal(legacy.book.hosts[0]!['league_proto'],1);assert.equal(legacy.book['ws'],before.ws);assert.equal(legacy.book['fire_ws'],before.fire_ws);
+  assert.deepEqual(legacy.book.hosts[1],before.hosts[1]);assert.equal(legacy.book.hosts[0]!['version'],'r1590');
   assert.throws(()=>run([...baseArgs,'dusky-osprey','--protocol=2','--prepare']));
   assert.equal(git(repo,'ls-remote','origin','refs/heads/gh-pages').split(/\s/)[0],base);
 });
@@ -75,7 +88,7 @@ test('v3 proof enumerates every frozen v1/v2 artifact and rejects omissions',t=>
   const scope=proveScope(temp,base,'HEAD','games/league/v3');
   assert.deepEqual(frozenArtifacts(temp,base,'v3',scope,catalog),expected.sort());
   assert.throws(()=>frozenArtifacts(temp,base,'v3',{frozenVersions:scope.frozenVersions.filter(row=>!row.path.endsWith('/v2'))},catalog),/v2 artifact proof is missing/);
-  const changed=structuredClone(catalog);changed.games[0].versions[0].path='games/league/v2-redirect/';
+  const changed=structuredClone(catalog);changed.games[0]!.versions[0]!.path='games/league/v2-redirect/';
   assert.throws(()=>frozenArtifacts(temp,base,'v3',scope,changed),/catalog path/);
   write(temp,'games/league/v2/assets/champion.svg','changed');git(temp,'add','.');git(temp,'commit','-qm','bad frozen mutation');
   assert.throws(()=>proveScope(temp,base,'HEAD','games/league/v3'),/Unexpected Pages change/);

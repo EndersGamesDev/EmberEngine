@@ -1,21 +1,25 @@
 // Disposable terminal preview. Owns only its temporary HTTP/League processes.
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),os=require('node:os');
-const {spawn}=require('node:child_process');
-const root=path.resolve(__dirname,'../..');
+import fs = require('node:fs');
+import path = require('node:path');
+import http = require('node:http');
+import os = require('node:os');
+import childProcess = require('node:child_process');
+const {spawn}=childProcess;
+const root=path.resolve(__dirname,'../../../../..');
 
 async function startPreview({port=8094,gamePort=7794,gameVersion='v2',protocol=Number(gameVersion.slice(1))>=3?2:1,uiDirectory=path.join(root,`web/games/league/${gameVersion}`),pkgDirectory=path.join(root,'web/pkg'),online=true}={}){
   if(!/^v[1-9][0-9]*$/.test(gameVersion)||!Number.isInteger(protocol)||protocol<1)throw new Error('Invalid preview version/protocol');
   os.setPriority(0,os.constants.priority.PRIORITY_LOW);
   const web=path.join(root,'web'),origin=`http://127.0.0.1:${port}`,ws=`ws://127.0.0.1:${gamePort}`;
-  let game;
+  let game: ReturnType<typeof spawn> | undefined;
   if(online){
     game=spawn(path.join(root,'target/release/league-server.exe'),[`127.0.0.1:${gamePort}`,'--name','league-preview'],{windowsHide:true,stdio:'ignore'});
-    await new Promise((resolve,reject)=>{game.once('error',reject);setTimeout(()=>game.exitCode===null?resolve():reject(new Error('Preview game server did not start')),400);});
+    await new Promise<void>((resolve,reject)=>{game?.once('error',reject);setTimeout(()=>game?.exitCode===null?resolve():reject(new Error('Preview game server did not start')),400);});
   }
   const server=http.createServer((req,res)=>{
-    let url;try{url=new URL(req.url,origin);}catch{res.writeHead(400).end();return;}
-    if(url.pathname==='/server.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({hosts:online?[{name:'preview',league_ws:ws,league_proto:protocol}]:[],mirrors:[]}));return;}
+    let url;try{if(req.url===undefined)throw new TypeError('Invalid URL');url=new URL(req.url,origin);}catch{res.writeHead(400).end();return;}
+    if(url.pathname==='/server.json'){const book: HostBook = {hosts:online?[{name:'preview',league_ws:ws,league_proto:protocol}]:[],mirrors:[]};res.setHeader('Content-Type','application/json');res.end(JSON.stringify(book));return;}
     if(url.pathname==='/favicon.ico'){res.writeHead(204).end();return;}
     let rel;try{rel=decodeURIComponent(url.pathname);}catch{res.writeHead(400).end();return;}
     if(rel.endsWith('/'))rel+='index.html';
@@ -25,7 +29,7 @@ async function startPreview({port=8094,gamePort=7794,gameVersion='v2',protocol=N
     else if(rel.startsWith(`/games/league/${gameVersion}/pkg/`)){base=path.resolve(pkgDirectory);rel='/'+path.basename(rel);}
     const file=path.resolve(base,'.'+rel);
     if(!file.startsWith(base+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
-    const types={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.mp4':'video/mp4','.webm':'video/webm','.vtt':'text/vtt; charset=utf-8','.wav':'audio/wav'};
+    const types: Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.mp4':'video/mp4','.webm':'video/webm','.vtt':'text/vtt; charset=utf-8','.wav':'audio/wav'};
     const size=fs.statSync(file).size;
     res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');res.setHeader('Cache-Control','no-store');
     res.setHeader('Accept-Ranges','bytes');
@@ -47,11 +51,11 @@ async function startPreview({port=8094,gamePort=7794,gameVersion='v2',protocol=N
     res.on('close',()=>stream.destroy());
     stream.on('error',error=>res.destroy(error));stream.pipe(res);
   });
-  try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});}
+  try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});}
   catch(error){game?.kill();throw error;}
-  return {origin,ws,async close(){game?.kill();await new Promise(resolve=>server.close(resolve));}};
+  return {origin,ws,async close(){game?.kill();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
 }
-module.exports={startPreview};
+export ={startPreview};
 if(require.main===module){
   startPreview().then(preview=>{
     console.log(`UltimateLegue v2 preview: ${preview.origin}/games/league/v2/`);

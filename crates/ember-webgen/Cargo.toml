@@ -16,6 +16,7 @@ ember-lab-heap-boundary = { path = "../labs/heap/boundary" }
 ember-lab-layer-boundary = { path = "../labs/layer/boundary" }
 fire-core = { path = "../fire-core" }
 kings-core = { path = "../kings-core" }
+league-bridge = { path = "../league-bridge" }
 league-core = { path = "../league-core" }
 what-is-this-boundary = { path = "../what-is-this-boundary" }
 minijinja = { version = "=2.24.0", default-features = false, features = ["builtins", "multi_template", "serde"] }

@@ -80,6 +80,17 @@ expected_node = {
         "target/web-generated/node-ts/tools/v28/browser-controls.cts",
         "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
         "target/web-generated/node-ts/tools/v29/browser-parkour.cts",
+        "target/web-generated/node-ts/tools/league/bindings-smoke.cts",
+        "target/web-generated/node-ts/tools/league/visual-v4.cts",
+        "target/web-generated/node-ts/tools/league/ui-v3-smoke.cts",
+        "target/web-generated/node-ts/tools/league/ui-v2-smoke.cts",
+        "target/web-generated/node-ts/tools/league/trailer-gameplay.cts",
+        "target/web-generated/node-ts/tools/league/public-smoke.cts",
+        "target/web-generated/node-ts/tools/league/landing-smoke.cts",
+        "target/web-generated/node-ts/tools/league/draft-race.cts",
+        "target/web-generated/node-ts/tools/league/combat-gallery.cts",
+        "target/web-generated/node-ts/tools/league/browser.cts",
+        "target/web-generated/node-ts/tools/league/browser-types.cts",
     ],
 }
 expected_node_browser = {
@@ -89,6 +100,17 @@ expected_node_browser = {
         "target/web-generated/node-ts/tools/v28/browser-controls.cts",
         "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
         "target/web-generated/node-ts/tools/v29/browser-parkour.cts",
+        "target/web-generated/node-ts/tools/league/bindings-smoke.cts",
+        "target/web-generated/node-ts/tools/league/visual-v4.cts",
+        "target/web-generated/node-ts/tools/league/ui-v3-smoke.cts",
+        "target/web-generated/node-ts/tools/league/ui-v2-smoke.cts",
+        "target/web-generated/node-ts/tools/league/trailer-gameplay.cts",
+        "target/web-generated/node-ts/tools/league/public-smoke.cts",
+        "target/web-generated/node-ts/tools/league/landing-smoke.cts",
+        "target/web-generated/node-ts/tools/league/draft-race.cts",
+        "target/web-generated/node-ts/tools/league/combat-gallery.cts",
+        "target/web-generated/node-ts/tools/league/browser.cts",
+        "target/web-generated/node-ts/tools/league/browser-types.cts",
     ],
     "exclude": [],
 }
@@ -107,6 +129,7 @@ if set(package.get("scripts", {}).values()) != {
     "tsc -p tsconfig.web.json --noEmit",
     "tsc -p tsconfig.worker.json --noEmit",
     "tsc -p tsconfig.node.json --noEmit",
+    "tsc -p tsconfig.node-browser.json --noEmit",
 }:
     raise SystemExit(1)
 packages = lock.get("packages", {})
@@ -186,6 +209,25 @@ converted_javascript=(
     web/labs/julibrot/worker.js
     web/labs/julibrot/drive.js
     deploy/tests/fixtures/julibrot-main-boot.mjs
+    tools/league/publish-host.cjs
+    tools/league/preview.cjs
+    tools/league/publish.cjs
+    tools/league/prove-live.cjs
+    tools/league/publish-landing.cjs
+    tools/league/prove-landing.cjs
+    tools/league/deployment.test.cjs
+    tools/league/landing-publish.test.cjs
+    tools/league/server-compatibility.test.cjs
+    tools/league/landing-smoke.cjs
+    tools/league/ui-v3-smoke.cjs
+    tools/league/draft-race.cjs
+    tools/league/public-smoke.cjs
+    tools/league/bindings-smoke.cjs
+    tools/league/ui-v2-smoke.cjs
+    tools/league/visual-v4.cjs
+    tools/league/trailer-gameplay.cjs
+    tools/league/combat-gallery.cjs
+    tools/league/browser.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -251,6 +293,13 @@ if ! bash deploy/check-toolchain.sh >/dev/null 2>&1; then
 fi
 if ! wasm_types_check="$(bash deploy/stage-wasm-types.sh --check 2>&1)"; then
     skip_execution "$wasm_types_check"
+fi
+if missing_render="$(bash deploy/stage-wasm-types.sh --prebuilt "missing-render-$$" 2>&1)"; then
+    bad "staging accepted a source without rendered templates"
+elif [[ "$missing_render" == *"render templates for missing-render-$$"* ]]; then
+    ok "staging refuses a source that was not rendered first"
+else
+    bad "staging failed for an unrelated reason: $missing_render"
 fi
 
 bash deploy/check-toolchain.sh
@@ -951,6 +1000,11 @@ export function clean(): void;
 export const leak: any;
 TS
 node_project_files="$(npx --no-install tsc -p tsconfig.node.json --noEmit --listFilesOnly)"
+if [[ "$node_project_files" == *"lib.dom.d.ts"* ]]; then
+    bad "the general Node compilation includes browser DOM declarations"
+else
+    ok "the general Node compilation excludes browser DOM declarations"
+fi
 contains "$node_project_files" "$PICK_IMPORT_ASSIGNMENT/consumer.cts" \
     "the import-assignment Pick reproducer is inside the Node project"
 contains "$node_project_files" "$PICK_IMPORT_ASSIGNMENT/direct.cts" \
@@ -1128,6 +1182,46 @@ do
     [ -s "$module" ] || bad "converted page module is missing: $module"
 done
 ok "hub, both scoped landings and all four developer lab modules are emitted"
+[ -f target/web-generated/node-js/tools/league/publish-host.cjs ] ||
+    bad "the emitted League host publisher is missing"
+[ -f target/web-generated/node-js/tools/league/preview.cjs ] ||
+    bad "the emitted League preview is missing"
+[ -f target/web-generated/node-js/tools/league/publish.cjs ] ||
+    bad "the emitted League publish module is missing"
+[ -f target/web-generated/node-js/tools/league/prove-live.cjs ] ||
+    bad "the emitted League prove-live module is missing"
+[ -f target/web-generated/node-js/tools/league/publish-landing.cjs ] ||
+    bad "the emitted League publish-landing module is missing"
+[ -f target/web-generated/node-js/tools/league/prove-landing.cjs ] ||
+    bad "the emitted League prove-landing module is missing"
+[ -f target/web-generated/node-js/tools/league/deployment.test.cjs ] ||
+    bad "the emitted League deployment.test module is missing"
+[ -f target/web-generated/node-js/tools/league/landing-publish.test.cjs ] ||
+    bad "the emitted League landing-publish.test module is missing"
+[ -f target/web-generated/node-js/tools/league/server-compatibility.test.mjs ] ||
+    bad "the emitted League server-compatibility.test module is missing"
+[ -f target/web-generated/node-js/tools/league/landing-smoke.cjs ] ||
+    bad "the emitted League landing-smoke module is missing"
+[ -f target/web-generated/node-js/tools/league/browser-types.cjs ] ||
+    bad "the emitted League browser-types module is missing"
+[ -f target/web-generated/node-js/tools/league/ui-v3-smoke.cjs ] ||
+    bad "the emitted League ui-v3-smoke module is missing"
+[ -f target/web-generated/node-js/tools/league/draft-race.cjs ] ||
+    bad "the emitted League draft-race module is missing"
+[ -f target/web-generated/node-js/tools/league/public-smoke.cjs ] ||
+    bad "the emitted League public-smoke module is missing"
+[ -f target/web-generated/node-js/tools/league/bindings-smoke.cjs ] ||
+    bad "the emitted League bindings-smoke module is missing"
+[ -f target/web-generated/node-js/tools/league/ui-v2-smoke.cjs ] ||
+    bad "the emitted League ui-v2-smoke module is missing"
+[ -f target/web-generated/node-js/tools/league/visual-v4.cjs ] ||
+    bad "the emitted League visual-v4 module is missing"
+[ -f target/web-generated/node-js/tools/league/trailer-gameplay.cjs ] ||
+    bad "the emitted League trailer-gameplay module is missing"
+[ -f target/web-generated/node-js/tools/league/combat-gallery.cjs ] ||
+    bad "the emitted League combat-gallery module is missing"
+[ -f target/web-generated/node-js/tools/league/browser.cjs ] ||
+    bad "the emitted League browser module is missing"
 end_game_modules=(
     target/web-generated/js/games/end-game/v12/main.js
     target/web-generated/js/games/end-game/v12/dialogue.js
@@ -1205,6 +1299,9 @@ node_suites=(
     target/web-generated/node-js/tools/v29/release-book.test.cjs
     target/web-generated/node-js/tools/v30/release-book.test.cjs
     target/web-generated/node-js/tools/v30/release-scope.test.cjs
+    target/web-generated/node-js/tools/league/deployment.test.cjs
+    target/web-generated/node-js/tools/league/landing-publish.test.cjs
+    target/web-generated/node-js/tools/league/server-compatibility.test.mjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"

@@ -31,39 +31,38 @@ impl Config {
     /// Returns an error if the input is not JSON or has no WebSocket URL.
     pub fn from_json(s: &str) -> Result<Self, String> {
         let v: serde_json::Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let get = |key: &str| v.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
-        let ws = get("ws").to_string();
-        if ws.is_empty() {
+        let string = |key| {
+            v.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        let input = league_bridge::OnlineConfig {
+            ws: string("ws").unwrap_or_default(),
+            handle: string("handle"),
+            lobby: string("lobby"),
+            password: string("password"),
+            create: v.get("create").and_then(serde_json::Value::as_bool),
+            mode: v
+                .get("mode")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|mode| u8::try_from(mode).ok()),
+        };
+        if input.ws.is_empty() {
             return Err("config has no ws url".into());
         }
-        let password = v
-            .get("password")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .filter(|value| !value.is_empty());
-        let handle = get("handle");
-        let lobby = get("lobby");
-        let mode = v
-            .get("mode")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(3);
         Ok(Self {
-            ws,
-            handle: if handle.is_empty() {
-                "player".into()
-            } else {
-                handle.to_string()
-            },
-            lobby: if lobby.is_empty() {
-                "lane".into()
-            } else {
-                lobby.to_string()
-            },
-            password,
-            create: v
-                .get("create")
-                .is_some_and(|value| value.as_bool() == Some(true)),
-            mode: if mode == 1 { 1 } else { 3 },
+            ws: input.ws,
+            handle: input
+                .handle
+                .filter(|handle| !handle.is_empty())
+                .unwrap_or_else(|| "player".into()),
+            lobby: input
+                .lobby
+                .filter(|lobby| !lobby.is_empty())
+                .unwrap_or_else(|| "lane".into()),
+            password: input.password.filter(|password| !password.is_empty()),
+            create: input.create == Some(true),
+            mode: if input.mode == Some(1) { 1 } else { 3 },
         })
     }
 }
@@ -311,5 +310,76 @@ impl EmberGame for OnlineGame {
                 camera,
                 my_slot: Some(self.world.my_slot),
             }))
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::Config;
+    use ember_boundary::Shape;
+
+    #[test]
+    fn boundary_input_keys_reach_the_permissive_client_reader() {
+        let [description] = league_bridge::boundary_descriptions() else {
+            panic!("one online input description is required");
+        };
+        let Shape::Object(fields) = description.shape else {
+            panic!("online input must be an object");
+        };
+        assert_eq!(description.name, "OnlineConfig");
+        assert_eq!(fields.len(), 6);
+        let mut input = serde_json::Map::new();
+        for field in fields {
+            let value = match field.name {
+                "ws" => serde_json::json!("wss://example.test"),
+                "handle" => serde_json::json!("player-2"),
+                "lobby" => serde_json::json!("room-2"),
+                "password" => serde_json::json!("secret-2"),
+                "create" => serde_json::json!(true),
+                "mode" => serde_json::json!(1),
+                name => panic!("unread online input field: {name}"),
+            };
+            input.insert(field.name.into(), value);
+        }
+        let parsed = Config::from_json(&serde_json::Value::Object(input).to_string())
+            .expect("described online input parses");
+        assert_eq!(parsed.ws, "wss://example.test");
+        assert_eq!(parsed.handle, "player-2");
+        assert_eq!(parsed.lobby, "room-2");
+        assert_eq!(parsed.password.as_deref(), Some("secret-2"));
+        assert!(parsed.create);
+        assert_eq!(parsed.mode, 1);
+    }
+
+    #[test]
+    fn permissive_input_reader_keeps_legacy_defaults_and_normalization() {
+        let minimal = Config::from_json(r#"{"ws":"wss://example.test"}"#)
+            .expect("minimal configuration parses");
+        assert_eq!(minimal.handle, "player");
+        assert_eq!(minimal.lobby, "lane");
+        assert_eq!(minimal.password, None);
+        assert!(!minimal.create);
+        assert_eq!(minimal.mode, 3);
+
+        let loose = Config::from_json(
+            r#"{"ws":"wss://example.test","handle":7,"lobby":"","password":"","create":"true","mode":257}"#,
+        )
+        .expect("wrong-type optional values remain permissive");
+        assert_eq!(loose.handle, "player");
+        assert_eq!(loose.lobby, "lane");
+        assert_eq!(loose.password, None);
+        assert!(!loose.create);
+        assert_eq!(loose.mode, 3);
+
+        let complete = Config::from_json(
+            r#"{"ws":"wss://example.test","handle":"a","lobby":"b","password":"p","create":true,"mode":1}"#,
+        )
+        .expect("complete configuration parses");
+        assert_eq!(complete.handle, "a");
+        assert_eq!(complete.lobby, "b");
+        assert_eq!(complete.password.as_deref(), Some("p"));
+        assert!(complete.create);
+        assert_eq!(complete.mode, 1);
+        assert_eq!(Config::from_json("{}").unwrap_err(), "config has no ws url");
     }
 }

@@ -3,49 +3,63 @@
 // --protocol-only checks the transport/fixture against a preliminary WASM.
 'use strict';
 
-const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { startPreview } = require('./preview.cjs');
+import assert = require('node:assert/strict');
+import crypto = require('node:crypto');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import league_preview = require('./preview.cjs');
+const { startPreview } = league_preview;
+import type { Browser, Chromium, Page, WebSocketRoute } from './browser-types.cjs';
+type LeagueWasm = Pick<typeof import('../../../ts/wasm/league/league.js'), 'state_json' | 'set_input_enabled' | 'start_online'>;
+// Loose JSON returned by crates/league/src/world.rs::World::state_json.
+interface GalleryState {phase: string; connected: boolean; me?: {slot: number; x: number; z: number}; champs: Array<{alive: boolean}>; units: Array<[number, number, number, number, number, ...number[]]>}
+interface GalleryWindow extends Window {leagueReady: Promise<LeagueWasm>; qaWasm: LeagueWasm; qaState(): GalleryState}
+declare const window: GalleryWindow;
+// This fixture tick is always small and JSON.stringify emits it as a number.
+// S2CInput uses bigint for arbitrary exact 64-bit ticks; keep the fixture's wire bytes.
+type StateInput = Extract<S2CInput, {t: 'state'}>;
+type GallerySnapshot = Omit<StateInput, 'tick' | 'projs' | 'zones'> & {tick: number; projs: NonNullable<StateInput['projs']>; zones: NonNullable<StateInput['zones']>};
+function inbound(value: unknown): C2SInput { if (!value || typeof value !== 'object' || !('t' in value) || typeof value.t !== 'string') throw new Error('Invalid fixture message'); return value as C2SInput; }
+interface Capture {name: string; file: string; ageMs: number | null; sha256: string; sceneSha256: string; canvas: {x: number; y: number; width: number; height: number}}
+interface Report {kind: string; protocolOnly: boolean; gameplayVerified: boolean; description: string; ageConvention: string; checks: string[]; errors: string[]; console: string[]; captures: Capture[]; comparisons: Array<{ability: string; changed: boolean; early: string; late: string; idleTimeFrozen: boolean; mockedProjectilePositions: boolean}>; incoming: string[]; wasm?: {bytes: number; sha256: string}; proto?: number; passed?: boolean; failure?: string; state?: GalleryState; diagnostic?: string; elapsedSeconds?: number}
 
-const root = path.resolve(__dirname, '../..');
+const root = path.resolve(__dirname, '../../../../..');
 const protocolOnly = process.argv.includes('--protocol-only');
 const out = path.join(root, 'target/league-combat-gallery', protocolOnly ? 'protocol-smoke' : 'capture');
 const wsUrl = 'ws://combat-fixture.invalid/';
 const names = ['SW4RM', 'EmberKnight', 'The Hallow One', 'Bog Maw', 'Tessera'];
 const positions = [-8, -4, 0, 4, 8];
 const started = Date.now();
-const report = {
+const report: Report = {
   kind: 'mocked-renderer-fixture', protocolOnly, gameplayVerified: false,
   description: 'Server-shaped snapshots and FX are authored fixtures; no real combat or server is run.',
   ageConvention: 'Browser clock milliseconds since queueing the FX snapshot; rendering is frame-quantized.',
   checks: [], errors: [], console: [], captures: [], comparisons: [], incoming: [],
 };
-const hash = data => crypto.createHash('sha256').update(data).digest('hex');
-let browser, preview, page, socket, current, tick = 0;
+const hash = (data: Buffer) => crypto.createHash('sha256').update(data).digest('hex');
+let browser: Browser | undefined, preview: Awaited<ReturnType<typeof startPreview>> | undefined, page: Page, socket: WebSocketRoute | undefined, current: GallerySnapshot, tick = 0;
 
-function check(ok, name) {
+function check(ok: unknown, name: string) {
   assert(ok, name);
   report.checks.push(name);
   console.log('PASS ' + name);
 }
 
-const roster = Array.from({ length: 6 }, (_, slot) => ({
+const roster: Extract<S2CInput, {t: 'joined'}>['roster'] = Array.from({ length: 6 }, (_, slot) => ({
   slot, team: slot < 3 ? 0 : 1, handle: names[slot] || 'offstage bot',
   bot: slot !== 2, champ: slot % 5, picked: true, d: 0, f: 1,
   runes: [0, 1, 2], connected: slot === 2,
 }));
 
-const champions = roster.map(row => ({
+const champions: GallerySnapshot['champs'] = roster.map(row => ({
   slot: row.slot, team: row.team, alive: row.slot < 5, resp: row.slot < 5 ? 0 : 99,
   level: 12, points: 0, ranks: [3, 3, 3, 3], cds: [0, 0, 0, 0], scds: [0, 0],
   gold: 500, items: [0, 0, 0, 0, 0, 0], charges: [0, 0, 0, 0, 0, 0], d: 0, f: 1,
 }));
 
-function units() {
-  const rows = roster.map(row => ({
+function units(): GallerySnapshot['units'] {
+  const rows: GallerySnapshot['units'] = roster.map(row => ({
     id: row.slot + 1, k: 0, t: row.team, slot: row.slot, def: row.champ,
     x: positions[row.slot] ?? 30, z: row.slot < 5 ? 0 : 30, fa: -Math.PI / 2,
     hp: row.slot < 5 ? 1000 : 0, mh: 1000, lv: 12, xp: 0, xpn: 1000,
@@ -55,13 +69,13 @@ function units() {
   }));
   for (let champ = 0; champ < 5; champ++) rows.push({
     id: 100 + champ, k: 1, t: champ < 3 ? 1 : 0, slot: 255,
-    x: positions[champ], z: -5, fa: Math.PI / 2, hp: 500, mh: 500,
+    x: positions[champ]!, z: -5, fa: Math.PI / 2, hp: 500, mh: 500,
   });
   return rows;
 }
 
-function snapshot(ability = null) {
-  const result = {
+function snapshot(ability: number | null = null): GallerySnapshot {
+  const result: GallerySnapshot = {
     t: 'state', tick: 0, secs: 100, units: units(), champs: champions, buffs: [],
     projs: [], zones: [], kills: [0, 0], boon: [0, 0], boon_left: [0, 0],
     court_respawn: [0, 0], fx: [], log: [],
@@ -71,7 +85,7 @@ function snapshot(ability = null) {
     k: ability === 4 ? 0 : 13, champ, ability, x, z: 0, x2: x, z2: -5,
     v: ability === 4 ? 4 : 0,
   }));
-  const projectile = (id, k, champ, x, z) => ({ id, k, t: champ < 3 ? 0 : 1, champ, x, z, dx: 0, dz: -1 });
+  const projectile = (id: number, k: number, champ: number, x: number, z: number) => ({ id, k, t: champ < 3 ? 0 : 1, champ, x, z, dx: 0, dz: -1 });
   if (ability === 0) {
     result.projs.push(projectile(201, 1, 0, -8.35, -1.8), projectile(202, 1, 0, -8, -2.3),
       projectile(203, 1, 0, -7.65, -1.8), projectile(204, 3, 3, 4, -2.5), projectile(205, 2, 4, 8, -2.5));
@@ -87,19 +101,19 @@ function snapshot(ability = null) {
   return result;
 }
 
-function send(message) {
+function send(message: S2CInput | GallerySnapshot) {
   assert(socket, 'Fixture WebSocket has not connected');
   socket.send(JSON.stringify(message));
 }
 
-function sendState(fx = []) {
+function sendState(fx: GallerySnapshot['fx'] = []) {
   send({ ...current, tick: ++tick, fx });
 }
 
 // Snapshot time stays at 100 seconds to freeze idle/environment animation.
 // Only transient FX lifetime and attack-pose age advance with the fake clock.
 // Delivery cadence matches the real server's 20 Hz snapshot cadence.
-async function advance(milliseconds) {
+async function advance(milliseconds: number) {
   for (let remaining = milliseconds; remaining > 0;) {
     const step = Math.min(50, remaining);
     sendState();
@@ -108,14 +122,14 @@ async function advance(milliseconds) {
   }
 }
 
-async function caption(text) {
-  await page.evaluate(text => { document.getElementById('qa-gallery-title').textContent = text; }, text);
+async function caption(text: string) {
+  await page.evaluate(text => { document.getElementById('qa-gallery-title')!.textContent = text; }, text);
 }
 
-async function capture(name, ageMs) {
+async function capture(name: string, ageMs: number | null) {
   const file = path.join(out, name + '.png');
   const canvas = await page.evaluate(() => {
-    const r = document.querySelector('#ember-root canvas').getBoundingClientRect();
+    const r = document.querySelector('#ember-root canvas')!.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   });
   const pixels = await page.screenshot({ path: file });
@@ -131,7 +145,7 @@ async function setup() {
   const wasm = fs.readFileSync(path.join(root, 'web/pkg/league_bg.wasm'));
   report.wasm = { bytes: wasm.length, sha256: hash(wasm) };
   preview = await startPreview({ port: 8097, online: false });
-  const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+  const { chromium }: {chromium: Chromium} = require((() => { const spec = process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright'; return spec.startsWith('.') ? path.resolve(__dirname, '../../../../../tools/league', spec) : spec; })());
   browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'] });
   page = await browser.newPage({ viewport: { width: 1920, height: 1120 } });
@@ -150,7 +164,7 @@ async function setup() {
     // Deliberately never connectToServer(): .invalid is an intercepted fixture.
     route.onMessage(raw => {
       try {
-        const message = JSON.parse(String(raw));
+        const message = inbound(JSON.parse(String(raw)));
         report.incoming.push(message.t);
         if (message.t === 'hello') {
           report.proto = message.proto;
@@ -162,16 +176,18 @@ async function setup() {
           current = snapshot();
           sendState();
         } else if (message.t === 'ping') send({ t: 'pong', nonce: message.nonce });
-      } catch (error) { report.errors.push('Fixture message: ' + error.stack); }
+      } catch (error) { report.errors.push('Fixture message: ' + (error instanceof Error ? error.stack : String(error))); }
     });
   });
   await page.goto(preview.origin + '/games/league/v2/', { waitUntil: 'load' });
-  await page.waitForFunction(() => document.body.dataset.leagueBoot === 'ready');
+  await page.waitForFunction(() => document.body.dataset['leagueBoot'] === 'ready');
   await page.evaluate(async ws => {
     window.qaWasm = await window.leagueReady;
-    window.qaState = () => JSON.parse(window.qaWasm.state_json());
-    for (const id of ['menu', 'draft', 'stage-tools', 'status', 'hud']) document.getElementById(id).classList.add('hidden');
-    document.querySelector('header').classList.add('hidden');
+    window.qaState = () => { const value: unknown = JSON.parse(window.qaWasm.state_json());
+      if (!value || typeof value !== 'object' || !('phase' in value) || !('units' in value)) throw new Error('Invalid League state JSON');
+      return value as GalleryState; };
+    for (const id of ['menu', 'draft', 'stage-tools', 'status', 'hud']) document.getElementById(id)!.classList.add('hidden');
+    document.querySelector('header')!.classList.add('hidden');
     const title = document.createElement('h2');
     title.id = 'qa-gallery-title';
     title.textContent = 'MOCKED renderer fixture · protocol setup';
@@ -181,13 +197,14 @@ async function setup() {
     legend.textContent = 'Left → right: SW4RM · EmberKnight · The Hallow One · Bog Maw · Tessera. Authored targets and snapshots; not gameplay proof.';
     legend.style.cssText = 'font:15px system-ui;margin:0 0 8px;color:#acb9cf';
     title.after(legend);
-    const stage = document.getElementById('stage');
+    const stage = document.getElementById('stage')!;
     stage.classList.remove('hidden', 'drafting');
     stage.style.width = '1760px';
     stage.style.maxWidth = '96vw';
     document.body.style.paddingBottom = '0';
     window.qaWasm.set_input_enabled(false);
-    window.qaWasm.start_online(JSON.stringify({ ws, handle: 'renderer fixture', lobby: 'mocked', create: false, mode: 3 }));
+    const config: OnlineConfigInput = { ws, handle: 'renderer fixture', lobby: 'mocked', create: false, mode: 3 };
+    window.qaWasm.start_online(JSON.stringify(config));
   }, wsUrl);
   await page.waitForFunction(() => window.qaState().phase === 'live' && window.qaState().connected && window.qaState().me?.slot === 2);
   const now = await page.evaluate(() => Date.now());
@@ -198,7 +215,7 @@ async function setup() {
   check(state.units.filter(unit => unit[0] === 0 && unit[4] > 0).map(unit => unit[2]).join(',') === positions.join(','),
     'the five champion positions match the authored gallery row');
   check(report.incoming.includes('hello') && report.incoming.includes('join_lobby'), 'real WASM completes Hello and JoinLobby over the mocked WebSocket');
-  check(state.me.x === 0 && state.me.z === 0, 'camera follows the center champion in slot two');
+  check(state.me!.x === 0 && state.me!.z === 0, 'camera follows the center champion in slot two');
 }
 
 async function gallery() {
@@ -235,8 +252,8 @@ async function main() {
   report.passed = true;
 }
 
-main().catch(error => {
-  report.failure = error.stack;
+main().catch((error: Error) => {
+  report.failure = error.stack || String(error);
   console.error(error);
   process.exitCode = 1;
 }).finally(async () => {
