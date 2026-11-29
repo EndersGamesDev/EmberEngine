@@ -121,6 +121,8 @@
     .quick-guide p { margin: 8px 0; }
     button:focus-visible, summary:focus-visible { outline: 2px solid #f0b429; outline-offset: 3px; }
     #btn-game-settings { position: absolute; right: 12px; top: 12px; z-index: 4; background: #0b1830e8; border: 1px solid #3c567c; }
+    #pointer-prompt { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; width: max-content; max-width: calc(100% - 28px); padding: 8px 12px; border-radius: 8px; background: #091523df; color: #f0cf84; font-size: .8rem; text-align: center; pointer-events: none; }
+    #pointer-prompt[hidden] { display: none; }
     .loadout-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     #loadout-help { margin: 0; font-size: .78rem; color: #9fb4d8; line-height: 1.45; }
     #killshot-hud { position: absolute; inset: 0; z-index: 3; pointer-events: none; user-select: none; color: #f2f6fa; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px #000; }
@@ -173,7 +175,7 @@
     <div class="hint"><b>New in <span id="release-update">this release</span> · protocol 24:</b> meet the <b>Breach-12 shotgun</b>, a close-range eight-pellet weapon in slot <b>8</b>. Find it in a weapon pickup or choose it as your Custom starting weapon. LIFE, ammo and health boxes, retained weapon slots, circular reload timers, saved controls and <b>Fullscreen mode</b> stay ready.</div>
     <details class="quick-guide">
       <summary>Movement, controls &amp; combat guide</summary>
-      <p><b>Defaults:</b> WASD move · mouse look · left click fire · right click aim · Space jump · Shift sprint · C crouch · R reload · E melee · Q shield · Tab scoreboard. Change any game action in Settings. Fullscreen has its own button; F11 is the browser shortcut.</p>
+      <p><b>Defaults:</b> WASD move · mouse look · left click fire · right click aim · Space jump · Shift sprint · C crouch · R reload · E melee · Q shield · Tab scoreboard. Change any game action in Settings. Esc leaves fullscreen, releases the mouse, then toggles Settings, one step per press; your browser may combine the first two. Click the game to capture the mouse; that click does not fire. During a match, Fullscreen and capture closes Settings, requests mouse capture, then enters fullscreen in the same press; the entry press and a second rapid click cannot fire. A refused capture can be retried by clicking the game. The fullscreen exit button leaves the mouse rung to Esc. Browser fullscreen is exited with browser controls; F11 is available on some desktops.</p>
       <p><b>Parkour:</b> sprint, then hold crouch (<b>C</b> by default) for a ground slide. Jump during the slide to carry your speed. In the air, hold crouch against a wall to wall-slide. Release and freshly press jump (<b>Space</b>) to kick away; alternate between opposing walls to retain momentum and gain height. These moves use your current crouch, sprint and jump bindings.</p>
       <p><b>Shield:</b> hold for at most 3 seconds. You cannot fire while it is raised or for 0.35 seconds after lowering or exhaustion; reuse takes 5 seconds. Release the shield control before trying again. Bullets reflect; rockets explode on the shield. Melee cuts through it.</p>
       <p><b>Weapons:</b> Classic starts with the sidearm; Custom loadout gives everyone the host's selected weapon plus a backup sidearm. Jump into a floating ? block from below to collect a gun. Collected weapons stay in their numbered slots until you die, even when empty. Press <b>1–9</b> to switch and <b>R</b> to reload; all can be rebound in Settings. There are eight weapons now, with slot 9 reserved. Respawning restores your lobby's starting loadout.</p>
@@ -225,9 +227,10 @@
 
   <div id="game" hidden>
     <div id="status">…</div>
-    <div id="fs-row">Esc opens Settings · <button id="btn-fullscreen" class="small" type="button" title="toggle fullscreen">⛶ fullscreen</button></div>
+    <div id="fs-row">Esc: fullscreen → mouse → Settings · <button id="btn-fullscreen" class="small" type="button" title="toggle fullscreen">⛶ fullscreen</button></div>
     <div id="stage" style="position:relative">
-      <button id="btn-game-settings" type="button" class="small" aria-haspopup="dialog">Settings · Esc</button>
+      <button id="btn-game-settings" type="button" class="small" aria-haspopup="dialog">Settings</button>
+      <div id="pointer-prompt" role="status" aria-live="polite" hidden></div>
       <div id="ember-root"><span id="loading">loading engine…</span></div>
       <div id="killshot-hud" hidden role="group" aria-label="Player status">
         <div class="ks-vitals">
