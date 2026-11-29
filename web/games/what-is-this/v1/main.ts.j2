@@ -1,0 +1,2612 @@
+// The browser diagnostic keeps every stage independent: losing wasm or an
+// optional upload still leaves a downloadable measurement report.
+type LoaderModule = typeof import('../../../loader.js');
+import type {
+  bar_progress_fraction as wasmBarProgressFraction,
+  cancel_gpu_compute as wasmCancelGpuCompute,
+  faer_wasm_verdict_json as wasmFaerWasmVerdictJson,
+  float_probe_json as wasmFloatProbeJson,
+  gpu_compute_inventory_json as wasmGpuComputeInventoryJson,
+  gpu_compute_status_json as wasmGpuComputeStatusJson,
+  initialize_gpu_compute_json as wasmInitializeGpuComputeJson,
+  initialize_render_bar_json as wasmInitializeRenderBarJson,
+  julibrot_scenario_inventory_json as wasmJulibrotScenarioInventoryJson,
+  julibrot_report_byte_budget as wasmJulibrotReportByteBudget,
+  kernel_inventory_json as wasmKernelInventoryJson,
+  package_version as wasmPackageVersion,
+  poll_submission_json as wasmPollSubmissionJson,
+  render_bar_frame as wasmRenderBarFrame,
+  reset_render_bar as wasmResetRenderBar,
+  reset_run_state as wasmResetRunState,
+  run_gpu_compute_json as wasmRunGpuComputeJson,
+  run_jank_chunk as wasmRunJankChunk,
+  run_kernel as wasmRunKernel,
+  run_kernel_repeated as wasmRunKernelRepeated,
+  start_submission as wasmStartSubmission,
+  verdict_json as wasmVerdictJson,
+} from '../../../wasm/what_is_this/what_is_this.js';
+type DiagnosticWasm = {
+  bar_progress_fraction: typeof wasmBarProgressFraction;
+  cancel_gpu_compute: typeof wasmCancelGpuCompute;
+  faer_wasm_verdict_json: typeof wasmFaerWasmVerdictJson;
+  float_probe_json: typeof wasmFloatProbeJson;
+  gpu_compute_inventory_json: typeof wasmGpuComputeInventoryJson;
+  gpu_compute_status_json: typeof wasmGpuComputeStatusJson;
+  initialize_gpu_compute_json: typeof wasmInitializeGpuComputeJson;
+  initialize_render_bar_json: typeof wasmInitializeRenderBarJson;
+  julibrot_scenario_inventory_json: typeof wasmJulibrotScenarioInventoryJson;
+  julibrot_report_byte_budget: typeof wasmJulibrotReportByteBudget;
+  kernel_inventory_json: typeof wasmKernelInventoryJson;
+  package_version: typeof wasmPackageVersion;
+  poll_submission_json: typeof wasmPollSubmissionJson;
+  render_bar_frame: typeof wasmRenderBarFrame;
+  reset_render_bar: typeof wasmResetRenderBar;
+  reset_run_state: typeof wasmResetRunState;
+  run_gpu_compute_json: typeof wasmRunGpuComputeJson;
+  run_jank_chunk: typeof wasmRunJankChunk;
+  run_kernel: typeof wasmRunKernel;
+  run_kernel_repeated: typeof wasmRunKernelRepeated;
+  start_submission: typeof wasmStartSubmission;
+  verdict_json: typeof wasmVerdictJson;
+};
+
+const loaderSpecifier: string = '../../../loader.js?v=1';
+function loaderFrom(value: unknown): Pick<LoaderModule, 'emberLoad'> {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')
+      || typeof Reflect.get(value, 'emberLoad') !== 'function') {
+    throw new Error('the diagnostic loader has no emberLoad function');
+  }
+  return value as Pick<LoaderModule, 'emberLoad'>;
+}
+function isDiagnosticWasm(value: unknown): value is DiagnosticWasm {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  return [
+    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
+    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
+    'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
+    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
+  ].every(name => typeof Reflect.get(value, name) === 'function');
+}
+const { emberLoad } = loaderFrom(await import(loaderSpecifier));
+
+type ReportEnvironment = DiagnosticReportOutput['environment'];
+type ReportCapabilities = DiagnosticReportOutput['capabilities'];
+type ReportFloatBehavior = DiagnosticReportOutput['float_behavior'];
+type ReportFaerWasm = DiagnosticReportOutput['faer_wasm'];
+type ReportStage = DiagnosticReportOutput['stages'][number];
+type ReportKernel = DiagnosticReportOutput['kernels'][number];
+type ReportSummary = NonNullable<ReportKernel['summary']>;
+
+interface StageOutcome {
+  state: 'complete' | 'unavailable';
+  unavailableReason: string | null;
+  timedOut?: boolean;
+}
+
+interface CpuSpec {
+  kernel_id: string;
+  workload: string;
+  unit: string;
+  sample_runs: number;
+  warmup_runs: number;
+}
+
+type GpuSpec = CpuSpec;
+
+interface GpuFacts {
+  adapter_identity: string;
+  name: string;
+  vendor: string;
+  architecture: string;
+  device_class: string;
+  backend: string;
+  timestamp_query: boolean;
+  optional_features: string[];
+  all_exposed_features: string;
+  max_buffer_size: number;
+  max_storage_buffer_binding_size: number;
+  max_storage_buffers_per_shader_stage: number;
+  max_compute_invocations_per_workgroup: number;
+  max_compute_workgroup_size_x: number;
+  max_compute_workgroups_per_dimension: number;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasFields(value: unknown, fields: Record<string, 'string' | 'number' | 'boolean'>): value is Record<string, unknown> {
+  return isObject(value) && Object.entries(fields).every(([name, kind]) => typeof value[name] === kind);
+}
+
+function decode<T>(text: string, guard: (value: unknown) => value is T, label: string): T {
+  const parsed: unknown = JSON.parse(text);
+  if (!guard(parsed)) throw new Error(`diagnostic wasm returned invalid ${label}`);
+  return parsed;
+}
+
+function isCpuSpec(value: unknown): value is CpuSpec {
+  return hasFields(value, { kernel_id: 'string', workload: 'string', unit: 'string', sample_runs: 'number', warmup_runs: 'number' });
+}
+
+function isGpuSpec(value: unknown): value is GpuSpec {
+  return isCpuSpec(value);
+}
+
+function isRenderFacts(value: unknown): value is RenderFacts {
+  return hasFields(value, { adapter_identity: 'string', surface_format: 'string', width: 'number', height: 'number', device_policy: 'string' });
+}
+
+function isGpuFacts(value: unknown): value is GpuFacts {
+  return hasFields(value, {
+    adapter_identity: 'string', name: 'string', vendor: 'string', architecture: 'string', device_class: 'string', backend: 'string',
+    timestamp_query: 'boolean', all_exposed_features: 'string', max_buffer_size: 'number',
+    max_storage_buffer_binding_size: 'number', max_storage_buffers_per_shader_stage: 'number',
+    max_compute_invocations_per_workgroup: 'number', max_compute_workgroup_size_x: 'number', max_compute_workgroups_per_dimension: 'number',
+  }) && Array.isArray(value['optional_features']) && value['optional_features'].every((feature: unknown) => typeof feature === 'string');
+}
+
+interface GpuRunResult {
+  checksum: number;
+  queue_elapsed_ms: number;
+  gpu_elapsed_ms?: number | null;
+  timing_method: string;
+  dispatch_count: number;
+}
+function isGpuRunResult(value: unknown): value is GpuRunResult {
+  return hasFields(value, { checksum: 'number', queue_elapsed_ms: 'number', timing_method: 'string', dispatch_count: 'number' })
+    && (value['gpu_elapsed_ms'] == null || typeof value['gpu_elapsed_ms'] === 'number');
+}
+
+interface GpuStatus { available: boolean; reason?: string | null }
+function isGpuStatus(value: unknown): value is GpuStatus {
+  return hasFields(value, { available: 'boolean' }) && (value['reason'] == null || typeof value['reason'] === 'string');
+}
+
+function isFloatProbe(value: unknown): value is { fma: NonNullable<ReportFloatBehavior['fma']>; transcendentals: ReportFloatBehavior['transcendentals'] } {
+  if (!isObject(value) || !hasFields(value['fma'], {
+    plain_result_bits: 'number', separated_result_bits: 'number', fused_result_bits: 'number', contracts_to_fma: 'boolean',
+  }) || !Array.isArray(value['transcendentals'])) return false;
+  return value['transcendentals'].every((entry: unknown) => hasFields(entry, {
+    input_bits: 'number', sin_reference_f64: 'number', sin_observed_bits: 'number', sin_ulp: 'number',
+    cos_reference_f64: 'number', cos_observed_bits: 'number', cos_ulp: 'number',
+  }));
+}
+
+function isFaerWasm(value: unknown): value is ReportFaerWasm {
+  return hasFields(value, { version: 'string', compiled: 'boolean', configuration: 'string', consequence: 'string' });
+}
+
+interface SubmissionStatus { state: string; detail: string; receipt_id?: string | null }
+function isSubmissionStatus(value: unknown): value is SubmissionStatus {
+  return hasFields(value, { state: 'string', detail: 'string' }) && (value['receipt_id'] == null || typeof value['receipt_id'] === 'string');
+}
+
+interface JulibrotReportNote {
+  frames: { observed: number; sample_count: number; frames_from_raf: number; frames_from_fallback: number; clear_only: number; held: number };
+  stage_progress?: { partial_reason: string | null; total_scenarios: number };
+}
+function isJulibrotReportNote(value: unknown): value is JulibrotReportNote {
+  if (!isObject(value) || !hasFields(value['frames'], {
+    observed: 'number', sample_count: 'number', frames_from_raf: 'number', frames_from_fallback: 'number', clear_only: 'number', held: 'number',
+  })) return false;
+  const progress = value['stage_progress'];
+  return progress == null || (hasFields(progress, { total_scenarios: 'number' }) && (progress['partial_reason'] == null || typeof progress['partial_reason'] === 'string'));
+}
+
+function isPersonality(value: unknown): value is ReturnType<typeof fallbackPersonality> {
+  return isObject(value) && Array.isArray(value['observations']) && value['observations'].every((entry: unknown) => hasFields(entry, { text: 'string' }))
+    && Array.isArray(value['badges']) && value['badges'].every((entry: unknown) => hasFields(entry, {
+      id: 'string', name: 'string', glyph: 'string', measurement: 'string',
+    }));
+}
+
+interface JulibrotFacts {
+  refinement_level: string | null;
+  completed_scene_id: number | null;
+  refinement_pending: boolean | undefined;
+  scene_update_pending: boolean | undefined;
+  loop_stopped_reason: string | null;
+  level_timings: JulibrotTiming[] | null;
+  frames_from_raf: number | undefined;
+  frames_from_fallback: number | undefined;
+  frame_schedules: number | undefined;
+  warp_kind: string | undefined;
+  surface_uncovered_fraction: number | null;
+  sampled_reference_requests: number | null;
+  delivered_iteration_cap: number | null;
+}
+
+type JulibrotTiming = Record<string, unknown> & { edit?: string | number; level?: string | number };
+interface JulibrotScenario {
+  scenario_id: string;
+  name: string;
+  baseline_row: string;
+  step_count: number;
+  interval_ms: number;
+}
+type JulibrotNote = Record<string, unknown> & {
+  walls_us?: Record<string, number[] | null>;
+  completed_scene_ids?: number[];
+  frames?: { uncovered_fraction?: { min: number; median: number; max: number } | null };
+  sampled_reference_requests_issued?: number | null;
+  detail_truncated_for_report_cap?: boolean;
+  stage_progress?: { completed_scenarios: number; total_scenarios: number; partial_reason: string | null };
+};
+type JulibrotKernel = ReportKernel & { __reportTruncation?: { rawSamples: number; noteDetails: number } };
+
+interface Run {
+  id: number;
+  running: boolean;
+  suiteStarted: number;
+  initialVisibility: string;
+  hiddenDuringRun: boolean;
+  visibilityObservations: ReportEnvironment['visibility_observations'];
+  stageReports: ReportStage[];
+  kernels: ReportKernel[];
+  environment: ReportEnvironment | null;
+  capabilities: ReportCapabilities | null;
+  floatBehavior: ReportFloatBehavior | null;
+  faerWasm: ReportFaerWasm;
+  wasmFailure: string | null;
+  renderUnavailable: string | null;
+  renderFacts: RenderFacts | null;
+  gpuComputeTimedOut: boolean;
+  julibrotSummary: unknown;
+  currentStageIndex: number;
+  guess: number | null;
+}
+
+interface RenderFacts {
+  adapter_identity: string;
+  surface_format: string;
+  width: number;
+  height: number;
+  device_policy: string;
+}
+
+interface RenderState {
+  runId: number;
+  generation: number;
+  facts: RenderFacts;
+  target: number;
+  displayed: number;
+  frames: number;
+  rafId: number;
+  paused: boolean;
+}
+
+interface StageToken {
+  cancelled: boolean;
+  cancelReason: string | null;
+  cancelListeners: Set<(reason: string) => void>;
+}
+
+const ROOT = new URL('../../../', location.href);
+const RAW_SAMPLE_CAP = 120;
+const REPORT_BYTE_CAP = 52 * 1024;
+const JULIBROT_FACT_SAMPLE_CAP = 12;
+const JULIBROT_REPORT_BYTE_BUDGET_FLOOR = 20 * 1024;
+const JULIBROT_FACT_FRAME_DEADLINE_MS = 1_000;
+const JULIBROT_STAGE_DEADLINE_MS = 240_000;
+const JULIBROT_SETTLE_DEADLINE_MS = 30_000;
+const JULIBROT_URL = new URL('labs/julibrot/', ROOT);
+const JULIBROT_STAGE_ONLY = new URLSearchParams(location.search).get('stage') === 'julibrot-slide';
+const JULIBROT_HIDDEN_REASON = "the page was hidden during the Julibrot slide; the lab drops to its 250 ms fallback timer and the game's animation-frame sampling stops, so no fast-slide frame can be observed";
+const TIMER_TRANSITION_TARGET = 32;
+const TIMER_PROBE_MAX_READS = 4_000_000;
+const TIMER_PROBE_MAX_WALL_MS = 500;
+const KERNEL_TARGET_TIMER_QUANTA = 32;
+const KERNEL_MAX_REPEAT_COUNT = 1_048_576;
+const KERNEL_MAX_BATCH_TARGET_MS = 320;
+const KERNEL_TOTAL_BUDGET_MS = 5_000;
+const MEMCPY_MIB_PER_BASE_INVOCATION = 16;
+const GPU_TARGET_TIMER_QUANTA = 32;
+const GPU_TIMESTAMP_TARGET_MS = 0.25;
+const GPU_MAX_REPEAT_COUNT = 4_096;
+const GPU_MAX_BATCH_TARGET_MS = 640;
+const GPU_KERNEL_TOTAL_BUDGET_MS = 15_000;
+const GPU_STORAGE_MIB_PER_BASE_INVOCATION = 16;
+const RENDER_INIT_DEADLINE_MS = 8_000;
+const RENDER_PRESENT_WARMUPS = 3;
+const RENDER_PRESENT_SAMPLES = 15;
+const WASM_LOAD_DEADLINE_MS = 8_000;
+const SERVER_LOOKUP_DEADLINE_MS = 8_000;
+const SUBMISSION_DEADLINE_MS = 15_000;
+const TIMER_CAVEAT = 'Browser timer precision, privacy rounding, page visibility, thermal state, background work, and scheduler decisions bound the meaning of every duration; values below the observed performance.now() resolution are not distinguishable, and exact multiples of that quantum are bucketed observations rather than exact durations.';
+const GPU_UNAVAILABLE = 'ember-engine v1 exposes Renderer only through a winit-owned surface event loop; Renderer::new panics on adapter or device failure and exposes no fallible offscreen timing or adapter-info seam, so this optional stage cannot run without risking the rest of the suite.';
+const STAGES = [
+  ['stage.environment.v1', 'environment facts', 2_000],
+  ['stage.wasm-capabilities.v1', 'wasm capability probes', 2_000],
+  ['stage.cpu.v1', 'CPU kernels', 100_000],
+  ['stage.gpu-compute.v1', 'GPU compute', 120_000],
+  ['stage.float-behavior.v1', 'float behavior', 5_000],
+  ['stage.timing.v1', 'display + jank timing', 15_000],
+  ['stage.gpu-render-bar.v1', 'GPU render window', 12_000],
+  ['stage.gpu.v1', 'engine GPU calibration', 3_000],
+  ['stage.julibrot-slide.v1', 'Julibrot fast-slide', JULIBROT_STAGE_DEADLINE_MS],
+] as const;
+const GPU_KERNEL_FALLBACK = [
+  { kernel_id: 'gpu.compute-rank4-soa.n256.v1', workload: 'WebGPU f32 SoA 4xN projection; N=256; 64 dispatches per base invocation; same shape and batch count as cpu.rank4-soa.n256.v2 but different precision and execution substrate', unit: 'ms' },
+  { kernel_id: 'gpu.compute-rank4-soa.n1024.v1', workload: 'WebGPU f32 SoA 4xN projection; N=1024; 64 dispatches per base invocation; same shape and batch count as cpu.rank4-soa.n1024.v2 but different precision and execution substrate', unit: 'ms' },
+  { kernel_id: 'gpu.storage-copy.4m.v1', workload: 'WebGPU storage-buffer copy at 4194304 bytes; 4 dispatches and 16 MiB copied per base invocation', unit: 'MiB/s' },
+  { kernel_id: 'gpu.dispatch-roundtrip.tiny.v1', workload: '8 sequential one-workgroup submit-to-completion round trips per base invocation; reported samples normalize to one round trip; a timestamp query, when available, separates the first shader dispatch without replacing the wall-clock measurement', unit: 'ms' },
+];
+const DEFAULT_FAER_VERDICT = {
+  version: '0.24.4',
+  compiled: true,
+  configuration: 'default features disabled; std,linalg enabled; Par::Seq; no Rayon',
+  consequence: 'the built client includes manual SoA plus matching faer rank-4, 6x6 LLT, and Spin(4) kernels',
+};
+let runSerial = 0;
+let activeRun: Run | null = null;
+let wasm: DiagnosticWasm | null = null;
+let wasmLoadPromise: Promise<DiagnosticWasm> | null = null;
+let report: DiagnosticReportOutput | null = null;
+let compactReport = '';
+let submissionGeneration = 0;
+let renderGeneration = 0;
+let renderState: RenderState | null = null;
+
+function element<T extends HTMLElement>(selector: string, ctor: { new(): T }): T {
+  const found = document.querySelector(selector);
+  if (!(found instanceof ctor)) throw new Error(`diagnostic page is missing ${selector}`);
+  return found;
+}
+
+const progress = element('#progress', HTMLDivElement);
+const progressLabel = element('#progress-label', HTMLDivElement);
+const guessCard = element('#guess-card', HTMLElement);
+const guessInput = element('#thread-guess', HTMLInputElement);
+const guessButton = element('#guess-and-run', HTMLButtonElement);
+const skipButton = element('#skip-and-run', HTMLButtonElement);
+const guessNote = element('#guess-note', HTMLParagraphElement);
+const julibrotWindow = element('#julibrot-window', HTMLElement);
+let julibrotFrame: HTMLIFrameElement | null = element('#julibrot-frame', HTMLIFrameElement);
+const julibrotWindowStatus = element('#julibrot-window-status', HTMLParagraphElement);
+const guessReveal = element('#guess-reveal', HTMLParagraphElement);
+const telemetry = element('#telemetry', HTMLDivElement);
+const telemetryKernel = element('#telemetry-kernel', HTMLSpanElement);
+const telemetryCount = element('#telemetry-count', HTMLSpanElement);
+const telemetryMedian = element('#telemetry-median', HTMLSpanElement);
+const gpuCanvas = element('#gpu-bar', HTMLCanvasElement);
+const gpuPlaceholder = element('#gpu-placeholder', HTMLDivElement);
+const gpuWindowStatus = element('#gpu-window-status', HTMLSpanElement);
+const verdict = element('#verdict', HTMLElement);
+const downloadButton = element('#download', HTMLButtonElement);
+const submitButton = element('#submit', HTMLButtonElement);
+const runAgainButton = element('#run-again', HTMLButtonElement);
+const actionStatus = element('#action-status', HTMLParagraphElement);
+
+function reason(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error || 'unknown browser failure');
+}
+
+function capSamples(values: number[], cap = RAW_SAMPLE_CAP): number[] {
+  if (values.length <= cap) return values.slice();
+  return Array.from({ length: cap }, (_, index) => values[Math.floor(index * (values.length - 1) / (cap - 1))]!);
+}
+
+function summarize(values: number[]): ReportSummary | null {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  return {
+    sample_count: sorted.length,
+    median,
+    p95: sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)]!,
+    min: sorted[0]!,
+    max: sorted[sorted.length - 1]!,
+  };
+}
+
+function recordVisibility(run: Run | null): void {
+  if (!run || activeRun !== run || !run.running) return;
+  run.hiddenDuringRun ||= document.hidden;
+  run.visibilityObservations.push({ elapsed_ms: performance.now() - run.suiteStarted, state: document.visibilityState });
+  if (run.visibilityObservations.length > RAW_SAMPLE_CAP) run.visibilityObservations.shift();
+}
+
+function showRenderPlaceholder(message: string, bad = false): void {
+  gpuCanvas.hidden = true;
+  gpuPlaceholder.hidden = false;
+  gpuPlaceholder.classList.toggle('bad', bad);
+  gpuPlaceholder.textContent = message;
+  gpuWindowStatus.textContent = bad ? '3D unavailable; DOM progress remains authoritative' : message;
+}
+
+function stopRenderLoop() {
+  if (renderState?.rafId) cancelAnimationFrame(renderState.rafId);
+  if (renderState) renderState.rafId = 0;
+}
+
+function resetRenderWindow(message = 'The 3D bar is waiting for a real progress value.'): void {
+  renderGeneration += 1;
+  stopRenderLoop();
+  renderState = null;
+  if (wasm) wasm.reset_render_bar();
+  showRenderPlaceholder(message);
+}
+
+function failRenderWindow(run: Run, detail: string): void {
+  if (run) run.renderUnavailable = detail;
+  renderGeneration += 1;
+  stopRenderLoop();
+  renderState = null;
+  if (wasm) wasm.reset_render_bar();
+  showRenderPlaceholder(`The 3D bar sat this one out: ${detail}`, true);
+}
+
+function scheduleRenderFrame(run: Run) {
+  const state = renderState;
+  if (!state || state.rafId || state.paused || document.hidden || activeRun !== run || !run.running) return;
+  state.rafId = requestAnimationFrame(() => {
+    state.rafId = 0;
+    if (renderState !== state || state.paused || activeRun !== run || !run.running) return;
+    const distance = state.target - state.displayed;
+    state.displayed = Math.abs(distance) < 0.0005 ? state.target : state.displayed + distance * 0.18;
+    try {
+    if (!wasm) throw new Error('diagnostic wasm is unavailable');
+    state.frames = wasm.render_bar_frame(state.displayed);
+      gpuWindowStatus.textContent = `${(state.target * 100).toFixed(1)}% measured target · ${state.frames} frames presented`;
+      scheduleRenderFrame(run);
+    } catch (error) {
+      failRenderWindow(run, reason(error));
+    }
+  });
+}
+
+function pauseRenderBar(note: string): void {
+  if (!renderState) return;
+  stopRenderLoop();
+  renderState.paused = true;
+  gpuWindowStatus.textContent = `frozen — ${note}`;
+}
+
+function resumeRenderBar(run: Run) {
+  if (!renderState || renderState.runId !== run.id) return;
+  if (run.gpuComputeTimedOut) {
+    gpuWindowStatus.textContent = 'frozen — timed-out GPU compute may still be settling';
+    return;
+  }
+  renderState.paused = false;
+  if (document.hidden) {
+    gpuWindowStatus.textContent = 'hidden — suite continues without waiting for frames';
+    return;
+  }
+  scheduleRenderFrame(run);
+}
+
+function setRealProgress(run: Run, stageIndex: number, kernelIndex = 0, kernelCount = 1, sampleCount = 0, sampleTotal = 1): void {
+  if (!renderState || renderState.runId !== run.id || !wasm) return;
+  const target = wasm.bar_progress_fraction(stageIndex, STAGES.length, kernelIndex, kernelCount, sampleCount, sampleTotal);
+  renderState.target = Math.max(0, Math.min(1, target));
+  if (!renderState.paused) scheduleRenderFrame(run);
+}
+
+function finishRenderBar(run: Run) {
+  if (!renderState || renderState.runId !== run.id || run.gpuComputeTimedOut) return;
+  stopRenderLoop();
+  renderState.paused = false;
+  renderState.target = 1;
+  renderState.displayed = 1;
+  try {
+    if (!wasm) throw new Error('diagnostic wasm is unavailable');
+    renderState.frames = wasm.render_bar_frame(1);
+    gpuWindowStatus.textContent = `100.0% measured target · ${renderState.frames} frames presented`;
+  } catch (error) {
+    failRenderWindow(run, reason(error));
+  }
+}
+
+async function initializeRenderWindow(run: Run) {
+  if (!wasm) {
+    failRenderWindow(run, run.wasmFailure || 'the diagnostic wasm client is unavailable');
+    return;
+  }
+  const generation = ++renderGeneration;
+  const pixelRatio = Number.isFinite(devicePixelRatio) ? Math.min(devicePixelRatio, 2) : 1;
+  const cssWidth = Math.max(480, gpuCanvas.parentElement?.clientWidth || 960);
+  gpuCanvas.width = Math.min(1_440, Math.round(cssWidth * pixelRatio));
+  gpuCanvas.height = Math.max(160, Math.round(gpuCanvas.width * 7 / 24));
+  gpuPlaceholder.classList.remove('bad');
+  gpuPlaceholder.textContent = 'Asking WebGPU for a canvas-compatible adapter…';
+  gpuWindowStatus.textContent = 'named renderer warmup; not timed';
+  let deadlineTimer = 0;
+  const initialization = wasm.initialize_render_bar_json(gpuCanvas);
+  initialization.catch(() => {});
+  try {
+  const deadline = new Promise<string>((_, reject) => {
+      deadlineTimer = setTimeout(() => reject(new Error(`3D progress initialization exceeded ${RENDER_INIT_DEADLINE_MS} ms`)), RENDER_INIT_DEADLINE_MS);
+    });
+  const facts = decode(await Promise.race([initialization, deadline]), isRenderFacts, 'render facts');
+    if (generation !== renderGeneration || activeRun !== run || !run.running) {
+      wasm.reset_render_bar();
+      return;
+    }
+    renderState = {
+      runId: run.id,
+      generation,
+      facts,
+      target: 0,
+      displayed: 0,
+      frames: 0,
+      rafId: 0,
+      paused: false,
+    };
+    run.renderFacts = facts;
+    gpuCanvas.hidden = false;
+    gpuPlaceholder.hidden = true;
+    scheduleRenderFrame(run);
+  } catch (error) {
+    if (generation === renderGeneration && activeRun === run && run.running) failRenderWindow(run, reason(error));
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  recordVisibility(activeRun);
+  if (!renderState || !activeRun || !activeRun.running || renderState.paused) return;
+  if (document.hidden) {
+    stopRenderLoop();
+    gpuWindowStatus.textContent = 'hidden — suite continues without waiting for frames';
+  } else {
+    scheduleRenderFrame(activeRun);
+  }
+});
+
+function stageElement(stageId: string): HTMLElement {
+  return element(`[data-stage="${stageId}"]`, HTMLElement);
+}
+
+function showStage(stageId: string, state: 'waiting' | 'active' | 'complete' | 'unavailable', detail: string): void {
+  const row = stageElement(stageId);
+  row.classList.remove('active', 'complete', 'unavailable');
+  if (state !== 'waiting') row.classList.add(state);
+  const mark = row.querySelector('.mark');
+  const stageDetail = row.querySelector('.detail');
+  if (!mark || !stageDetail) throw new Error(`diagnostic stage ${stageId} is incomplete`);
+  mark.textContent = state === 'waiting' ? '○' : state === 'active' ? '◉' : state === 'complete' ? '✓' : '–';
+  stageDetail.textContent = detail;
+}
+
+function tokenActive(run: Run, token: StageToken) {
+  return activeRun === run && run.running && !token.cancelled;
+}
+
+function requireActive(run: Run, token: StageToken) {
+  if (!tokenActive(run, token)) throw new Error(token.cancelReason || 'stage work cancelled after its deadline or run replacement');
+}
+
+function cancelStageToken(token: StageToken, cancelReason: string): void {
+  if (token.cancelled) return;
+  token.cancelled = true;
+  token.cancelReason = cancelReason;
+  for (const listener of token.cancelListeners) listener(cancelReason);
+  token.cancelListeners.clear();
+}
+
+function onStageTokenCancel(token: StageToken, listener: (reason: string) => void): () => void {
+  if (token.cancelled) {
+    listener(token.cancelReason || 'stage cancelled');
+    return () => {};
+  }
+  token.cancelListeners.add(listener);
+  return () => token.cancelListeners.delete(listener);
+}
+
+function stageTokenDelay(token: StageToken, milliseconds: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      resolve();
+    }, milliseconds);
+    const unsubscribe = onStageTokenCancel(token, cancelReason => {
+      clearTimeout(timer);
+      reject(new Error(cancelReason));
+    });
+  });
+}
+
+function timerDelay(milliseconds: number): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, milliseconds));
+}
+
+async function cooperativeYield(run: Run, token: StageToken, force = false) {
+  requireActive(run, token);
+  if (document.hidden && !force) return;
+  await timerDelay(0);
+  requireActive(run, token);
+}
+
+async function runStage(run: Run, stageId: string, name: string, deadlineMs: number, work: (run: Run, token: StageToken) => Promise<void> | void): Promise<void> {
+  if (activeRun !== run || !run.running) return;
+  const started = performance.now();
+  const visibilityAtStart = document.visibilityState;
+  let hiddenDuringStage = document.hidden;
+  const observeStageVisibility = () => { hiddenDuringStage ||= document.hidden; };
+  const stageVisibilityDetail = () => `${visibilityAtStart}→${document.visibilityState}${hiddenDuringStage ? ', hidden for part of the stage' : ''}`;
+  document.addEventListener('visibilitychange', observeStageVisibility);
+  const token: StageToken = { cancelled: false, cancelReason: null, cancelListeners: new Set() };
+  const stageIndex = STAGES.findIndex(stage => stage[0] === stageId);
+  run.currentStageIndex = Math.max(0, stageIndex);
+  recordVisibility(run);
+  setRealProgress(run, run.currentStageIndex);
+  showStage(stageId, 'active', 'measuring…');
+  progressLabel.textContent = `${name}: let’s see…`;
+  const workResult: Promise<StageOutcome> = Promise.resolve()
+    .then(() => work(run, token))
+    .then(() => ({ state: 'complete' as const, unavailableReason: null }))
+    .catch(error => ({ state: 'unavailable', unavailableReason: reason(error) }));
+  let deadlineTimer = 0;
+  const deadlineResult = new Promise<StageOutcome>(resolve => {
+    deadlineTimer = setTimeout(() => {
+      resolve({
+        state: 'unavailable',
+        unavailableReason: `${name} exceeded its ${deadlineMs} ms stage deadline; page visibility over the stage: ${stageVisibilityDetail()}`,
+        timedOut: true,
+      });
+    }, deadlineMs);
+  });
+  let outcome = await Promise.race([workResult, deadlineResult]);
+  clearTimeout(deadlineTimer);
+  document.removeEventListener('visibilitychange', observeStageVisibility);
+  if (outcome.timedOut && outcome.unavailableReason !== null) {
+    cancelStageToken(token, outcome.unavailableReason);
+    if (stageId === 'stage.gpu-compute.v1' && wasm) {
+      run.gpuComputeTimedOut = true;
+      wasm.cancel_gpu_compute();
+    }
+    if (stageId === 'stage.gpu-render-bar.v1') resumeRenderBar(run);
+    if (stageId === 'stage.julibrot-slide.v1') {
+      const stoppedWork = await workResult;
+      if (stoppedWork.state === 'complete') outcome = stoppedWork;
+    }
+  }
+  if (activeRun !== run || !run.running) return;
+  const duration = performance.now() - started;
+  run.stageReports.push({
+    stage_id: stageId,
+    name,
+    status: outcome.state,
+    unavailable_reason: outcome.unavailableReason,
+    duration_ms: duration,
+  });
+  const visibilityDetail = stageVisibilityDetail();
+  showStage(stageId, outcome.state, outcome.state === 'complete' ? `${duration.toFixed(1)} ms · ${visibilityDetail}` : `unavailable · ${outcome.unavailableReason}`);
+  progress.style.width = `${run.stageReports.length / STAGES.length * 100}%`;
+  setRealProgress(run, run.stageReports.length);
+  recordVisibility(run);
+  await timerDelay(24);
+}
+
+function completeKernel(run: Run, token: StageToken, kernelId: string, workload: string, unit: string, warmupRuns: number, samples: number[], notes: string[] = []): void {
+  requireActive(run, token);
+  run.kernels.push({
+    kernel_id: kernelId,
+    workload,
+    unit,
+    warmup_runs: warmupRuns,
+    status: 'complete',
+    unavailable_reason: null,
+    raw_samples: capSamples(samples),
+    summary: summarize(samples),
+    notes,
+  });
+}
+
+function unavailableKernel(run: Run, token: StageToken, kernelId: string, workload: string, unit: string, unavailableReason: string | null, notes: string[] = []): void {
+  requireActive(run, token);
+  run.kernels.push({
+    kernel_id: kernelId,
+    workload,
+    unit,
+    warmup_runs: 0,
+    status: 'unavailable',
+    unavailable_reason: unavailableReason,
+    raw_samples: [],
+    summary: null,
+    notes,
+  });
+}
+
+function timerFacts(run: Run, token: StageToken): ReportEnvironment['timer'] {
+  const positives: number[] = [];
+  let zeroDeltaCount = 0;
+  let monotonicityViolations = 0;
+  let previous = performance.now();
+  let readCount = 0;
+  const wallStarted = Date.now();
+  while (readCount < TIMER_PROBE_MAX_READS && positives.length < TIMER_TRANSITION_TARGET) {
+    const current = performance.now();
+    const delta = current - previous;
+    if (delta > 0) positives.push(delta);
+    else if (delta === 0) zeroDeltaCount += 1;
+    else monotonicityViolations += 1;
+    previous = current;
+    readCount += 1;
+    if (readCount % 4096 === 0 && Date.now() - wallStarted >= TIMER_PROBE_MAX_WALL_MS) break;
+  }
+  const resolution = positives.length ? Math.min(...positives) : null;
+  completeKernel(
+    run,
+    token,
+    'environment.performance-now.v2',
+    'up to 4000000 consecutive performance.now() reads, stopping after 32 positive transitions or 500 ms; positive deltas summarized before raw-sample capping',
+    'ms',
+    0,
+    positives,
+    [TIMER_CAVEAT, `${readCount} reads; ${zeroDeltaCount} equal readings; ${monotonicityViolations} backwards readings`, resolution == null ? 'effective timer quantum was not observed within the bounded probe' : `measured effective timer quantum ${resolution} ms`],
+  );
+  return {
+    resolution_ms: resolution,
+    zero_delta_count: zeroDeltaCount,
+    monotonicity_violations: monotonicityViolations,
+    positive_delta_samples_ms: capSamples(positives),
+    positive_delta_summary: summarize(positives),
+    caveat: TIMER_CAVEAT,
+  };
+}
+
+function timerQuantumNote(run: Run, subject: string): string {
+  const quantum = run.environment?.timer?.resolution_ms;
+  if (typeof quantum !== 'number' || !Number.isFinite(quantum) || quantum <= 0) return `${subject} has no measured effective timer quantum; sub-millisecond interpretation is unavailable.`;
+  return `${subject} uses timestamps quantized to the measured effective performance.now() quantum of ${quantum} ms; equal-looking values and differences below that quantum are not distinguishable.`;
+}
+
+function unresolvableKernelReason(quantum: number, detail: string): string {
+  return `kernel is unresolvable under the measured performance.now() quantum of ${quantum} ms: ${detail}`;
+}
+
+function normalizedKernelSample(spec: CpuSpec, elapsedMs: number, repeatCount: number): number {
+  const perInvocationMs = elapsedMs / repeatCount;
+  if (spec.unit === 'MiB/s') return MEMCPY_MIB_PER_BASE_INVOCATION * 1000 / perInvocationMs;
+  return perInvocationMs;
+}
+
+function featureProbe(kernelId: string, available: boolean, unavailableReason: string | null = null): ReportCapabilities['simd128'] {
+  return { kernel_id: kernelId, available, unavailable_reason: available ? null : unavailableReason };
+}
+
+function validateModule(bytes: number[]): boolean {
+  try {
+    return WebAssembly.validate(new Uint8Array(bytes));
+  } catch (_) {
+    return false;
+  }
+}
+
+function wasmCapabilities(): ReportCapabilities {
+  const simd = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 22, 1, 20, 0, 253, 12, ...new Array(16).fill(0), 11];
+  const bulk = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 12, 1, 1, 10, 14, 1, 12, 0, 65, 0, 65, 0, 65, 0, 252, 8, 0, 0, 11, 11, 3, 1, 1, 0];
+  const simdAvailable = validateModule(simd);
+  const bulkAvailable = validateModule(bulk);
+  let threadsAvailable = false;
+  let threadsReason: string | null = null;
+  if (typeof SharedArrayBuffer === 'undefined') {
+    threadsReason = 'SharedArrayBuffer is not exposed by this browsing context';
+  } else if (!globalThis.crossOriginIsolated) {
+    threadsReason = 'the page is not cross-origin isolated, so shared wasm memory is unavailable';
+  } else {
+    try {
+      new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+      threadsAvailable = true;
+    } catch (error) {
+      threadsReason = `shared WebAssembly.Memory construction failed: ${reason(error)}`;
+    }
+  }
+  return {
+    simd128: featureProbe('capability.wasm-simd128.v1', simdAvailable, 'a module containing v128.const did not validate'),
+    threads: featureProbe('capability.wasm-threads.v1', threadsAvailable, threadsReason),
+    bulk_memory: featureProbe('capability.wasm-bulk-memory.v1', bulkAvailable, 'a module containing memory.init did not validate'),
+  };
+}
+
+function updateTelemetry(kernelId: string, samples: number[], run: Run | null = null, kernelIndex = 0, kernelCount = 1, sampleTotal = 1): void {
+  telemetry.classList.add('visible');
+  telemetryKernel.textContent = kernelId;
+  telemetryCount.textContent = `${samples.length} sample${samples.length === 1 ? '' : 's'}`;
+  const summary = summarize(samples);
+  telemetryMedian.textContent = summary ? `median ${summary.median.toFixed(4)}` : 'median —';
+  if (run) setRealProgress(run, run.currentStageIndex, kernelIndex, kernelCount, samples.length, sampleTotal);
+}
+
+async function measureCpu(run: Run, token: StageToken) {
+  if (!wasm) {
+    unavailableKernel(run, token, 'cpu.wasm-client.v1', 'load the diagnostic wasm client and its fixed kernel inventory', 'ms', run.wasmFailure);
+    throw new Error(run.wasmFailure || 'diagnostic wasm client is unavailable');
+  }
+  const inventory = decode(wasm.kernel_inventory_json(), (value): value is CpuSpec[] => Array.isArray(value) && value.every(isCpuSpec), 'timed-kernel inventory');
+  if (!Array.isArray(inventory) || inventory.length === 0) {
+    throw new Error('diagnostic wasm returned an empty timed-kernel inventory');
+  }
+  const quantum = run.environment?.timer?.resolution_ms;
+  if (typeof quantum !== 'number' || !Number.isFinite(quantum) || quantum <= 0) {
+    const unavailableReason = 'kernel is unresolvable because the bounded timer probe measured no positive performance.now() transition';
+    for (const spec of inventory) unavailableKernel(run, token, spec.kernel_id, spec.workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+    throw new Error(unavailableReason);
+  }
+  const targetElapsedMs = quantum * KERNEL_TARGET_TIMER_QUANTA;
+  const minimumSamplingWallMs = targetElapsedMs * inventory[0]!.sample_runs;
+  if (targetElapsedMs > KERNEL_MAX_BATCH_TARGET_MS) {
+    const unavailableReason = unresolvableKernelReason(quantum, `the ${KERNEL_TARGET_TIMER_QUANTA}-quantum target is ${targetElapsedMs} ms, above the ${KERNEL_MAX_BATCH_TARGET_MS} ms batch-target cap`);
+    for (const spec of inventory) unavailableKernel(run, token, spec.kernel_id, spec.workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+    throw new Error(unavailableReason);
+  }
+  if (minimumSamplingWallMs > KERNEL_TOTAL_BUDGET_MS) {
+    const unavailableReason = unresolvableKernelReason(quantum, `the ${KERNEL_TARGET_TIMER_QUANTA}-quantum target is ${targetElapsedMs} ms and cannot fit the ${KERNEL_TOTAL_BUDGET_MS} ms per-kernel budget`);
+    for (const spec of inventory) unavailableKernel(run, token, spec.kernel_id, spec.workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+    throw new Error(unavailableReason);
+  }
+  for (const [kernelIndex, spec] of inventory.entries()) {
+    requireActive(run, token);
+    const workload = `${spec.workload}; every reported sample normalizes one adaptive repeated batch to one base invocation`;
+    let recorded = false;
+    try {
+      updateTelemetry(spec.kernel_id, [], run, kernelIndex, inventory.length, spec.sample_runs);
+      for (let index = 0; index < spec.warmup_runs; index += 1) {
+        requireActive(run, token);
+        const warmupChecksum = wasm.run_kernel(spec.kernel_id);
+        if (!Number.isFinite(warmupChecksum)) throw new Error(`kernel checksum was non-finite during warmup ${index + 1}`);
+      }
+      const samples: number[] = [];
+      const repeatCounts: number[] = [];
+      const batchElapsedMs: number[] = [];
+      const kernelStarted = performance.now();
+      let repeatCount = 1;
+      let checksum = 0;
+      for (let index = 0; index < spec.sample_runs; index += 1) {
+        requireActive(run, token);
+        while (true) {
+          requireActive(run, token);
+          if (performance.now() - kernelStarted >= KERNEL_TOTAL_BUDGET_MS) {
+            throw new Error(unresolvableKernelReason(quantum, `fewer than ${spec.sample_runs} samples reached ${KERNEL_TARGET_TIMER_QUANTA} quanta within the ${KERNEL_TOTAL_BUDGET_MS} ms per-kernel budget`));
+          }
+          const started = performance.now();
+          checksum = wasm.run_kernel_repeated(spec.kernel_id, repeatCount);
+          const elapsed = performance.now() - started;
+          if (!Number.isFinite(checksum)) throw new Error(`kernel checksum was non-finite after ${repeatCount} adaptive repeats`);
+          if (elapsed >= targetElapsedMs) {
+            const normalized = normalizedKernelSample(spec, elapsed, repeatCount);
+            if (!Number.isFinite(normalized)) throw new Error(unresolvableKernelReason(quantum, `normalization of ${elapsed} ms over ${repeatCount} repeats was non-finite`));
+            samples.push(normalized);
+            repeatCounts.push(repeatCount);
+            batchElapsedMs.push(elapsed);
+            updateTelemetry(spec.kernel_id, samples, run, kernelIndex, inventory.length, spec.sample_runs);
+            break;
+          }
+          if (repeatCount >= KERNEL_MAX_REPEAT_COUNT) {
+            throw new Error(unresolvableKernelReason(quantum, `${KERNEL_MAX_REPEAT_COUNT} repeats spanned only ${elapsed} ms, below the ${targetElapsedMs} ms target`));
+          }
+          const scaled = elapsed > 0 ? Math.ceil(repeatCount * targetElapsedMs / elapsed * 1.125) : repeatCount * 8;
+          repeatCount = Math.min(KERNEL_MAX_REPEAT_COUNT, Math.max(repeatCount + 1, scaled));
+        }
+        await cooperativeYield(run, token);
+      }
+      const normalizationNote = spec.unit === 'MiB/s' ? `${MEMCPY_MIB_PER_BASE_INVOCATION} MiB per base invocation × repeat count ÷ batch seconds; reported samples are bandwidth, not elapsed milliseconds` : 'batch elapsed milliseconds ÷ repeat count';
+      completeKernel(run, token, spec.kernel_id, workload, spec.unit, spec.warmup_runs, samples, [TIMER_CAVEAT, `measured timer quantum ${quantum} ms; batch target ${KERNEL_TARGET_TIMER_QUANTA} quanta (${targetElapsedMs} ms)`, `adaptive repeat counts per recorded sample: ${repeatCounts.join(', ')}`, `batch elapsed milliseconds per recorded sample: ${batchElapsedMs.join(', ')}`, `normalization: ${normalizationNote}`, `opaque checksum ${checksum}`, 'the dedicated WebGPU progress renderer was frozen before the CPU stage and no progress frame was scheduled between warmups or timed samples']);
+      recorded = true;
+    } catch (error) {
+      if (tokenActive(run, token)) {
+        unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, reason(error), [TIMER_CAVEAT]);
+        recorded = true;
+      }
+    }
+    if (!recorded) requireActive(run, token);
+    await cooperativeYield(run, token, true);
+  }
+  telemetry.classList.remove('visible');
+}
+
+function gpuAdapterNotes(facts: GpuFacts): string[] {
+  return [
+    `adapter identity: ${facts.adapter_identity}`,
+    `adapter name: ${facts.name}`,
+    `vendor: ${facts.vendor}`,
+    `architecture: ${facts.architecture}`,
+    `device class: ${facts.device_class}`,
+    `backend: ${facts.backend}`,
+    `timestamp-query: ${facts.timestamp_query}`,
+    `optional features: ${facts.optional_features.length ? facts.optional_features.join(', ') : 'none of timestamp-query, shader-f16, or subgroups exposed'}`,
+    `all wgpu feature flags exposed by the adapter: ${facts.all_exposed_features}`,
+    `limits: max_buffer_size=${facts.max_buffer_size}, max_storage_buffer_binding_size=${facts.max_storage_buffer_binding_size}, max_storage_buffers_per_shader_stage=${facts.max_storage_buffers_per_shader_stage}, max_compute_invocations_per_workgroup=${facts.max_compute_invocations_per_workgroup}, max_compute_workgroup_size_x=${facts.max_compute_workgroup_size_x}, max_compute_workgroups_per_dimension=${facts.max_compute_workgroups_per_dimension}`,
+    'wgpu 24 AdapterInfo does not expose a separate architecture field on the browser WebGPU backend; the report says so instead of guessing from the user agent',
+  ];
+}
+
+function gpuUnavailableInventory(run: Run, token: StageToken, inventory: GpuSpec[], unavailableReason: string): void {
+  unavailableKernel(run, token, 'gpu.adapter-facts.v1', 'compute-only WebGPU Instance → Adapter → Device facts; no surface, window, or renderer', 'facts', unavailableReason);
+  for (const spec of inventory.length ? inventory : GPU_KERNEL_FALLBACK) unavailableKernel(run, token, spec.kernel_id, spec.workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+}
+
+function normalizedGpuSample(spec: GpuSpec, elapsedMs: number, repeatCount: number, dispatchCount: number): number {
+  if (spec.kernel_id === 'gpu.storage-copy.4m.v1') return GPU_STORAGE_MIB_PER_BASE_INVOCATION * repeatCount * 1000 / elapsedMs;
+  if (spec.kernel_id === 'gpu.dispatch-roundtrip.tiny.v1') return elapsedMs / dispatchCount;
+  return elapsedMs / repeatCount;
+}
+
+async function measureGpuCompute(run: Run, token: StageToken) {
+  if (!wasm) {
+    const unavailableReason = run.wasmFailure || 'diagnostic wasm client is unavailable';
+    gpuUnavailableInventory(run, token, [], unavailableReason);
+    throw new Error(unavailableReason);
+  }
+  const inventory = decode(wasm.gpu_compute_inventory_json(), (value): value is GpuSpec[] => Array.isArray(value) && value.every(isGpuSpec), 'WebGPU compute inventory');
+  if (!Array.isArray(inventory) || inventory.length !== 4) throw new Error('diagnostic wasm returned an invalid WebGPU compute inventory');
+  let facts: GpuFacts;
+  try {
+    progressLabel.textContent = 'GPU compute: requesting an adapter and compiling the named warmup…';
+    facts = decode(await wasm.initialize_gpu_compute_json(), isGpuFacts, 'WebGPU adapter facts');
+    requireActive(run, token);
+  } catch (error) {
+    const unavailableReason = `WebGPU compute initialization unavailable: ${reason(error)}`;
+    if (tokenActive(run, token)) gpuUnavailableInventory(run, token, inventory, unavailableReason);
+    throw new Error(unavailableReason);
+  }
+  completeKernel(
+    run,
+    token,
+    'gpu.adapter-facts.v1',
+    'compute-only wgpu 24 Instance → Adapter → Device; high-performance preference, no compatible surface, fixed shader and pipeline creation before timed dispatches',
+    'facts',
+    0,
+    [],
+    gpuAdapterNotes(facts),
+  );
+  const quantum = run.environment?.timer?.resolution_ms;
+  let completeCount = 0;
+  let deviceFailure = null;
+  let firstFailure = null;
+  for (const [kernelIndex, spec] of inventory.entries()) {
+    requireActive(run, token);
+    const isDispatchRoundTrip = spec.kernel_id === 'gpu.dispatch-roundtrip.tiny.v1';
+    const usesTimestamp = facts.timestamp_query && !isDispatchRoundTrip;
+    const needsWallClock = !usesTimestamp;
+    const targetElapsedMs = usesTimestamp ? GPU_TIMESTAMP_TARGET_MS : (quantum ?? 0) * GPU_TARGET_TIMER_QUANTA;
+    const workload = `${spec.workload}; every reported sample normalizes one adaptive repeated batch to ${isDispatchRoundTrip ? 'one submit-to-completion round trip' : 'one base invocation'}`;
+    if (deviceFailure) {
+      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, deviceFailure, [TIMER_CAVEAT]);
+      continue;
+    }
+    if (needsWallClock && (typeof quantum !== 'number' || !Number.isFinite(quantum) || quantum <= 0)) {
+      const unavailableReason = 'GPU queue completion is unresolvable because the bounded timer probe measured no positive performance.now() transition';
+      firstFailure ||= unavailableReason;
+      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+      continue;
+    }
+    if (needsWallClock && targetElapsedMs > GPU_MAX_BATCH_TARGET_MS) {
+      const unavailableReason = unresolvableKernelReason(quantum ?? 0, `the GPU ${GPU_TARGET_TIMER_QUANTA}-quantum target is ${targetElapsedMs} ms, above the ${GPU_MAX_BATCH_TARGET_MS} ms batch-target cap`);
+      firstFailure ||= unavailableReason;
+      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+      continue;
+    }
+    let recorded = false;
+    try {
+      updateTelemetry(spec.kernel_id, [], run, kernelIndex, inventory.length, spec.sample_runs);
+      for (let index = 0; index < spec.warmup_runs; index += 1) {
+        requireActive(run, token);
+        const warmup = decode(await wasm.run_gpu_compute_json(spec.kernel_id, 1), isGpuRunResult, 'WebGPU warmup result');
+        requireActive(run, token);
+        if (!Number.isFinite(warmup.checksum)) throw new Error(`GPU checksum was non-finite during named warmup ${index + 1}`);
+      }
+      const samples: number[] = [];
+      const repeatCounts: number[] = [];
+      const dispatchTimestampProbes: number[] = [];
+      const kernelStarted = Date.now();
+      let repeatCount = 1;
+      let checksum = 0;
+      let dispatchesPerBase = 0;
+      let timingMethod = '';
+      for (let index = 0; index < spec.sample_runs; index += 1) {
+        requireActive(run, token);
+        while (true) {
+          requireActive(run, token);
+          if (Date.now() - kernelStarted >= GPU_KERNEL_TOTAL_BUDGET_MS) throw new Error(`GPU kernel could not collect ${spec.sample_runs} resolved samples within its ${GPU_KERNEL_TOTAL_BUDGET_MS} ms budget`);
+          const measured = decode(await wasm.run_gpu_compute_json(spec.kernel_id, repeatCount), isGpuRunResult, 'WebGPU measured result');
+          requireActive(run, token);
+          checksum = measured.checksum;
+          if (!Number.isFinite(checksum)) throw new Error(`GPU checksum was non-finite after ${repeatCount} adaptive repeats`);
+          const elapsed = usesTimestamp ? measured.gpu_elapsed_ms : measured.queue_elapsed_ms;
+          if (typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed > 0 && elapsed >= targetElapsedMs) {
+            const normalized = normalizedGpuSample(spec, elapsed, repeatCount, measured.dispatch_count);
+            if (!Number.isFinite(normalized) || normalized <= 0) throw new Error(`GPU timing normalization was non-finite or non-positive after ${repeatCount} repeats`);
+            samples.push(normalized);
+            repeatCounts.push(repeatCount);
+            dispatchesPerBase = measured.dispatch_count / repeatCount;
+            timingMethod = measured.timing_method;
+            if (isDispatchRoundTrip && typeof measured.gpu_elapsed_ms === 'number' && Number.isFinite(measured.gpu_elapsed_ms)) dispatchTimestampProbes.push(measured.gpu_elapsed_ms);
+            updateTelemetry(spec.kernel_id, samples, run, kernelIndex, inventory.length, spec.sample_runs);
+            break;
+          }
+          if (repeatCount >= GPU_MAX_REPEAT_COUNT) {
+            const clock = usesTimestamp ? 'GPU timestamp query' : `measured performance.now() quantum of ${quantum} ms`;
+            throw new Error(`GPU kernel remained unresolvable under the ${clock}: ${GPU_MAX_REPEAT_COUNT} repeats spanned ${elapsed} ms, below the ${targetElapsedMs} ms target`);
+          }
+          const scaled = typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed > 0 ? Math.ceil(repeatCount * targetElapsedMs / elapsed * 1.125) : repeatCount * 8;
+          repeatCount = Math.min(GPU_MAX_REPEAT_COUNT, Math.max(repeatCount + 1, scaled));
+        }
+        await cooperativeYield(run, token);
+      }
+      const timingNote = usesTimestamp
+        ? 'primary samples use WebGPU timestamp-query around the compute pass and exclude submit, queue scheduling, completion-fence mapping, and validation readback time'
+        : isDispatchRoundTrip && facts.timestamp_query
+          ? 'primary samples are submit → 4-byte validation-buffer mapAsync completion-fence wall-clock per round trip because dispatch overhead includes queue and scheduling; a timestamp query on the first tiny shader dispatch is recorded separately'
+          : 'primary samples are submit → 4-byte validation-buffer mapAsync completion-fence wall-clock and include queue/scheduling overhead, GPU execution, the fence copy, and promise/mapping scheduling, but exclude the full validation-buffer mapping after completion';
+      const normalizationNote = spec.kernel_id === 'gpu.storage-copy.4m.v1'
+        ? `${GPU_STORAGE_MIB_PER_BASE_INVOCATION} MiB copied per base invocation × repeat count ÷ primary batch seconds`
+        : isDispatchRoundTrip ? 'primary batch milliseconds ÷ actual sequential dispatch count' : 'primary batch milliseconds ÷ repeat count';
+      const timestampProbeSummary = summarize(dispatchTimestampProbes);
+      const timestampProbeNote = timestampProbeSummary ? `timestamp-query probe of the first tiny shader dispatch in each batch: median ${timestampProbeSummary.median} ms, p95 ${timestampProbeSummary.p95} ms over ${timestampProbeSummary.sample_count} probes` : 'timestamp-query probe: unavailable';
+      completeKernel(run, token, spec.kernel_id, workload, spec.unit, spec.warmup_runs, samples, [TIMER_CAVEAT, '3 named untimed warmups precede the 15 timed samples; the first dispatch absorbs lazy pipeline compilation outside timed regions', timingNote, `timing method: ${timingMethod}`, `adaptive repeat counts per recorded sample: ${repeatCounts.join(', ')}`, `dispatches per base invocation: ${dispatchesPerBase}`, ...(isDispatchRoundTrip ? [timestampProbeNote] : []), `normalization: ${normalizationNote}`, `last validated checksum ${checksum}`, '15 observations report median and p95; thermal state and downclocking can move them, so the report claims no stability beyond this run', 'the progress surface uses a separate logical wgpu device that may map to the same physical adapter; its rAF loop was frozen before compute initialization, warmups, and every timed dispatch']);
+      completeCount += 1;
+      recorded = true;
+    } catch (error) {
+      if (tokenActive(run, token)) {
+        let unavailableReason = reason(error);
+        try {
+          const status = decode(wasm.gpu_compute_status_json(), isGpuStatus, 'WebGPU device status');
+          if (!status.available && status.reason) {
+            unavailableReason = `WebGPU device stopped during the run: ${status.reason}`;
+            deviceFailure = unavailableReason;
+          }
+        } catch (_) {
+          unavailableReason = `${unavailableReason}; WebGPU device status could not be decoded`;
+        }
+        firstFailure ||= unavailableReason;
+        unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
+        recorded = true;
+      }
+    }
+    if (!recorded) requireActive(run, token);
+    await cooperativeYield(run, token, true);
+  }
+  telemetry.classList.remove('visible');
+  if (deviceFailure) throw new Error(`${deviceFailure}; ${completeCount} earlier timed kernel${completeCount === 1 ? '' : 's'} remain in the report`);
+  if (completeCount === 0) throw new Error(`WebGPU adapter facts were recorded, but no timed compute kernel completed: ${firstFailure || 'no kernel supplied a reason'}`);
+}
+
+function measureFloats(run: Run, token: StageToken) {
+  if (!wasm) {
+    run.floatBehavior = {
+      available: false,
+      unavailable_reason: run.wasmFailure,
+      fma_kernel_id: 'float.fma-contraction.v1',
+      fma: null,
+      transcendental_kernel_id: 'float.f32-sin-cos-ulp.v1',
+      transcendentals: [],
+    };
+    unavailableKernel(run, token, 'float.fma-contraction.v1', 'classic f32 a*b+c fused-versus-separated rounding case', 'bits', run.wasmFailure);
+    unavailableKernel(run, token, 'float.f32-sin-cos-ulp.v1', '11 exact f32 inputs against baked double-precision sine and cosine references', 'ULP', run.wasmFailure);
+    throw new Error(run.wasmFailure || 'diagnostic wasm client is unavailable');
+  }
+  const measured = decode(wasm.float_probe_json(), isFloatProbe, 'floating-point probe');
+  run.floatBehavior = {
+    available: true,
+    unavailable_reason: null,
+    fma_kernel_id: 'float.fma-contraction.v1',
+    fma: measured.fma,
+    transcendental_kernel_id: 'float.f32-sin-cos-ulp.v1',
+    transcendentals: measured.transcendentals,
+  };
+  completeKernel(
+    run,
+    token,
+    'float.fma-contraction.v1',
+    'f32 inputs 0x3f800001 × 0x3f800001 + 0xbf800002; compare plain, separated, and explicit fused results',
+    'bits',
+    0,
+    [],
+    [`plain 0x${measured.fma.plain_result_bits.toString(16)}`, `separated 0x${measured.fma.separated_result_bits.toString(16)}`, `fused 0x${measured.fma.fused_result_bits.toString(16)}`, `plain contracts to fused: ${measured.fma.contracts_to_fma}`],
+  );
+  const ulps = measured.transcendentals.flatMap((value: ReportFloatBehavior['transcendentals'][number]) => [value.sin_ulp, value.cos_ulp]);
+  completeKernel(
+    run,
+    token,
+    'float.f32-sin-cos-ulp.v1',
+    '11 exact f32 inputs from minimum-normal through ±1000; wasm f32 sin/cos versus baked f64 references rounded to f32',
+    'ULP',
+    0,
+    ulps,
+    ['raw observations alternate sine ULP then cosine ULP in frozen input order'],
+  );
+}
+
+function animationFrame(run: Run, token: StageToken, timeoutMs = 2500): Promise<number> {
+  if (document.hidden) return Promise.reject(new Error('requestAnimationFrame timing is unavailable while the document is hidden'));
+  return new Promise<number>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`requestAnimationFrame produced no frame within ${timeoutMs} ms`)), timeoutMs);
+    requestAnimationFrame(timestamp => {
+      clearTimeout(timer);
+      if (tokenActive(run, token)) resolve(timestamp);
+      else reject(new Error('requestAnimationFrame arrived after its stage was cancelled'));
+    });
+  });
+}
+
+async function measureRafCadence(run: Run, token: StageToken) {
+  const deltas: number[] = [];
+  const first = await animationFrame(run, token);
+  let previous = first;
+  let timestamp = first;
+  while (timestamp - first < 5000) {
+    requireActive(run, token);
+    if (document.hidden) throw new Error('requestAnimationFrame cadence became unavailable when the document was hidden during its five-second window');
+    timestamp = await animationFrame(run, token);
+    deltas.push(timestamp - previous);
+    previous = timestamp;
+  }
+  if (deltas.length < 2) throw new Error('fewer than two rAF intervals arrived during the five-second window');
+  const stats = summarize(deltas);
+  if (!stats) throw new Error('rAF cadence had no resolved intervals');
+  const baseline = stats.median;
+  const missedFrames = deltas.reduce((total, delta) => total + Math.max(0, Math.round(delta / baseline) - 1), 0);
+  completeKernel(
+    run,
+    token,
+    'timing.raf-cadence-5s.v1',
+    'consecutive requestAnimationFrame timestamps over approximately 5 seconds',
+    'ms',
+    0,
+    deltas,
+    [`estimated refresh ${Number.isFinite(1000 / baseline) ? (1000 / baseline).toFixed(2) : 'unavailable'} Hz`, `${missedFrames} estimated missed frames`, `document visibility at completion: ${document.visibilityState}`, timerQuantumNote(run, 'requestAnimationFrame cadence'), 'rAF timestamps remain scheduler observations; coarse timer precision can quantize intervals and the refresh estimate', 'the WebGPU progress renderer remained frozen for this timing stage, so its own rAF loop did not compete for callbacks'],
+  );
+  return { refreshHz: 1000 / baseline, missedFrames };
+}
+
+async function measureJank(run: Run, token: StageToken) {
+  if (!wasm) {
+    unavailableKernel(run, token, 'timing.main-thread-burst-50ms.v1', 'wasm arithmetic chunks repeated until 50 ms of monotonic wall time elapse', 'ms', run.wasmFailure);
+    unavailableKernel(run, token, 'timing.post-burst-frame-gap.v1', 'requestAnimationFrame interval spanning the controlled 50 ms compute burst', 'ms', run.wasmFailure);
+    return;
+  }
+  let beforeFrame: number | null = null;
+  let frameUnavailableReason: string | null = null;
+  try {
+    beforeFrame = await animationFrame(run, token);
+  } catch (error) {
+    frameUnavailableReason = reason(error);
+  }
+  requireActive(run, token);
+  const burstStarted = performance.now();
+  const burstWallStarted = Date.now();
+  let checksum = 0;
+  while (performance.now() - burstStarted < 50 && Date.now() - burstWallStarted < 1_000) checksum += wasm.run_jank_chunk();
+  const burstDuration = performance.now() - burstStarted;
+  if (!Number.isFinite(checksum)) throw new Error('controlled-burst checksum was non-finite');
+  if (!Number.isFinite(burstDuration) || burstDuration <= 0) {
+    throw new Error(`controlled burst was unresolvable under the measured performance.now() quantum of ${run.environment?.timer?.resolution_ms ?? 'unknown'} ms`);
+  }
+  completeKernel(
+    run,
+    token,
+    'timing.main-thread-burst-50ms.v1',
+    'repeated fixed wasm arithmetic chunks until performance.now() reaches a 50 ms deadline',
+    'ms',
+    0,
+    [burstDuration],
+    [`opaque checksum ${checksum}`, TIMER_CAVEAT, timerQuantumNote(run, 'the 50 ms burst deadline and duration'), 'the actual compute burst may overshoot the displayed 50 ms by roughly one timer quantum plus one arithmetic chunk; quantized values such as 50 ms are bounds, not exact sub-quantum timings', 'the WebGPU progress renderer remained frozen for the controlled burst and its surrounding frame observations'],
+  );
+  if (beforeFrame == null || document.hidden) {
+    unavailableKernel(run, token, 'timing.post-burst-frame-gap.v1', 'requestAnimationFrame interval spanning the controlled 50 ms compute burst', 'ms', frameUnavailableReason || 'requestAnimationFrame timing became unavailable because the document was hidden', [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst')]);
+    return;
+  }
+  try {
+    const afterFrame = await animationFrame(run, token);
+    completeKernel(
+      run,
+      token,
+      'timing.post-burst-frame-gap.v1',
+      'requestAnimationFrame timestamp gap spanning the controlled 50 ms compute burst',
+      'ms',
+      0,
+      [afterFrame - beforeFrame],
+      [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst'), 'a coarse timer can quantize the observed frame gap; the report does not claim precision below its measured quantum', 'the WebGPU progress renderer remained frozen across this frame gap'],
+    );
+  } catch (error) {
+    unavailableKernel(run, token, 'timing.post-burst-frame-gap.v1', 'requestAnimationFrame interval spanning the controlled 50 ms compute burst', 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst')]);
+  }
+}
+
+async function measureTiming(run: Run, token: StageToken) {
+  let rafComplete = false;
+  try {
+    await measureRafCadence(run, token);
+    rafComplete = true;
+  } catch (error) {
+    if (tokenActive(run, token)) unavailableKernel(run, token, 'timing.raf-cadence-5s.v1', 'consecutive requestAnimationFrame timestamps over approximately 5 seconds', 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'requestAnimationFrame cadence')]);
+  }
+  requireActive(run, token);
+  await measureJank(run, token);
+  if (!rafComplete && !run.kernels.some(kernel => kernel.kernel_id === 'timing.main-thread-burst-50ms.v1' && kernel.status === 'complete')) {
+    throw new Error('both display cadence and the controlled main-thread burst were unavailable');
+  }
+}
+
+async function presentedFrameTimestamp(run: Run, token: StageToken) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const timestamp = await animationFrame(run, token);
+    requireActive(run, token);
+    if (!renderState || renderState.runId !== run.id) throw new Error(run.renderUnavailable || 'the 3D progress renderer stopped before presentation');
+    const before = renderState.frames;
+    renderState.displayed = renderState.target;
+    if (!wasm) throw new Error('diagnostic wasm is unavailable');
+    renderState.frames = wasm.render_bar_frame(renderState.displayed);
+    if (renderState.frames > before) return timestamp;
+  }
+  throw new Error('the progress surface skipped eight consecutive acquisition attempts, so visible frame cadence was not measurable');
+}
+
+async function measureRenderPresent(run: Run, token: StageToken) {
+  const workload = '3 untimed visible canvas warmups, then 15 consecutive requestAnimationFrame timestamp intervals whose callbacks each submit and present the fixed 3D progress scene';
+  if (run.gpuComputeTimedOut) {
+    const unavailableReason = 'render cadence was skipped because the earlier WebGPU compute watchdog expired and its device work could still contend for the physical adapter';
+    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
+    throw new Error(unavailableReason);
+  }
+  if (document.hidden) {
+    const unavailableReason = 'render cadence is unavailable because the document is hidden and requestAnimationFrame is suspended or throttled';
+    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
+    throw new Error(unavailableReason);
+  }
+  if (!renderState || renderState.runId !== run.id) {
+    const unavailableReason = run.renderUnavailable || 'the browser did not initialize the surface-backed WebGPU progress renderer';
+    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
+    throw new Error(unavailableReason);
+  }
+  pauseRenderBar('measuring its own visible present cadence');
+  const framesBefore = renderState.frames;
+  try {
+    updateTelemetry('gpu.render-present.v1', [], run, 0, 1, RENDER_PRESENT_SAMPLES);
+    for (let index = 0; index < RENDER_PRESENT_WARMUPS; index += 1) await presentedFrameTimestamp(run, token);
+    let previous = await presentedFrameTimestamp(run, token);
+    const samples: number[] = [];
+    for (let index = 0; index < RENDER_PRESENT_SAMPLES; index += 1) {
+      const timestamp = await presentedFrameTimestamp(run, token);
+      const delta = timestamp - previous;
+      if (!Number.isFinite(delta) || delta <= 0) {
+        throw new Error(`canvas cadence was unresolvable under the measured performance.now() quantum of ${run.environment?.timer?.resolution_ms ?? 'unknown'} ms`);
+      }
+      samples.push(delta);
+      previous = timestamp;
+      updateTelemetry('gpu.render-present.v1', samples, run, 0, 1, RENDER_PRESENT_SAMPLES);
+    }
+    const presented = renderState.frames - framesBefore;
+    completeKernel(run, token, 'gpu.render-present.v1', workload, 'ms', RENDER_PRESENT_WARMUPS, samples, [
+      TIMER_CAVEAT,
+      timerQuantumNote(run, 'canvas presentation cadence'),
+      `frames presented during kernel: ${presented}`,
+      `render adapter identity: ${renderState.facts.adapter_identity}`,
+      `surface format: ${renderState.facts.surface_format}; drawing buffer ${renderState.facts.width}x${renderState.facts.height}`,
+      `device policy: ${renderState.facts.device_policy}`,
+      'present cadence includes requestAnimationFrame scheduling, compositor/vsync pacing, surface acquisition, queue submission, and the browser presentation path; it is a display-path fact, not shader execution time',
+      'the surface renderer owns a separate logical wgpu device from compute; the compute stage had completed before this visible-only measurement began',
+      `document visibility at completion: ${document.visibilityState}`,
+    ]);
+  } catch (error) {
+    if (tokenActive(run, token) && !run.kernels.some(kernel => kernel.kernel_id === 'gpu.render-present.v1')) {
+      unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'canvas presentation cadence')]);
+    }
+    throw error;
+  } finally {
+    if (tokenActive(run, token)) resumeRenderBar(run);
+  }
+}
+
+async function canonicalServerUrl() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SERVER_LOOKUP_DEADLINE_MS);
+  try {
+    const response = await fetch(new URL(`server.json?ts=${Date.now()}`, ROOT), { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) throw new Error(`server configuration returned HTTP ${response.status}`);
+    const configuration: unknown = await response.json();
+    if (!configuration || typeof configuration !== 'object') throw new Error('server configuration is not an object');
+    const hostBook = configuration as HostBook & { canonical_ws?: unknown };
+    const configured = String(hostBook.canonical_ws || hostBook.ws || '').trim();
+    if (!configured) throw new Error('no canonical Ember WebSocket URL is published');
+    const url = new URL(configured, location.href);
+    url.searchParams.delete('legacy_game');
+    return url.toString();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw new Error(`server configuration lookup exceeded ${SERVER_LOOKUP_DEADLINE_MS} ms`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseJulibrotFact(text: string): unknown {
+  if (text === 'unavailable') return null;
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  if (/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return Number(text);
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+function isJulibrotScenario(value: unknown): value is JulibrotScenario {
+  if (!value || typeof value !== 'object') return false;
+  return typeof Reflect.get(value, 'scenario_id') === 'string'
+    && typeof Reflect.get(value, 'name') === 'string'
+    && typeof Reflect.get(value, 'baseline_row') === 'string'
+    && typeof Reflect.get(value, 'step_count') === 'number'
+    && typeof Reflect.get(value, 'interval_ms') === 'number';
+}
+
+function readJulibrotFacts(document: Document): JulibrotFacts | null {
+  const grid = document.querySelector('#facts-grid');
+  if (!grid) return null;
+  const facts: Record<string, unknown> = {};
+  for (const term of grid.querySelectorAll('dt')) {
+    const detail = term.nextElementSibling;
+    if (detail?.tagName === 'DD') facts[term.textContent ?? ''] = parseJulibrotFact(detail.textContent ?? '');
+  }
+  if (!Object.keys(facts).length) return null;
+  return {
+    refinement_level: typeof facts['refinement_level'] === 'string' ? facts['refinement_level'] : null,
+    completed_scene_id: typeof facts['completed_scene_id'] === 'number' ? facts['completed_scene_id'] : null,
+    refinement_pending: typeof facts['refinement_pending'] === 'boolean' ? facts['refinement_pending'] : undefined,
+    scene_update_pending: typeof facts['scene_update_pending'] === 'boolean' ? facts['scene_update_pending'] : undefined,
+    loop_stopped_reason: typeof facts['loop_stopped_reason'] === 'string' ? facts['loop_stopped_reason'] : null,
+    level_timings: Array.isArray(facts['level_timings']) ? facts['level_timings'] as JulibrotTiming[] : null,
+    frames_from_raf: typeof facts['frames_from_raf'] === 'number' ? facts['frames_from_raf'] : undefined,
+    frames_from_fallback: typeof facts['frames_from_fallback'] === 'number' ? facts['frames_from_fallback'] : undefined,
+    frame_schedules: typeof facts['frame_schedules'] === 'number' ? facts['frame_schedules'] : undefined,
+    warp_kind: typeof facts['warp_kind'] === 'string' ? facts['warp_kind'] : undefined,
+    surface_uncovered_fraction: typeof facts['surface_uncovered_fraction'] === 'number' ? facts['surface_uncovered_fraction'] : null,
+    sampled_reference_requests: typeof facts['sampled_reference_requests'] === 'number' ? facts['sampled_reference_requests'] : null,
+    delivered_iteration_cap: typeof facts['delivered_iteration_cap'] === 'number' ? facts['delivered_iteration_cap'] : null,
+  };
+}
+
+function ensureJulibrotFrame() {
+  if (julibrotFrame?.isConnected) return julibrotFrame;
+  const frame = document.createElement('iframe');
+  frame.id = 'julibrot-frame';
+  frame.title = 'Julibrot fast-slide measurement laboratory';
+  julibrotWindow.append(frame);
+  julibrotFrame = frame;
+  return frame;
+}
+
+function retireJulibrotFrame() {
+  const retired = julibrotFrame;
+  if (!retired) return { frame_removed: true, content_document_gone: true };
+  retired.src = 'about:blank';
+  retired.remove();
+  julibrotFrame = null;
+  return {
+    frame_removed: !retired.isConnected,
+    content_document_gone: retired.contentDocument === null,
+  };
+}
+
+function julibrotFrameFacts(run: Run, token: StageToken): Promise<JulibrotFacts> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let animationFrame = 0;
+    let deadlineTimer = 0;
+    let unsubscribe = () => {};
+    const finish = (error: unknown, facts: JulibrotFacts | null = null) => {
+      if (settled) return;
+      settled = true;
+      cancelAnimationFrame(animationFrame);
+      clearTimeout(deadlineTimer);
+      unsubscribe();
+      if (error) reject(error);
+      else if (facts) resolve(facts);
+    };
+    animationFrame = requestAnimationFrame(() => {
+      try {
+        requireActive(run, token);
+        const document = julibrotFrame?.contentDocument;
+        const status = document?.querySelector('#status');
+        if (status?.classList.contains('failed')) throw new Error(status.textContent || 'Julibrot lab refused to start');
+        const facts = document ? readJulibrotFacts(document) : null;
+        if (!facts) throw new Error('Julibrot lab has not published its Facts display');
+        finish(null, facts);
+      } catch (error) {
+        finish(error);
+      }
+    });
+    deadlineTimer = setTimeout(() => finish(new Error(`the Julibrot lab produced no animation frame within ${JULIBROT_FACT_FRAME_DEADLINE_MS} ms`)), JULIBROT_FACT_FRAME_DEADLINE_MS);
+    unsubscribe = onStageTokenCancel(token, cancelReason => finish(new Error(cancelReason)));
+  });
+}
+
+function isSettledJulibrotFinal(facts: JulibrotFacts) {
+  return facts.refinement_level === 'Final'
+    && facts.completed_scene_id != null
+    && facts.refinement_pending === false
+    && facts.scene_update_pending === false
+    && !facts.loop_stopped_reason;
+}
+
+async function waitForJulibrotFinal(run: Run, token: StageToken, collector: ReturnType<typeof julibrotCollector> | null = null) {
+  const started = performance.now();
+  while (performance.now() - started < JULIBROT_SETTLE_DEADLINE_MS) {
+    const facts = await julibrotFrameFacts(run, token);
+    if (collector) collector.observe(facts);
+    if (isSettledJulibrotFinal(facts)) return facts;
+  }
+  throw new Error(`Julibrot lab did not publish a settled Final scene within ${JULIBROT_SETTLE_DEADLINE_MS} ms`);
+}
+
+async function loadJulibrotLab(run: Run, token: StageToken) {
+  julibrotWindow.hidden = false;
+  julibrotWindowStatus.textContent = 'loading the same-origin lab…';
+  const frame = ensureJulibrotFrame();
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let deadlineTimer = 0;
+    let unsubscribe = () => {};
+    const finish = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      unsubscribe();
+      frame.removeEventListener('load', loaded);
+      frame.removeEventListener('error', failed);
+      if (error) reject(error);
+      else resolve();
+    };
+    const loaded = () => finish(null);
+    const failed = () => finish(new Error('Julibrot lab frame failed to load'));
+    frame.addEventListener('load', loaded);
+    frame.addEventListener('error', failed);
+    deadlineTimer = setTimeout(() => finish(new Error(`Julibrot lab frame did not load within ${JULIBROT_SETTLE_DEADLINE_MS} ms`)), JULIBROT_SETTLE_DEADLINE_MS);
+    unsubscribe = onStageTokenCancel(token, cancelReason => finish(new Error(cancelReason)));
+    frame.src = JULIBROT_URL.toString();
+  });
+  requireActive(run, token);
+  const started = performance.now();
+  while (performance.now() - started < JULIBROT_SETTLE_DEADLINE_MS) {
+    const document = frame.contentDocument;
+    const status = document?.querySelector('#status');
+    if (status?.classList.contains('failed')) throw new Error(status.textContent || 'Julibrot lab refused to start');
+    const facts = document ? readJulibrotFacts(document) : null;
+    if (facts && document?.querySelector('#o13') && document.querySelector('#height')) {
+      julibrotWindowStatus.textContent = 'waiting for the baseline Final scene…';
+      return { document, facts };
+    }
+    await stageTokenDelay(token, 16);
+    requireActive(run, token);
+  }
+  throw new Error(`Julibrot lab did not expose its controls and Facts display within ${JULIBROT_SETTLE_DEADLINE_MS} ms`);
+}
+
+function snapshotJulibrotStorage(window: Window) {
+  const keys = ['julibrot.view.a', 'julibrot.view.b', 'julibrot.rows'];
+  return keys.map(key => [key, window.localStorage.getItem(key)] as [string, string | null]);
+}
+
+function restoreJulibrotStorage(window: Window, snapshot: [string, string | null][]) {
+  for (const [key, value] of snapshot) {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  }
+}
+
+function setJulibrotControl(document: Document, id: string, value: string | number, eventName = 'input') {
+  const control = document.getElementById(id);
+  if (!control || (control.tagName !== 'INPUT' && control.tagName !== 'SELECT')) throw new Error(`Julibrot control ${id} is unavailable`);
+  const editable = control as HTMLInputElement | HTMLSelectElement;
+  editable.value = String(value);
+  if (!document.defaultView) throw new Error('Julibrot document has no window');
+  editable.dispatchEvent(new document.defaultView.Event(eventName, { bubbles: true }));
+}
+
+function setJulibrotValues(document: Document, values: Record<string, string | number>) {
+  for (const [id, value] of Object.entries(values)) {
+    const control = document.getElementById(id);
+    if (!control || (control.tagName !== 'INPUT' && control.tagName !== 'SELECT')) throw new Error(`Julibrot control ${id} is unavailable`);
+    (control as HTMLInputElement | HTMLSelectElement).value = String(value);
+  }
+}
+
+async function chooseJulibrotRow(run: Run, token: StageToken, document: Document, side: string, name: string) {
+  const select = document.getElementById(`rows-${side}`);
+  if (!select || select.tagName !== 'SELECT') throw new Error(`Julibrot rows-${side} control is unavailable`);
+  const option = [...(select as HTMLSelectElement).options].find(candidate => candidate.textContent === name);
+  if (!option) throw new Error(`Julibrot named row ${name} is unavailable`);
+  setJulibrotControl(document, `rows-${side}`, option.value, 'change');
+  return waitForJulibrotFinal(run, token);
+}
+
+async function establishAuditHeightRow(run: Run, token: StageToken, document: Document, distanceFive: number, deep = false) {
+  setJulibrotValues(document, {
+    o12: 0,
+    o13: -1.3166537201715494,
+    o14: 0,
+    o23: 0,
+    o24: -1.3166537201715494,
+    o34: 0,
+  });
+  setJulibrotControl(document, 'o13', -1.3166537201715494);
+  setJulibrotValues(document, {
+    q12: 0,
+    q13: -0.2541426066233471,
+    q14: 0,
+    q23: 0,
+    q24: -0.2541426066233471,
+    q34: 0,
+    q15: 0,
+    q25: 0,
+    q35: 0,
+    q45: 0,
+  });
+  setJulibrotControl(document, 'q13', -0.2541426066233471);
+  setJulibrotValues(document, { 'camera-yaw': 0.96, 'camera-pitch': Math.PI });
+  setJulibrotControl(document, 'camera-yaw', 0.96);
+  setJulibrotValues(document, { 'distance-five': distanceFive, 'distance-four': distanceFive, height: 0 });
+  setJulibrotControl(document, 'distance-five', distanceFive);
+  setJulibrotControl(document, 'height', 0);
+  setJulibrotValues(document, {
+    'origin-z-re': 0,
+    'origin-z-re-number': 0,
+    'origin-z-im': 0,
+    'origin-z-im-number': 0,
+    'origin-c-re': -0.671,
+    'origin-c-re-number': -0.671,
+    'origin-c-im': 0.131,
+    'origin-c-im-number': 0.131,
+  });
+  setJulibrotControl(document, 'origin-c-re', -0.671, 'change');
+  setJulibrotControl(document, 'scale', deep ? 14 : 3.92);
+  return waitForJulibrotFinal(run, token);
+}
+
+async function establishJulibrotBaseline(run: Run, token: StageToken, document: Document, spec: JulibrotScenario) {
+  julibrotWindowStatus.textContent = `${spec.name}: establishing ${spec.baseline_row}…`;
+  setJulibrotControl(document, 'iteration-cap', 512, 'change');
+  if (spec.baseline_row === 'gentle-d5-8') return establishAuditHeightRow(run, token, document, 8, false);
+  if (spec.baseline_row === 'close-d5-2') return establishAuditHeightRow(run, token, document, 2, false);
+  if (spec.baseline_row === 'deep-scale-14') return establishAuditHeightRow(run, token, document, 8, true);
+  if (spec.baseline_row === 'Mandelbrot relief to Julia relief') {
+    await chooseJulibrotRow(run, token, document, 'a', 'Mandelbrot relief');
+    await chooseJulibrotRow(run, token, document, 'b', 'Julia relief');
+    const loadA = document.getElementById('load-a');
+    if (!loadA || !('click' in loadA) || typeof loadA.click !== 'function') throw new Error('Julibrot control load-a is unavailable');
+    loadA.click();
+    return waitForJulibrotFinal(run, token);
+  }
+  return chooseJulibrotRow(run, token, document, 'a', spec.baseline_row);
+}
+
+function cappedDistinct<T>(values: T[]): T[] {
+  return [...new Set(values)].slice(-JULIBROT_FACT_SAMPLE_CAP);
+}
+
+function cappedNumbers(values: unknown[]): number[] {
+  return values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value)).slice(-JULIBROT_FACT_SAMPLE_CAP);
+}
+
+function roundJulibrot(value: number, decimalPlaces: number) {
+  return Number(value.toFixed(decimalPlaces));
+}
+
+function julibrotNumberSummary(values: number[], decimalPlaces: number) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  return {
+    min: roundJulibrot(sorted[0]!, decimalPlaces),
+    median: roundJulibrot(median, decimalPlaces),
+    max: roundJulibrot(sorted[sorted.length - 1]!, decimalPlaces),
+  };
+}
+
+function julibrotFrameCounters(facts: JulibrotFacts) {
+  const raf = facts.frames_from_raf;
+  const fallback = facts.frames_from_fallback;
+  const schedules = facts.frame_schedules;
+  return typeof raf === 'number' && Number.isInteger(raf)
+    && typeof fallback === 'number' && Number.isInteger(fallback)
+    && typeof schedules === 'number' && Number.isInteger(schedules)
+    ? { raf, fallback, schedules } : null;
+}
+
+function counterAdvance(previous: number, current: number) {
+  return current >= previous ? current - previous : current;
+}
+
+function julibrotTimingOverlap(previous: JulibrotTiming[], current: JulibrotTiming[], identity: (record: JulibrotTiming) => string) {
+  for (let count = Math.min(previous.length, current.length); count > 0; count -= 1) {
+    const previousStart = previous.length - count;
+    if (current.slice(0, count).every((record, index) => identity(record) === identity(previous[previousStart + index]!))) return count;
+  }
+  return 0;
+}
+
+function julibrotTimingTracker(baselineFacts: JulibrotFacts) {
+  let previous = Array.isArray(baselineFacts.level_timings) ? baselineFacts.level_timings : [];
+  let previousIndexes: (number | null)[] = previous.map(() => null);
+  const records: JulibrotTiming[] = [];
+  let overflowed = false;
+  const exactIdentity = (record: JulibrotTiming) => JSON.stringify(record);
+  const stableIdentity = (record: JulibrotTiming) => JSON.stringify([record?.edit ?? null, record?.level ?? null]);
+  return {
+    observe(facts: JulibrotFacts) {
+      const current = Array.isArray(facts.level_timings) ? facts.level_timings : [];
+      if (!current.length) return;
+      let overlap = julibrotTimingOverlap(previous, current, exactIdentity);
+      if (!overlap) overlap = julibrotTimingOverlap(previous, current, stableIdentity);
+      if (previous.length && !overlap) {
+        overflowed = true;
+        previous = current;
+        previousIndexes = current.map(() => null);
+        return;
+      }
+      const currentIndexes: (number | null)[] = [];
+      const previousStart = previous.length - overlap;
+      for (let index = 0; index < overlap; index += 1) {
+        const recordIndex = previousIndexes[previousStart + index];
+        currentIndexes.push(recordIndex ?? null);
+        if (recordIndex != null) records[recordIndex] = current[index]!;
+      }
+      for (let index = overlap; index < current.length; index += 1) {
+        currentIndexes.push(records.length);
+        records.push(current[index]!);
+      }
+      previous = current;
+      previousIndexes = currentIndexes;
+    },
+    finish() {
+      return { records, overflowed };
+    },
+  };
+}
+
+function julibrotTimingFieldSample(records: JulibrotTiming[], field: string, legacyFields: string[] = []) {
+  for (const source of [field, ...legacyFields]) {
+    const values = cappedNumbers(records.map(record => record[source]));
+    if (values.length) return { values, source };
+  }
+  return { values: null, source: null };
+}
+
+function julibrotCollector(spec: JulibrotScenario, baselineFacts: JulibrotFacts) {
+  const frames = { sample_count: 0, observed: 0, frames_from_raf: 0, frames_from_fallback: 0, frame_schedules: 0, clear_only: 0, held: 0 };
+  const uncoveredFractions: number[] = [];
+  const completedSceneIds: number[] = [];
+  const gameSideWallMs: number[] = [];
+  let lastCompleted = baselineFacts.completed_scene_id;
+  let lastReferenceRequests = baselineFacts.sampled_reference_requests !== null && Number.isInteger(baselineFacts.sampled_reference_requests) ? baselineFacts.sampled_reference_requests : null;
+  let referenceRequestsIssued = 0;
+  const timingTracker = julibrotTimingTracker(baselineFacts);
+  let lastFrameCounters = julibrotFrameCounters(baselineFacts);
+  let finalFacts = baselineFacts;
+  return {
+    step(wallMs: number) {
+      gameSideWallMs.push(roundJulibrot(wallMs, 2));
+    },
+    observe(facts: JulibrotFacts) {
+      finalFacts = facts;
+      timingTracker.observe(facts);
+      frames.sample_count += 1;
+      const counters = julibrotFrameCounters(facts);
+      if (!counters || !lastFrameCounters) {
+        lastFrameCounters = counters;
+        return;
+      }
+      if (counters.raf === lastFrameCounters.raf && counters.fallback === lastFrameCounters.fallback && counters.schedules === lastFrameCounters.schedules) return;
+      frames.observed += 1;
+      frames.frames_from_raf += counterAdvance(lastFrameCounters.raf, counters.raf);
+      frames.frames_from_fallback += counterAdvance(lastFrameCounters.fallback, counters.fallback);
+      frames.frame_schedules += counterAdvance(lastFrameCounters.schedules, counters.schedules);
+      lastFrameCounters = counters;
+      if (facts.warp_kind === 'ClearOnly') frames.clear_only += 1;
+      if (facts.warp_kind === 'HoldStale') frames.held += 1;
+      if (facts.surface_uncovered_fraction !== null && Number.isFinite(facts.surface_uncovered_fraction)) {
+        uncoveredFractions.push(facts.surface_uncovered_fraction);
+        if (uncoveredFractions.length > JULIBROT_FACT_SAMPLE_CAP) uncoveredFractions.shift();
+      }
+      if (facts.completed_scene_id !== null && Number.isInteger(facts.completed_scene_id) && facts.completed_scene_id !== lastCompleted) {
+        completedSceneIds.push(facts.completed_scene_id);
+        lastCompleted = facts.completed_scene_id;
+      }
+      if (facts.sampled_reference_requests !== null && Number.isInteger(facts.sampled_reference_requests)) {
+        if (lastReferenceRequests !== null) referenceRequestsIssued += facts.sampled_reference_requests >= lastReferenceRequests ? facts.sampled_reference_requests - lastReferenceRequests : facts.sampled_reference_requests;
+        lastReferenceRequests = facts.sampled_reference_requests;
+      }
+    },
+    finish(scriptedHoldWallMs: number | null = null) {
+      const { records: levelTimings, overflowed: recordsOverflowed } = timingTracker.finish();
+      const wallMeasurements = {
+        worker_generation_us: julibrotTimingFieldSample(levelTimings, 'worker_generation_us', ['worker_reference_us']),
+        credit_wait_us: julibrotTimingFieldSample(levelTimings, 'credit_wait_us'),
+        request_transfer_us: julibrotTimingFieldSample(levelTimings, 'request_transfer_us'),
+        worker_round_trip_callback_observation_us: julibrotTimingFieldSample(levelTimings, 'worker_round_trip_callback_observation_us'),
+        acceptance_us: julibrotTimingFieldSample(levelTimings, 'acceptance_us'),
+        reference_upload_us: julibrotTimingFieldSample(levelTimings, 'reference_upload_us'),
+        scene_callback_observation_us: julibrotTimingFieldSample(levelTimings, 'scene_callback_observation_us', ['scene_us']),
+        warp_callback_observation_us: julibrotTimingFieldSample(levelTimings, 'warp_callback_observation_us', ['warp_us']),
+        dispatch_us: julibrotTimingFieldSample(levelTimings, 'dispatch_us'),
+      };
+      const walls = Object.fromEntries(Object.entries(wallMeasurements).map(([field, measurement]) => [field, measurement.values]));
+      const wallSources = Object.fromEntries(Object.entries(wallMeasurements).map(([field, measurement]) => [field, measurement.source]));
+      const denominator = frames.observed || 1;
+      return {
+        scenario_id: spec.scenario_id,
+        step_count: spec.step_count,
+        interval_ms: spec.interval_ms,
+        sample_window: `last ${JULIBROT_FACT_SAMPLE_CAP} distinct lab turns`,
+        live_iteration_cap: finalFacts.delivered_iteration_cap !== null && Number.isInteger(finalFacts.delivered_iteration_cap) ? finalFacts.delivered_iteration_cap : null,
+        frames: {
+          ...frames,
+          clear_only_fraction: roundJulibrot(frames.clear_only / denominator, 4),
+          held_fraction: roundJulibrot(frames.held / denominator, 4),
+          warp_refused: null,
+          warp_refused_fraction: null,
+          uncovered_fraction: julibrotNumberSummary(uncoveredFractions, 4),
+        },
+        completed_scene_ids: cappedDistinct(completedSceneIds),
+        discarded_scene_ids: null,
+        presented_scene_ids: null,
+        settle_to_paint_ms: null,
+        reference_requests_issued: null,
+        sampled_reference_requests_issued: lastReferenceRequests === null ? null : referenceRequestsIssued,
+        timing_records_observed: levelTimings.length,
+        records_overflowed: recordsOverflowed,
+        walls_us: walls,
+        wall_sources: wallSources,
+        scripted_hold_wall_ms: scriptedHoldWallMs !== null && Number.isFinite(scriptedHoldWallMs) ? roundJulibrot(scriptedHoldWallMs, 2) : null,
+        game_side_wall_ms: gameSideWallMs,
+      };
+    },
+  };
+}
+
+async function observeJulibrotInterval(run: Run, token: StageToken, collector: ReturnType<typeof julibrotCollector>, intervalMs: number) {
+  const started = performance.now();
+  do {
+    collector.observe(await julibrotFrameFacts(run, token));
+  } while (performance.now() - started < intervalMs);
+  return performance.now() - started;
+}
+
+function driveJulibrotStep(document: Document, spec: JulibrotScenario, index: number) {
+  const fraction = spec.step_count === 1 ? 1 : index / (spec.step_count - 1);
+  if (spec.scenario_id === 'object-o13-range') setJulibrotControl(document, 'o13', -Math.PI + 2 * Math.PI * fraction);
+  else if (spec.scenario_id.startsWith('height-')) setJulibrotControl(document, 'height', 4 * (index + 1) / spec.step_count);
+  else if (spec.scenario_id === 'scale-deep-row') setJulibrotControl(document, 'scale', 14 + 4 * fraction);
+  else if (spec.scenario_id === 'rapid-a-to-b-morph') setJulibrotControl(document, 'morph', fraction);
+  else if (spec.scenario_id === 'iteration-cap-mid-view') setJulibrotControl(document, 'iteration-cap', index === 0 ? 512 : 1024, 'change');
+  else if (spec.scenario_id === 'hold-exact-2000ms') setJulibrotControl(document, 'o13', -0.9);
+  else if (spec.scenario_id === 'alternating-two-slider-burst') {
+    const id = index % 2 === 0 ? 'o13' : 'q13';
+    setJulibrotControl(document, id, index % 4 < 2 ? -0.35 : 0.35);
+  } else throw new Error(`Julibrot scenario action ${spec.scenario_id} is unavailable`);
+}
+
+async function runJulibrotScenario(run: Run, token: StageToken, document: Document, spec: JulibrotScenario) {
+  const baselineFacts = await establishJulibrotBaseline(run, token, document, spec);
+  const collector = julibrotCollector(spec, baselineFacts);
+  julibrotWindowStatus.textContent = `${spec.name}: ${spec.step_count} updates at ${spec.interval_ms} ms…`;
+  let scriptedHoldWallMs: number | null = null;
+  for (let index = 0; index < spec.step_count; index += 1) {
+    const started = performance.now();
+    driveJulibrotStep(document, spec, index);
+    const intervalWall = await observeJulibrotInterval(run, token, collector, spec.interval_ms);
+    collector.step(performance.now() - started);
+    if (spec.scenario_id === 'hold-exact-2000ms') scriptedHoldWallMs = intervalWall;
+  }
+  await waitForJulibrotFinal(run, token, collector);
+  return collector.finish(scriptedHoldWallMs);
+}
+
+function julibrotWallSummary(values: number[]) {
+  const summary = summarize(values);
+  if (!summary) return null;
+  return {
+    ...summary,
+    median: roundJulibrot(summary.median, 2),
+    p95: roundJulibrot(summary.p95, 2),
+    min: roundJulibrot(summary.min, 2),
+    max: roundJulibrot(summary.max, 2),
+  };
+}
+
+function encodedBytes(value: unknown) {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+function julibrotReportByteBudget() {
+  const bundledBudget = Number(wasm?.julibrot_report_byte_budget?.());
+  return Number.isInteger(bundledBudget) && bundledBudget > 0 ? Math.max(JULIBROT_REPORT_BYTE_BUDGET_FLOOR, bundledBudget) : JULIBROT_REPORT_BYTE_BUDGET_FLOOR;
+}
+
+function parseJulibrotNote(record: ReportKernel): JulibrotNote | null {
+  try {
+    const parsed: unknown = JSON.parse(record.notes[0] ?? 'null');
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as JulibrotNote : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJulibrotNote(record: ReportKernel, note: JulibrotNote) {
+  record.notes[0] = JSON.stringify(note);
+}
+
+function markKernelTruncation(record: JulibrotKernel, rawSamples = 0, noteDetails = 0) {
+  if (!Object.prototype.hasOwnProperty.call(record, '__reportTruncation')) {
+    Object.defineProperty(record, '__reportTruncation', {
+      configurable: true,
+      enumerable: false,
+      value: { rawSamples: 0, noteDetails: 0 },
+    });
+  }
+  const truncation = record.__reportTruncation;
+  if (!truncation) return;
+  truncation.rawSamples += rawSamples;
+  truncation.noteDetails += noteDetails;
+  const prefix = 'report cap truncation:';
+  const message = `${prefix} dropped ${truncation.rawSamples} raw samples and ${truncation.noteDetails} note-detail values; summary still describes the full measured sample set`;
+  const index = record.notes.findIndex(note => note.startsWith(prefix));
+  if (index < 0) record.notes.push(message);
+  else record.notes[index] = message;
+}
+
+function truncateJulibrotRawSample(records: ReportKernel[]) {
+  const record = records.filter(candidate => candidate.raw_samples.length > 1).sort((left, right) => encodedBytes(right) - encodedBytes(left))[0];
+  if (!record) return false;
+  record.raw_samples.shift();
+  markKernelTruncation(record, 1, 0);
+  return true;
+}
+
+function truncateJulibrotNoteDetail(records: ReportKernel[]) {
+  for (const record of records.slice().sort((left, right) => encodedBytes(right) - encodedBytes(left))) {
+    const note = parseJulibrotNote(record);
+    if (!note) continue;
+    const wallFields = Object.entries(note.walls_us || {}).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]) && entry[1].length > 0).sort((left, right) => right[1].length - left[1].length).map(([field]) => field);
+    for (const field of wallFields) {
+      const samples = note.walls_us?.[field];
+      if (!samples) continue;
+      samples.shift();
+      if (!samples.length && note.walls_us) note.walls_us[field] = null;
+      writeJulibrotNote(record, note);
+      markKernelTruncation(record, 0, 1);
+      return true;
+    }
+    if (Array.isArray(note.completed_scene_ids) && note.completed_scene_ids.length) {
+      note.completed_scene_ids.shift();
+      writeJulibrotNote(record, note);
+      markKernelTruncation(record, 0, 1);
+      return true;
+    }
+    if (note.frames?.uncovered_fraction) {
+      note.frames.uncovered_fraction = null;
+      writeJulibrotNote(record, note);
+      markKernelTruncation(record, 0, 3);
+      return true;
+    }
+    if (note.sampled_reference_requests_issued !== null) {
+      note.sampled_reference_requests_issued = null;
+      writeJulibrotNote(record, note);
+      markKernelTruncation(record, 0, 1);
+      return true;
+    }
+    if (!note.detail_truncated_for_report_cap) {
+      const headline = {
+        scenario_id: note['scenario_id'],
+        live_iteration_cap: note['live_iteration_cap'],
+        sample_window: note['sample_window'],
+        frames: note.frames,
+        scripted_hold_wall_ms: note['scripted_hold_wall_ms'],
+        stage_progress: note.stage_progress,
+        detail_truncated_for_report_cap: true,
+      };
+      writeJulibrotNote(record, headline as JulibrotNote);
+      markKernelTruncation(record, 0, 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+function fitJulibrotRecordsToBudget(records: ReportKernel[], byteBudget: number) {
+  while (encodedBytes(records) > byteBudget && truncateJulibrotRawSample(records)) {}
+  while (encodedBytes(records) > byteBudget && truncateJulibrotNoteDetail(records)) {}
+  return encodedBytes(records);
+}
+
+function setJulibrotStageProgress(records: ReportKernel[], completedScenarios: number, totalScenarios: number, partialReason: string | null = null) {
+  const record = records[records.length - 1];
+  if (!record) return;
+  const note = parseJulibrotNote(record);
+  if (!note) return;
+  note.stage_progress = {
+    completed_scenarios: completedScenarios,
+    total_scenarios: totalScenarios,
+    partial_reason: partialReason,
+  };
+  writeJulibrotNote(record, note);
+}
+
+function julibrotUnavailableRecord(unavailableReason: string): ReportKernel {
+  return {
+    kernel_id: 'julibrot-slide.unavailable.v1',
+    workload: 'load the same-origin Julibrot lab and reach a settled Final scene',
+    unit: 'facts',
+    warmup_runs: 0,
+    status: 'unavailable',
+    unavailable_reason: unavailableReason,
+    raw_samples: [],
+    summary: null,
+    notes: ['the Julibrot refusal is stage unavailability, not a failure of the diagnostic game'],
+  };
+}
+
+async function measureJulibrotSlide(run: Run, token: StageToken) {
+  let storageSnapshot: [string, string | null][] | null = null;
+  let specs: JulibrotScenario[] = [];
+  const records: ReportKernel[] = [];
+  let failure: unknown = null;
+  let retirement = { frame_removed: true, content_document_gone: true };
+  const abortWhenHidden = () => {
+    if (document.hidden) cancelStageToken(token, JULIBROT_HIDDEN_REASON);
+  };
+  document.addEventListener('visibilitychange', abortWhenHidden);
+  abortWhenHidden();
+  try {
+    requireActive(run, token);
+    if (!wasm) throw new Error(run.wasmFailure || 'diagnostic wasm did not provide the fixed Julibrot scenario table');
+    const parsed: unknown = JSON.parse(wasm.julibrot_scenario_inventory_json());
+    if (!Array.isArray(parsed) || parsed.length !== 8 || !parsed.every(isJulibrotScenario)) throw new Error('diagnostic wasm returned an incomplete Julibrot scenario table');
+    specs = parsed;
+    const loaded = await loadJulibrotLab(run, token);
+    if (!julibrotFrame?.contentWindow) throw new Error('Julibrot lab has no content window');
+    storageSnapshot = snapshotJulibrotStorage(julibrotFrame.contentWindow);
+    await waitForJulibrotFinal(run, token);
+    for (const spec of specs) {
+      requireActive(run, token);
+      const observation = await runJulibrotScenario(run, token, loaded.document, spec);
+      const { game_side_wall_ms: gameSideWallMs, ...note } = observation;
+      const noteText = JSON.stringify(note);
+      const record: ReportKernel = {
+        kernel_id: `julibrot-slide.${spec.scenario_id}.v1`,
+        workload: `${spec.name}; baseline ${spec.baseline_row}; steps=${spec.step_count}; interval_ms=${spec.interval_ms}; raw=game-side step wall ms`,
+        unit: 'ms',
+        warmup_runs: 0,
+        status: 'complete',
+        unavailable_reason: null,
+        raw_samples: gameSideWallMs,
+        summary: julibrotWallSummary(gameSideWallMs),
+        notes: [noteText],
+      };
+      records.push(record);
+    }
+  } catch (error) {
+    failure = error;
+  } finally {
+    document.removeEventListener('visibilitychange', abortWhenHidden);
+    if (storageSnapshot) {
+      try {
+        if (julibrotFrame?.contentWindow) restoreJulibrotStorage(julibrotFrame.contentWindow, storageSnapshot);
+      } catch (error) {
+        console.error(`Julibrot storage restoration failed: ${reason(error)}`);
+      }
+    }
+    retirement = retireJulibrotFrame();
+    julibrotWindow.hidden = true;
+  }
+  if (!records.length && failure) {
+    const unavailableReason = reason(failure);
+    run.kernels.push(julibrotUnavailableRecord(unavailableReason));
+    run.julibrotSummary = { available: false, unavailableReason, records: [], retirement };
+    throw failure;
+  }
+  const partialReason = failure ? reason(failure) : null;
+  setJulibrotStageProgress(records, records.length, specs.length, partialReason);
+  fitJulibrotRecordsToBudget(records, julibrotReportByteBudget());
+  run.kernels.push(...records);
+  run.julibrotSummary = { available: true, partialReason, records, retirement };
+  const progress = partialReason ? `${records.length} of ${specs.length} scenarios completed before the stage stopped: ${partialReason}` : 'all fixed Julibrot scenarios completed';
+  julibrotWindowStatus.textContent = retirement.frame_removed && retirement.content_document_gone ? `${progress}; the lab is retired from this run.` : `${progress}; the iframe was removed but browsing-context retirement was not confirmed.`;
+}
+
+function julibrotReportSummary(currentReport: DiagnosticReportOutput) {
+  const stage = currentReport.stages.find(candidate => candidate.stage_id === 'stage.julibrot-slide.v1');
+  if (!stage) return null;
+  if (stage.status === 'unavailable') return { available: false, unavailableReason: stage.unavailable_reason };
+  const records = currentReport.kernels.filter(kernel => kernel.kernel_id.startsWith('julibrot-slide.') && kernel.status === 'complete');
+  let frames = 0;
+  let samples = 0;
+  let rafFrames = 0;
+  let fallbackFrames = 0;
+  let clearOnly = 0;
+  let held = 0;
+  let partialReason = null;
+  let totalScenarios = records.length;
+  for (const record of records) {
+    try {
+      const measured = decode(record.notes[0] ?? 'null', isJulibrotReportNote, 'Julibrot report note');
+      frames += measured.frames.observed;
+      samples += measured.frames.sample_count;
+      rafFrames += measured.frames.frames_from_raf;
+      fallbackFrames += measured.frames.frames_from_fallback;
+      clearOnly += measured.frames.clear_only;
+      held += measured.frames.held;
+      if (measured.stage_progress) {
+        partialReason = measured.stage_progress.partial_reason;
+        totalScenarios = measured.stage_progress.total_scenarios;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return { available: true, scenarios: records.length, totalScenarios, partialReason, frames, samples, rafFrames, fallbackFrames, clearOnly, held };
+}
+
+function fitReportToByteCap(currentReport: DiagnosticReportOutput) {
+  const julibrotRecords = currentReport.kernels.filter(kernel => kernel.kernel_id.startsWith('julibrot-slide.') && kernel.status === 'complete');
+  while (encodedBytes(currentReport) > REPORT_BYTE_CAP && truncateJulibrotRawSample(julibrotRecords)) {}
+  while (encodedBytes(currentReport) > REPORT_BYTE_CAP && truncateJulibrotNoteDetail(julibrotRecords)) {}
+  while (encodedBytes(currentReport) > REPORT_BYTE_CAP) {
+    const candidate = currentReport.kernels
+      .filter(kernel => !kernel.kernel_id.startsWith('julibrot-slide.') && kernel.raw_samples.length)
+      .sort((left, right) => right.raw_samples.length - left.raw_samples.length)[0];
+    if (!candidate) break;
+    candidate.raw_samples.shift();
+    markKernelTruncation(candidate, 1, 0);
+  }
+  while (encodedBytes(currentReport) > REPORT_BYTE_CAP) {
+    const candidates = currentReport.kernels
+      .filter(kernel => !kernel.kernel_id.startsWith('julibrot-slide.'))
+      .flatMap(kernel => kernel.notes
+      .map((note, index) => ({ kernel, note, index }))
+      .filter(candidate => !candidate.note.startsWith('report cap truncation:')))
+      .sort((left, right) => right.note.length - left.note.length);
+    const candidate = candidates[0];
+    if (!candidate) break;
+    candidate.kernel.notes.splice(candidate.index, 1);
+    markKernelTruncation(candidate.kernel, 0, 1);
+  }
+  return encodedBytes(currentReport);
+}
+
+function fallbackPersonality(currentReport: DiagnosticReportOutput) {
+  const timer = currentReport.environment.timer;
+  const quantum = timer.resolution_ms;
+  const observations = [{
+    text: quantum !== null && Number.isFinite(quantum)
+      ? `The smallest observed clock step was ${quantum.toFixed(4)} ms after ${timer.zero_delta_count} equal reads.`
+      : `The bounded clock probe saw ${timer.zero_delta_count} equal reads and no positive timer step.`,
+  }];
+  const threads = currentReport.environment.hardware_concurrency;
+  observations.push({ text: threads == null ? 'The browser did not expose a logical thread count.' : `The browser exposed ${threads} logical threads.` });
+  const complete = currentReport.kernels.filter(kernel => kernel.status === 'complete').length;
+  observations.push({ text: `${complete} kernels completed and ${currentReport.kernels.length - complete} reported unavailable.` });
+  const julibrot = julibrotReportSummary(currentReport);
+  if (julibrot?.available) {
+    const progress = julibrot.partialReason ? `${julibrot.scenarios} of ${julibrot.totalScenarios} fixed scenarios before stopping early: ${julibrot.partialReason}` : `${julibrot.scenarios} fixed scenarios`;
+    observations.push({ text: `The Julibrot slide completed ${progress} across ${julibrot.frames} distinct lab turns from ${julibrot.samples} parent Facts samples: ${julibrot.clearOnly} clear-only and ${julibrot.held} held.` });
+  }
+  else if (julibrot) observations.push({ text: `The Julibrot slide stage was unavailable: ${julibrot.unavailableReason}.` });
+  return {
+    observations,
+    badges: [{
+      id: quantum !== null && Number.isFinite(quantum) && quantum <= 0.1 ? 'timer-truthful' : 'timer-coy',
+      name: quantum !== null && Number.isFinite(quantum) && quantum <= 0.1 ? 'Timer Truthful' : 'Timer Coy',
+      glyph: quantum !== null && Number.isFinite(quantum) && quantum <= 0.1 ? 'dt' : 'dt?',
+      measurement: quantum !== null && Number.isFinite(quantum) ? `smallest observed performance.now() step: ${quantum.toFixed(4)} ms` : `no positive timer step observed; ${timer.zero_delta_count} equal reads`,
+    }],
+  };
+}
+
+function renderVerdict(reportBytes: number, personality: ReturnType<typeof fallbackPersonality>) {
+  if (!report) throw new Error('diagnostic report was not assembled');
+  const completeCount = report.kernels.filter(kernel => kernel.status === 'complete').length;
+  const unavailableCount = report.kernels.length - completeCount;
+  element('#verdict-title', HTMLElement).textContent = 'this is a real browser, with receipts.';
+  element('#verdict-copy', HTMLElement).textContent = `No synthetic compatibility score: ${completeCount} completed measurement kernels, ${unavailableCount} honest unavailable result${unavailableCount === 1 ? '' : 's'}, and the machine’s own readings below.`;
+  const observationList = element('#observations', HTMLElement);
+  observationList.replaceChildren(...personality.observations.map(observation => {
+    const item = document.createElement('li');
+    item.textContent = observation.text;
+    return item;
+  }));
+  const badgeList = element('#badges', HTMLElement);
+  badgeList.replaceChildren(...personality.badges.map(badge => {
+    const card = document.createElement('div');
+    card.className = 'badge';
+    card.dataset['badge'] = badge.id;
+    const mark = document.createElement('span');
+    mark.className = 'badge-mark';
+    mark.textContent = badge.glyph;
+    const words = document.createElement('span');
+    const name = document.createElement('strong');
+    name.textContent = badge.name;
+    const measurement = document.createElement('small');
+    measurement.textContent = badge.measurement;
+    words.append(name, measurement);
+    card.append(mark, words);
+    return card;
+  }));
+  const facts = [
+    [report.capabilities.simd128.available ? 'yes' : 'no', 'wasm SIMD128'],
+    [report.capabilities.threads.available ? 'yes' : 'no', 'shared wasm memory'],
+    [`${(report.total_run_wall_ms / 1000).toFixed(1)} s`, 'suite wall time'],
+    [`${reportBytes.toLocaleString()} B`, 'compact JSON'],
+  ];
+  element('#facts', HTMLElement).replaceChildren(...facts.map(([value, label]) => {
+    const fact = document.createElement('div');
+    fact.className = 'fact';
+    const strong = document.createElement('strong');
+    strong.textContent = value ?? '';
+    const span = document.createElement('span');
+    span.textContent = label ?? '';
+    fact.append(strong, span);
+    return fact;
+  }));
+  const julibrot = julibrotReportSummary(report);
+  const julibrotResult = element('#julibrot-result', HTMLElement);
+  const julibrotFacts = element('#julibrot-facts', HTMLElement);
+  if (!julibrot) {
+    julibrotResult.hidden = true;
+  } else if (!julibrot.available) {
+    julibrotResult.hidden = false;
+    element('#julibrot-result-copy', HTMLElement).textContent = `The lab could not run on this device: ${julibrot.unavailableReason}`;
+    julibrotFacts.replaceChildren();
+  } else {
+    julibrotResult.hidden = false;
+    const progress = julibrot.partialReason ? `${julibrot.scenarios} of ${julibrot.totalScenarios} scenarios completed before the stage stopped: ${julibrot.partialReason}.` : `${julibrot.scenarios} fixed scenarios completed.`;
+    element('#julibrot-result-copy', HTMLElement).textContent = `${progress} Distinct lab turns, not repeated parent samples, carry the clear-only and held counts. Warp refusal is unavailable because the lab publishes no refusal fact.`;
+    julibrotFacts.replaceChildren(...[
+      [julibrot.frames, 'distinct lab turns observed'],
+      [julibrot.samples, 'parent Facts samples'],
+      [`${julibrot.rafFrames}/${julibrot.fallbackFrames}`, 'lab rAF/fallback turns'],
+      [julibrot.clearOnly, 'clear-only lab turns'],
+      [julibrot.held, 'held lab turns'],
+      ['unavailable', 'warp-refused lab turns'],
+    ].map(([value, label]) => {
+      const fact = document.createElement('div');
+      fact.className = 'fact';
+      const strong = document.createElement('strong');
+      strong.textContent = String(value);
+      const span = document.createElement('span');
+      span.textContent = String(label);
+      fact.append(strong, span);
+      return fact;
+    }));
+  }
+  verdict.classList.add('visible');
+}
+
+downloadButton.addEventListener('click', () => {
+  if (!compactReport) return;
+  const blob = new Blob([compactReport], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const stamp = report?.generated_at.replaceAll(':', '-') ?? '';
+  link.href = url;
+  link.download = `what-is-this-report-v1-${stamp}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  actionStatus.className = 'good';
+  actionStatus.textContent = 'Downloaded locally. Nothing was submitted.';
+});
+
+submitButton.addEventListener('click', async () => {
+  if (!compactReport || !wasm || !activeRun || activeRun.running) return;
+  const runId = activeRun.id;
+  const generation = ++submissionGeneration;
+  submitButton.disabled = true;
+  actionStatus.className = '';
+  actionStatus.textContent = 'Looking up the canonical server only after your click…';
+  try {
+    const serverUrl = await canonicalServerUrl();
+    if (!activeRun || activeRun.id !== runId || submissionGeneration !== generation) return;
+    wasm.start_submission(serverUrl, compactReport);
+    const deadline = Date.now() + SUBMISSION_DEADLINE_MS;
+    const poll = () => {
+      if (!activeRun || activeRun.id !== runId || submissionGeneration !== generation) return;
+      if (Date.now() >= deadline) {
+        actionStatus.className = 'bad';
+        actionStatus.textContent = `Submission outcome unknown: no server acknowledgment arrived within ${SUBMISSION_DEADLINE_MS / 1000} seconds. The report may have been sent; Download Report still works.`;
+        submitButton.disabled = false;
+        return;
+      }
+      try {
+        if (!wasm) throw new Error('diagnostic wasm client is unavailable');
+        const status = decode(wasm.poll_submission_json(), isSubmissionStatus, 'submission status');
+        actionStatus.textContent = status.receipt_id ? `${status.detail} Receipt: ${status.receipt_id}` : status.detail;
+        if (status.state === 'accepted') {
+          actionStatus.className = 'good';
+          return;
+        }
+        if (status.state === 'failed') {
+          actionStatus.className = 'bad';
+          actionStatus.textContent = `${status.detail} Download Report still works.`;
+          submitButton.disabled = false;
+          return;
+        }
+      } catch (error) {
+        actionStatus.className = 'bad';
+        actionStatus.textContent = `Submission status failed: ${reason(error)}. Download Report still works.`;
+        submitButton.disabled = false;
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
+  } catch (error) {
+    if (!activeRun || activeRun.id !== runId || submissionGeneration !== generation) return;
+    actionStatus.className = 'bad';
+    actionStatus.textContent = `Nothing was submitted: ${reason(error)}. Download Report still works.`;
+    submitButton.disabled = false;
+  }
+});
+
+async function loadWasm(run: Run) {
+  if (!wasmLoadPromise) {
+    wasmLoadPromise = (async () => {
+      // The diagnostic's own bundle is the first thing a run waits for,
+      // and the page's progress line said nothing about it. The cache key
+      // is no longer hand-bumped either: the loader stamps every URL it
+      // builds from this page's own `?v=`, which the deploy owns.
+      const ember = await emberLoad({
+        game: 'what-is-this',
+        version: 'v1',
+        bundle: './pkg/what_is_this.js',
+        discover: false, // a local diagnostic: there is no host to find
+        onEvent: (event: EventOutput) => { progressLabel.textContent = event.text; },
+      });
+      const module = ember.exports;
+      if (!isDiagnosticWasm(module)) throw new Error('diagnostic wasm exports are incomplete');
+      const fullVersion = String(ember.version || module.package_version());
+      const versionLabel = `Version ${fullVersion.split('.')[0]}`;
+      element('#release-version', HTMLElement).textContent = versionLabel;
+      element('#release-version', HTMLElement).title = `Full version ${fullVersion}`;
+      document.title = `what is this? · ${versionLabel} · Ember`;
+      return module;
+    })();
+  }
+  let timer = 0;
+  try {
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`diagnostic wasm load exceeded ${WASM_LOAD_DEADLINE_MS} ms`)), WASM_LOAD_DEADLINE_MS);
+    });
+    const loaded: DiagnosticWasm = await Promise.race([wasmLoadPromise, timedOut]);
+    if (activeRun !== run || !run.running) return;
+    wasm = loaded;
+    loaded.reset_run_state();
+    run.faerWasm = decode(loaded.faer_wasm_verdict_json(), isFaerWasm, 'faer wasm verdict');
+  } catch (error) {
+    run.wasmFailure = `diagnostic wasm module unavailable: ${reason(error)}`;
+    wasmLoadPromise = null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function revealGuess(run: Run) {
+  const actual = run.environment?.hardware_concurrency;
+  if (actual == null) {
+    guessReveal.textContent = run.guess == null
+      ? 'Guess skipped; the browser also declined to reveal its logical thread count.'
+      : `You guessed ${run.guess}; the browser declined to reveal the answer.`;
+  } else if (run.guess == null) {
+    guessReveal.textContent = `No guess entered. Reveal: the browser reports ${actual} logical threads.`;
+  } else if (run.guess === actual) {
+    guessReveal.textContent = `Exact: you guessed ${run.guess}, and the browser reports ${actual} logical threads.`;
+  } else {
+    guessReveal.textContent = `You guessed ${run.guess}; the browser reports ${actual} logical threads, a miss by ${Math.abs(run.guess - actual)}.`;
+  }
+}
+
+function fallbackEnvironment(run: Run) {
+  return {
+    kernel_id: 'environment.browser-facts.v1',
+    user_agent: 'unavailable: environment stage did not complete',
+    hardware_concurrency: null,
+    device_memory_gib: null,
+    screen: { width: 0, height: 0, device_pixel_ratio: 1 },
+    timer: {
+      resolution_ms: null,
+      zero_delta_count: 0,
+      monotonicity_violations: 0,
+      positive_delta_samples_ms: [],
+      positive_delta_summary: null,
+      caveat: TIMER_CAVEAT,
+    },
+    initial_visibility: run.initialVisibility,
+    final_visibility: document.visibilityState,
+    hidden_during_run: run.hiddenDuringRun,
+    visibility_observations: [],
+  };
+}
+
+function finalizeRun(run: Run, fatalReason: string | null = null) {
+  if (activeRun !== run || !run.running) return;
+  recordVisibility(run);
+  if (fatalReason) {
+    for (const [stageId, name] of STAGES) {
+      if (run.stageReports.some(stage => stage.stage_id === stageId)) continue;
+      run.stageReports.push({
+        stage_id: stageId,
+        name,
+        status: 'unavailable',
+        unavailable_reason: `stage did not start because suite orchestration failed: ${fatalReason}`,
+        duration_ms: 0,
+      });
+      showStage(stageId, 'unavailable', `unavailable · orchestration failure: ${fatalReason}`);
+    }
+  }
+  run.environment ||= fallbackEnvironment(run);
+  if (!run.capabilities) {
+    const unavailableReason = 'wasm capability stage did not complete';
+    run.capabilities = {
+      simd128: featureProbe('capability.wasm-simd128.v1', false, unavailableReason),
+      threads: featureProbe('capability.wasm-threads.v1', false, unavailableReason),
+      bulk_memory: featureProbe('capability.wasm-bulk-memory.v1', false, unavailableReason),
+    };
+  }
+  run.environment.final_visibility = document.visibilityState;
+  run.environment.hidden_during_run = run.hiddenDuringRun;
+  run.environment.visibility_observations = run.visibilityObservations;
+  run.floatBehavior ||= {
+    available: false,
+    unavailable_reason: run.wasmFailure || 'float probe did not complete',
+    fma_kernel_id: 'float.fma-contraction.v1',
+    fma: null,
+    transcendental_kernel_id: 'float.f32-sin-cos-ulp.v1',
+    transcendentals: [],
+  };
+  report = {
+    report_schema_version: 1,
+    generated_at: new Date().toISOString(),
+    total_run_wall_ms: performance.now() - run.suiteStarted,
+    environment: run.environment,
+    capabilities: run.capabilities,
+    float_behavior: run.floatBehavior,
+    faer_wasm: run.faerWasm,
+    stages: run.stageReports,
+    kernels: run.kernels,
+  };
+  const reportBytes = fitReportToByteCap(report);
+  compactReport = JSON.stringify(report);
+  let personality = fallbackPersonality(report);
+  if (wasm) {
+    try {
+      personality = decode(wasm.verdict_json(compactReport), isPersonality, 'verdict personality');
+    } catch (error) {
+      actionStatus.textContent = `The tested verdict mapper declined this report: ${reason(error)}. The measurement-only fallback is shown.`;
+    }
+  }
+  finishRenderBar(run);
+  run.running = false;
+  telemetry.classList.remove('visible');
+  progress.style.width = '100%';
+  progressLabel.style.color = '';
+  progressLabel.textContent = reportBytes <= REPORT_BYTE_CAP ? 'complete — the machine has spoken.' : `complete, but the report is ${reportBytes - REPORT_BYTE_CAP} bytes over the submission cap.`;
+  renderVerdict(reportBytes, personality);
+  downloadButton.disabled = false;
+  submitButton.disabled = !wasm || reportBytes > REPORT_BYTE_CAP;
+  if (!wasm) {
+    actionStatus.className = 'bad';
+    actionStatus.textContent = 'Download works, but submission needs the diagnostic wasm client that this browser could not load.';
+  } else if (reportBytes > REPORT_BYTE_CAP) {
+    actionStatus.className = 'bad';
+    actionStatus.textContent = 'Download works, but submission is disabled because the compact report exceeds the 52 KiB protocol limit.';
+  } else {
+    actionStatus.className = '';
+    actionStatus.textContent = 'Both actions are optional. No server request is made unless you click Submit to Server.';
+  }
+  revealGuess(run);
+}
+
+async function runSuite(run: Run) {
+  let fatalReason = null;
+  try {
+    await loadWasm(run);
+    if (activeRun !== run || !run.running) return;
+    if (JULIBROT_STAGE_ONLY) {
+      await runStage(run, ...STAGES[8], measureJulibrotSlide);
+      return;
+    }
+    await initializeRenderWindow(run);
+    await runStage(run, ...STAGES[0], async (currentRun, token) => {
+      const timer = timerFacts(currentRun, token);
+      const rawMemory = 'deviceMemory' in navigator && typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null;
+      currentRun.environment = {
+        kernel_id: 'environment.browser-facts.v1',
+        user_agent: navigator.userAgent,
+        hardware_concurrency: Number.isInteger(navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : null,
+        device_memory_gib: rawMemory !== null && Number.isFinite(rawMemory) ? rawMemory : null,
+        screen: {
+          width: Math.max(0, Math.round(screen.width)),
+          height: Math.max(0, Math.round(screen.height)),
+          device_pixel_ratio: Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1,
+        },
+        timer,
+        initial_visibility: currentRun.initialVisibility,
+        final_visibility: document.visibilityState,
+        hidden_during_run: currentRun.hiddenDuringRun,
+        visibility_observations: [],
+      };
+      revealGuess(currentRun);
+    });
+    await runStage(run, ...STAGES[1], async (currentRun, token) => {
+      requireActive(currentRun, token);
+      currentRun.capabilities = wasmCapabilities();
+    });
+    pauseRenderBar('CPU and GPU compute measurements have the laboratory');
+    try {
+      await runStage(run, ...STAGES[2], measureCpu);
+      await runStage(run, ...STAGES[3], measureGpuCompute);
+    } finally {
+      resumeRenderBar(run);
+    }
+    await runStage(run, ...STAGES[4], async (currentRun, token) => measureFloats(currentRun, token));
+    pauseRenderBar('display and main-thread timing measurements have the laboratory');
+    try {
+      await runStage(run, ...STAGES[5], measureTiming);
+    } finally {
+      resumeRenderBar(run);
+    }
+    await runStage(run, ...STAGES[6], measureRenderPresent);
+    await runStage(run, ...STAGES[7], async (currentRun, token) => {
+      unavailableKernel(currentRun, token, 'gpu.ember-fixed-scene.v1', 'fixed instanced ember-engine scene rendered offscreen for a multi-second frame-time distribution', 'ms', GPU_UNAVAILABLE);
+      throw new Error(GPU_UNAVAILABLE);
+    });
+    pauseRenderBar('the Julibrot slide measurement has the laboratory');
+    try {
+      await runStage(run, ...STAGES[8], measureJulibrotSlide);
+    } finally {
+      resumeRenderBar(run);
+    }
+  } catch (error) {
+    fatalReason = reason(error);
+  } finally {
+    finalizeRun(run, fatalReason);
+  }
+}
+
+function emergencyVerdict(run: Run, error: unknown) {
+  if (activeRun !== run) return;
+  const failure = reason(error);
+  run.environment ||= fallbackEnvironment(run);
+  run.capabilities ||= {
+    simd128: featureProbe('capability.wasm-simd128.v1', false, failure),
+    threads: featureProbe('capability.wasm-threads.v1', false, failure),
+    bulk_memory: featureProbe('capability.wasm-bulk-memory.v1', false, failure),
+  };
+  run.floatBehavior ||= {
+    available: false,
+    unavailable_reason: failure,
+    fma_kernel_id: 'float.fma-contraction.v1',
+    fma: null,
+    transcendental_kernel_id: 'float.f32-sin-cos-ulp.v1',
+    transcendentals: [],
+  };
+  for (const [stageId, name] of STAGES) {
+    if (run.stageReports.some(stage => stage.stage_id === stageId)) continue;
+    run.stageReports.push({ stage_id: stageId, name, status: 'unavailable', unavailable_reason: `suite recovery path: ${failure}`, duration_ms: 0 });
+    showStage(stageId, 'unavailable', `unavailable · suite recovery path: ${failure}`);
+  }
+  report = {
+    report_schema_version: 1,
+    generated_at: new Date().toISOString(),
+    total_run_wall_ms: performance.now() - run.suiteStarted,
+    environment: run.environment,
+    capabilities: run.capabilities,
+    float_behavior: run.floatBehavior,
+    faer_wasm: run.faerWasm,
+    stages: run.stageReports,
+    kernels: run.kernels,
+  };
+  fitReportToByteCap(report);
+  compactReport = JSON.stringify(report);
+  stopRenderLoop();
+  gpuWindowStatus.textContent = `frozen — suite recovery path: ${failure}`;
+  run.running = false;
+  const reportBytes = new TextEncoder().encode(compactReport).byteLength;
+  progress.style.width = '100%';
+  progressLabel.style.color = 'var(--red)';
+  progressLabel.textContent = `complete through the recovery path: ${failure}`;
+  renderVerdict(reportBytes, fallbackPersonality(report));
+  downloadButton.disabled = false;
+  submitButton.disabled = true;
+  actionStatus.className = 'bad';
+  actionStatus.textContent = 'Download works. Submission is disabled because the suite needed its final recovery path.';
+}
+
+function beginRun(guess: number | null) {
+  submissionGeneration += 1;
+  resetRenderWindow('The 3D bar is clearing the previous machine from its notes.');
+  if (wasm) wasm.reset_run_state();
+  report = null;
+  compactReport = '';
+  const run: Run = {
+    id: ++runSerial,
+    running: true,
+    suiteStarted: performance.now(),
+    initialVisibility: document.visibilityState,
+    hiddenDuringRun: document.hidden,
+    visibilityObservations: [],
+    stageReports: [],
+    kernels: [],
+    environment: null,
+    capabilities: null,
+    floatBehavior: null,
+    faerWasm: { ...DEFAULT_FAER_VERDICT },
+    wasmFailure: null,
+    renderUnavailable: null,
+    renderFacts: null,
+    gpuComputeTimedOut: false,
+    julibrotSummary: null,
+    currentStageIndex: 0,
+    guess,
+  };
+  activeRun = run;
+  recordVisibility(run);
+  guessCard.hidden = true;
+  verdict.classList.remove('visible');
+  element('#julibrot-result', HTMLElement).hidden = true;
+  downloadButton.disabled = true;
+  submitButton.disabled = true;
+  actionStatus.className = '';
+  actionStatus.textContent = '';
+  progressLabel.style.color = '';
+  progressLabel.textContent = 'loading the wasm laboratory…';
+  runSuite(run).catch(error => emergencyVerdict(run, error));
+}
+
+function prepareForGuess() {
+  submissionGeneration += 1;
+  if (activeRun) activeRun.running = false;
+  resetRenderWindow('The 3D bar is waiting to find out whether this browser believes in windows.');
+  julibrotWindow.hidden = true;
+  retireJulibrotFrame();
+  if (wasm) wasm.reset_run_state();
+  activeRun = null;
+  report = null;
+  compactReport = '';
+  guessCard.hidden = false;
+  verdict.classList.remove('visible');
+  element('#julibrot-result', HTMLElement).hidden = true;
+  telemetry.classList.remove('visible');
+  guessReveal.textContent = '';
+  guessInput.value = '';
+  guessNote.textContent = 'The laboratory waits for either choice.';
+  progress.style.width = '0';
+  progressLabel.style.color = '';
+  progressLabel.textContent = 'waiting for your guess, or your dignified refusal…';
+  downloadButton.disabled = true;
+  submitButton.disabled = true;
+  actionStatus.className = '';
+  actionStatus.textContent = '';
+  for (const [stageId] of STAGES) showStage(stageId, 'waiting', 'waiting');
+}
+
+guessButton.addEventListener('click', () => {
+  const guess = Number(guessInput.value);
+  if (!Number.isInteger(guess) || guess < 1 || guess > 1024) {
+    guessNote.textContent = 'Enter one whole number from 1 through 1024, or skip with your dignity intact.';
+    guessInput.focus();
+    return;
+  }
+  beginRun(guess);
+});
+skipButton.addEventListener('click', () => beginRun(null));
+guessInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') guessButton.click();
+});
+runAgainButton.addEventListener('click', prepareForGuess);
+
+if (JULIBROT_STAGE_ONLY) beginRun(null);
+else prepareForGuess();

@@ -5,6 +5,7 @@
 mod julibrot;
 mod kernels;
 
+// Keep the wasm-only module declarations after the shared modules.
 #[cfg(target_arch = "wasm32")]
 mod gpu;
 
@@ -507,10 +508,54 @@ mod tests {
     use ember_game_what_is_this_v1::{
         CapabilityFlags, CapabilityProbe, EnvironmentFacts, FaerWasmVerdict,
         FloatBehaviorFingerprint, FmaProbe, ScreenFacts, StageReport, StageStatus, SummaryStats,
-        TimerFacts, TranscendentalObservation,
+        TimerFacts, TranscendentalObservation, VisibilityObservation,
     };
+    use what_is_this_boundary::report as report_boundary;
 
     use super::*;
+
+    #[test]
+    fn report_boundary_matches_frozen_payload() {
+        use ember_boundary::{View, json_schema};
+
+        let mut complete = sample_report();
+        add_julibrot_stage(&mut complete, StageStatus::Complete, None);
+        let mut unavailable = complete.clone();
+        unavailable.stages[0].status = StageStatus::Unavailable;
+        unavailable.stages[0].unavailable_reason = Some("browser declined".to_string());
+        unavailable.kernels[0].status = KernelStatus::Unavailable;
+        unavailable.kernels[0].unavailable_reason = Some("kernel declined".to_string());
+        unavailable.kernels[0].summary = None;
+        unavailable.float_behavior.available = false;
+        unavailable.float_behavior.unavailable_reason = Some("probe unavailable".to_string());
+        unavailable.float_behavior.fma = None;
+        unavailable.environment.timer.positive_delta_summary = None;
+        unavailable.environment.hardware_concurrency = None;
+        unavailable.environment.device_memory_gib = None;
+        unavailable.environment.timer.resolution_ms = None;
+
+        let schema = json_schema::<report_boundary::DiagnosticReport>(View::Input);
+        let validator = jsonschema::validator_for(&schema).expect("mirror schema compiles");
+        for frozen in [complete, unavailable] {
+            let value = serde_json::to_value(&frozen).expect("frozen report serializes");
+            validator
+                .validate(&value)
+                .expect("frozen report matches mirror schema");
+            let mirrored: report_boundary::DiagnosticReport =
+                serde_json::from_value(value.clone()).expect("mirror accepts frozen report");
+            assert_eq!(
+                serde_json::to_value(mirrored).expect("mirror serializes"),
+                value,
+                "mirror preserves every frozen JSON field and value"
+            );
+            let decoded: DiagnosticReport = serde_json::from_value(value.clone())
+                .expect("frozen type accepts its own serialized report");
+            assert_eq!(
+                serde_json::to_value(decoded).expect("frozen type serializes"),
+                value
+            );
+        }
+    }
 
     fn sample_report() -> DiagnosticReport {
         DiagnosticReport {
@@ -521,7 +566,7 @@ mod tests {
                 kernel_id: "environment.browser-facts.v1".to_string(),
                 user_agent: "test".to_string(),
                 hardware_concurrency: Some(14),
-                device_memory_gib: None,
+                device_memory_gib: Some(8.0),
                 screen: ScreenFacts {
                     width: 1_920,
                     height: 1_080,
@@ -544,7 +589,10 @@ mod tests {
                 initial_visibility: "visible".to_string(),
                 final_visibility: "visible".to_string(),
                 hidden_during_run: false,
-                visibility_observations: Vec::new(),
+                visibility_observations: vec![VisibilityObservation {
+                    elapsed_ms: 12.5,
+                    state: "visible".to_string(),
+                }],
             },
             capabilities: CapabilityFlags {
                 simd128: CapabilityProbe {
@@ -606,7 +654,7 @@ mod tests {
                     min: 4_096.0,
                     max: 4_096.0,
                 }),
-                notes: Vec::new(),
+                notes: vec!["sample note".to_string()],
             }],
         }
     }
@@ -866,16 +914,21 @@ mod tests {
         assert!(page.contains("data-stage=\"stage.julibrot-slide.v1\""));
         assert!(page.contains("id=\"julibrot-result\""));
         assert!(page.contains("The game drove the same-origin Julibrot lab at labs/julibrot/, read the lab's own Facts display, and recorded none of your input."));
-        assert!(page.contains("get('stage') === 'julibrot-slide'"));
-        assert!(page.contains("if (JULIBROT_STAGE_ONLY) beginRun(null)"));
-        assert!(page.contains("new URL('labs/julibrot/', ROOT)"));
-        assert!(page.contains("const JULIBROT_FACT_SAMPLE_CAP = 12"));
-        assert!(page.contains("function julibrotReportByteBudget()"));
-        assert!(page.contains("wasm?.julibrot_report_byte_budget?.()"));
-        assert!(page.contains("raw=game-side step wall ms"));
-        assert!(page.contains("presented_scene_ids: null"));
-        assert!(page.contains("warp_refused: null"));
-        assert!(page.contains("live_iteration_cap"));
-        assert!(!page.contains("facts.presented_scene_id"));
+        assert!(page.contains("import \"./main.js?v=1\""));
+        let script = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/games/what-is-this/v1/main.ts.j2"
+        ));
+        assert!(script.contains("get('stage') === 'julibrot-slide'"));
+        assert!(script.contains("if (JULIBROT_STAGE_ONLY) beginRun(null)"));
+        assert!(script.contains("new URL('labs/julibrot/', ROOT)"));
+        assert!(script.contains("const JULIBROT_FACT_SAMPLE_CAP = 12"));
+        assert!(script.contains("function julibrotReportByteBudget()"));
+        assert!(script.contains("wasm?.julibrot_report_byte_budget?.()"));
+        assert!(script.contains("raw=game-side step wall ms"));
+        assert!(script.contains("presented_scene_ids: null"));
+        assert!(script.contains("warp_refused: null"));
+        assert!(script.contains("live_iteration_cap"));
+        assert!(!script.contains("facts.presented_scene_id"));
     }
 }

@@ -24,6 +24,10 @@ const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
+const WHAT_IS_THIS_MAIN_TEMPLATE: &str =
+    include_str!("../../../web/games/what-is-this/v1/main.ts.j2");
+const WHAT_IS_THIS_MAIN_TEST_TEMPLATE: &str =
+    include_str!("../../../web/games/what-is-this/v1/main.test.mts.j2");
 const ARENA_SETTINGS_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/settings.ts.j2");
 const ARENA_RUMBLE_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/rumble.ts.j2");
 const ARENA_MAIN_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/main.ts.j2");
@@ -96,7 +100,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 40] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 42] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -183,6 +187,40 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 40] = [
             module: "kings-core",
             specifier: "../../../../ts/kings-core.js",
             names: &["C2SOutput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "what-is-this-main",
+        source_path: "web/games/what-is-this/v1/main.ts.j2",
+        output_path: "ts/games/what-is-this/v1/main.ts",
+        source: WHAT_IS_THIS_MAIN_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "what-is-this",
+                specifier: "../../../what-is-this.js",
+                names: &["DiagnosticReportOutput"],
+            },
+            BoundaryImport {
+                module: "ember-loader",
+                specifier: "../../../ember-loader.js",
+                names: &["EventOutput"],
+            },
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ember-boundary.js",
+                names: &["HostBook"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "what-is-this-main-test",
+        source_path: "web/games/what-is-this/v1/main.test.mts.j2",
+        output_path: "node-ts/games/what-is-this/v1/main.test.mts",
+        source: WHAT_IS_THIS_MAIN_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "what-is-this",
+            specifier: "../../../../ts/what-is-this.js",
+            names: &["DiagnosticReportOutput"],
         }],
     },
     BehaviourTemplate {
@@ -957,7 +995,7 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 7] {
+const fn feeds() -> [Feed; 8] {
     [
         Feed {
             module: "arena",
@@ -986,6 +1024,10 @@ const fn feeds() -> [Feed; 7] {
         Feed {
             module: "ember-boundary",
             descriptions: ember_boundary::models::boundary_descriptions(),
+        },
+        Feed {
+            module: "what-is-this",
+            descriptions: what_is_this_boundary::report::descriptions(),
         },
     ]
 }

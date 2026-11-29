@@ -167,6 +167,7 @@ no_inline_pages=(
     "web/games/kings/v1/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/league/v4/index.html|  <script type=\"module\">import './ui.js?v=1';</script>"
     "web/games/arena/v31/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
+    "web/games/what-is-this/v1/index.html|  <script type=\"module\">import \"./main.js?v=1\";</script>"
 )
 for specification in "${no_inline_pages[@]}"; do
     page="${specification%%|*}"
@@ -339,7 +340,7 @@ function scanWasmDeclaration(declaration, importedNames, origin) {
     }
     if (!found) visit(source);
   }
-  function visitNamed(name) {
+  function visitNamed(name, required = false) {
     if (visitedNames.has(name)) return;
     visitedNames.add(name);
     let found = false;
@@ -356,7 +357,10 @@ function scanWasmDeclaration(declaration, importedNames, origin) {
       found = true;
       for (const specifier of starExports) scanExternal(specifier, new Set([name]));
     }
-    if (!found) visit(source);
+    // A selected export must exist in this declaration. A referenced name
+    // absent from it can instead be ambient (for example Promise or a DOM
+    // constructor); TypeScript resolves that name during the compiler gate.
+    if (!found && required) visit(source);
   }
   function visitEntityName(name) {
     if (ts.isIdentifier(name)) {
@@ -447,8 +451,15 @@ function scanWasmDeclaration(declaration, importedNames, origin) {
     }
     ts.forEachChild(node, visit);
   }
+  // Ambient names need no local declaration, but a same-file global or
+  // module augmentation can expose an unsafe type without a top-level name.
+  for (const statement of source.statements) {
+    if (ts.isModuleDeclaration(statement)
+      && ((statement.flags & ts.NodeFlags.GlobalAugmentation) !== 0
+        || ts.isStringLiteral(statement.name))) visit(statement);
+  }
   if (importedNames === null) visit(source);
-  else for (const name of importedNames) visitNamed(name);
+  else for (const name of importedNames) visitNamed(name, true);
 }
 
 function namedImports(node) {
@@ -783,6 +794,16 @@ cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.ts"
 cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.cts"
 cp deploy/tests/fixtures/typescript-wasm-imported.d.ts.j2 "$TMP/ast/wasm/imported.d.ts"
 cp deploy/tests/fixtures/typescript-wasm-bridge.d.ts.j2 "$TMP/ast/wasm/bridge.d.ts"
+cat > "$TMP/ast/wasm/ambient.d.ts" <<'TS'
+export function clean(): Promise<void>;
+export function unrelated(): any;
+TS
+cat > "$TMP/ast/wasm/global-any.d.ts" <<'TS'
+export function clean(): void;
+declare global {
+  interface GlobalUnsafe { value: any }
+}
+TS
 cp deploy/tests/fixtures/typescript-wasm-payload.d.ts.j2 "$TMP/ast/wasm/payload.d.ts"
 cat > "$TMP/ast/wasm/assignment-alias.d.ts" <<'TS'
 import Model = require('./assignment-model.js');
@@ -838,7 +859,7 @@ else
     bad "a non-literal dynamic import in a contextually typed Promise<unknown> position was rejected"
 fi
 
-for fixture in named-clean named-transitive namespace overload variable export-alias inherited \
+for fixture in ambient global-any named-clean named-transitive namespace overload variable export-alias inherited \
     type-alias import-type named-reexport nested-type nested-typeof pick-shadow pick-selected; do
     cp "deploy/tests/fixtures/typescript-wasm-$fixture.ts.j2" \
         "$TMP/ast/typescript-wasm-$fixture.ts"
@@ -886,6 +907,19 @@ if source_ast_gate "$TMP/ast/typescript-wasm-named-clean.ts"; then
     ok "a named wasm import ignores an unreachable AnyKeyword sibling"
 else
     bad "a clean named wasm import beside an AnyKeyword sibling was rejected"
+fi
+if source_ast_gate "$TMP/ast/typescript-wasm-ambient.ts"; then
+    ok "an ambient reference in a selected declaration passes"
+else
+    bad "an ambient reference in a selected declaration was rejected"
+fi
+if source_ast_gate "$TMP/ast/typescript-wasm-global-any.ts" \
+    > "$TMP/typescript-wasm-global-any.log" 2>&1; then
+    bad "a same-file global AnyKeyword was accepted"
+else
+    contains "$(cat "$TMP/typescript-wasm-global-any.log")" \
+        "wasm declaration exposes AnyKeyword" \
+        "a same-file global AnyKeyword is rejected"
 fi
 if source_ast_gate "$TMP/ast/typescript-wasm-named-transitive.ts" \
     > "$TMP/typescript-wasm-named-transitive.log" 2>&1; then
@@ -1056,6 +1090,7 @@ node_suites=(
     target/web-generated/node-js/games/kings/v1/main.test.mjs
     target/web-generated/node-js/games/league/v4/ui.test.mjs
     target/web-generated/node-js/games/arena/v31/main.test.mjs
+    target/web-generated/node-js/games/what-is-this/v1/main.test.mjs
     target/web-generated/node-js/tools/end-game/castle.test.mjs
     target/web-generated/node-js/tools/end-game/dialogue.test.mjs
     target/web-generated/node-js/tools/end-game/guard.test.mjs
@@ -1069,7 +1104,7 @@ for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
 node --experimental-vm-modules --test "${node_suites[@]}"
-ok "all fifteen explicit emitted Node suites pass"
+ok "all sixteen explicit emitted Node suites pass"
 node --experimental-vm-modules tools/v31/settings.test.cjs
 ok "emitted Arena settings and startup regression checks pass"
 

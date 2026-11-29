@@ -234,14 +234,11 @@ if [ "${EMBER_PAGES_PREBUILT:-}" = 1 ]; then
 else
     echo "== building wasm =="
     cargo build --target wasm32-unknown-unknown --release -p arena --lib
-    cargo build --target wasm32-unknown-unknown --release -p what-is-this --lib
     cargo build --target wasm32-unknown-unknown --release -p end-game --lib
     cargo build --target wasm32-unknown-unknown --release -p ember-loader --lib
     cargo build --target wasm32-unknown-unknown --release -p ember-julibrot-app --lib
     wasm-bindgen --target web --out-dir web/pkg \
         "$CARGO_WASM_RELEASE/arena.wasm"
-    wasm-bindgen --target web --out-dir web/pkg \
-        "$CARGO_WASM_RELEASE/what_is_this.wasm"
     wasm-bindgen --target web --out-dir web/pkg \
         "$CARGO_WASM_RELEASE/end_game.wasm"
     wasm-bindgen --target web --out-dir web/pkg \
@@ -261,7 +258,7 @@ stage_pkg_types() {
 }
 
 rm -rf "$PKG_TYPES_DIR"
-stage_pkg_types web/pkg arena what_is_this end_game ember_loader
+stage_pkg_types web/pkg arena end_game ember_loader
 stage_pkg_types web/labs/julibrot/pkg ember_lab_julibrot
 
 echo "== generating and compiling Rust-owned web declarations =="
@@ -272,7 +269,7 @@ if [ "${EMBER_PAGES_PREBUILT:-}" = 1 ]; then
 else
     bash deploy/stage-wasm-types.sh "$SOURCE_SHA"
 fi
-for crate in arena what_is_this end_game ember_loader ember_lab_julibrot; do
+for crate in arena end_game ember_loader ember_lab_julibrot; do
     for destination in \
         "$REPO_DIR/target/web-generated/$SOURCE_SHA/ts/wasm/$crate" \
         "$REPO_DIR/target/web-generated/ts/wasm/$crate"
@@ -305,6 +302,7 @@ EMITTED_WEB_MODULES=(
     games/fire/v2/race.js
     games/fire/v2/garage.js
     games/kings/v1/main.js
+    games/what-is-this/v1/main.js
     games/league/v4/ui.js
     games/end-game/v12/main.js
     games/end-game/v12/dialogue.js
@@ -317,6 +315,7 @@ STAMPED_WEB_MODULES=(
     games/arena/v31/main.js
     games/fire/v2/race.js
     games/kings/v1/main.js
+    games/what-is-this/v1/main.js
     games/league/v4/ui.js
     games/end-game/v12/main.js
 )
@@ -801,6 +800,7 @@ game_live = {
 page_modules = (
     ("games/arena/v31", "main.js"),
     ("games/kings/v1", "main.js"),
+    ("games/what-is-this/v1", "main.js"),
     ("games/league/v4", "ui.js"),
 )
 

@@ -144,7 +144,7 @@ for name in arena.webp swarm.webp emberknight.webp hallow.webp bogmaw.webp tesse
 done
 printf 'stale source bundle\n' > "$REPO/web/$LEAGUE_LIVE/pkg/arena.js"
 printf 'stale source stamp\n' > "$REPO/web/$LEAGUE_LIVE/version.json"
-printf 'what is this v1<script type="module">import { emberLoad } from "../../../loader.js?v=1";</script>\n' > "$REPO/web/games/what-is-this/v1/index.html"
+printf 'what is this v1<script type="module">import "./main.js?v=1";</script>\n' > "$REPO/web/games/what-is-this/v1/index.html"
 for name in index.html main.js quality.js style.css cover.png prologue.mp4 ambience.wav; do
     printf "End Game fixture %s\n" "$name" > "$REPO/web/$END_GAME_LIVE/$name"
 done
@@ -226,7 +226,7 @@ mkdir -p "$SHIM_PUBLISHED"
 tar -xzf "$ARCHIVE" -C "$SHIM_PUBLISHED"
 if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "the archive build attempted a branch push"; else ok "the archive build attempted no branch push"; fi
 ARGV="$(cat "$SHIM_LOG")"
-contains "$ARGV" "cargo [build] [--target] [wasm32-unknown-unknown] [--release] [-p] [what-is-this] [--lib]" "what-is-this is built as a wasm library"
+contains "$ARGV" "cargo [build] [--locked] [--target] [wasm32-unknown-unknown] [--release] [-p] [what-is-this] [--lib]" "what-is-this is built as a wasm library by the type-staging owner"
 contains "$ARGV" "[target/wasm32-unknown-unknown/release/what_is_this.wasm]" "what-is-this uses Cargo's default target directory"
 contains "$ARGV" "cargo [build] [--locked] [--target] [wasm32-unknown-unknown] [--release] [-p] [league] [--lib]" "League is built as a wasm library"
 contains "$ARGV" "release/league.wasm" "League is passed to wasm-bindgen"
@@ -308,7 +308,7 @@ contains "$ARGV" "[-p] [end-game] [--lib]" "End Game is built as an Ember wasm l
 if [ "$END_GAME_LIVE" != games/end-game/v1 ]; then
     if diff -r "$SEED/games/end-game/v1" "$SHIM_PUBLISHED/games/end-game/v1" > "$TMP/end-game-v1.diff"; then ok "frozen End Game v1 remains byte-identical"; else bad "frozen End Game v1 changed"; fi
 fi
-for f in index.html pkg/what_is_this.js pkg/what_is_this_bg.wasm; do
+for f in index.html main.js pkg/what_is_this.js pkg/what_is_this_bg.wasm; do
     if [ -f "$SHIM_PUBLISHED/games/what-is-this/v1/$f" ]; then
         ok "assembled what-is-this $f"
     else
@@ -518,6 +518,23 @@ else
 fi
 contains "$(cat "$REPO/target/web-generated/js/$LEAGUE_LIVE/ui.js")" \
     'loader.js?v=1' "the emitted League module remains stamp-independent"
+WHAT_EXPECTED="$TMP/what-is-this-emitted-expected"
+"$PY" "$REPO/deploy/verify-emitted-modules.py" --write \
+    --emitted-root "$REPO/target/web-generated/js" \
+    --assembled-root "$WHAT_EXPECTED" \
+    --stamp "$STAMP" \
+    --module games/what-is-this/v1/main.js \
+    --stamped games/what-is-this/v1/main.js >/dev/null
+if cmp -s "$WHAT_EXPECTED/games/what-is-this/v1/main.js" \
+        "$SHIM_PUBLISHED/games/what-is-this/v1/main.js"; then
+    ok "the stamped diagnostic module matches its emitted expectation"
+else
+    bad "the diagnostic module differs from its emitted expectation"
+fi
+contains "$(cat "$REPO/target/web-generated/js/games/what-is-this/v1/main.js")" \
+    'loader.js?v=1' "the emitted diagnostic module remains stamp-independent"
+contains "$(cat "$SHIM_PUBLISHED/games/what-is-this/v1/index.html")" \
+    "main.js?v=$STAMP" "the diagnostic bootstrap points to the stamped emitted module"
 for f in pkg/ember_loader.js pkg/ember_loader_bg.wasm; do
     if [ -f "$SHIM_PUBLISHED/$f" ]; then ok "assembled the shared loader $f"; else bad "missing the shared loader $f"; fi
 done

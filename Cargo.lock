@@ -1421,6 +1421,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "what-is-this-boundary",
 ]
 
 [[package]]
@@ -5336,10 +5337,12 @@ version = "1.0.1"
 dependencies = [
  "bytemuck",
  "ember-client-net",
+ "ember-boundary",
  "ember-game-what-is-this-v1",
  "ember-net",
  "faer",
  "js-sys",
+ "jsonschema",
  "serde",
  "serde_json",
  "sha2",
@@ -5347,6 +5350,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "what-is-this-boundary",
+]
+
+[[package]]
+name = "what-is-this-boundary"
+version = "1.0.1"
+dependencies = [
+ "ember-boundary",
+ "serde",
 ]
 
 [[package]]

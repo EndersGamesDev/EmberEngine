@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "832b71341f4dba31e5480d41c8808f31b807acfbd835dbf77414d54027177f74";
+const TEMPLATE_HASH: &str = "424577b5cc89223c3014bddce75ae665b5725ee27bb4c453ed7ed61a4301c652";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -120,6 +120,8 @@ fn every_union_count_is_pinned_to_its_descriptor() {
         ("league-core".into(), "S2C".into(), 11),
         ("ember-loader".into(), "Phase".into(), 7),
         ("ember-loader".into(), "Status".into(), 4),
+        ("what-is-this".into(), "StageStatus".into(), 2),
+        ("what-is-this".into(), "KernelStatus".into(), 2),
     ];
     assert_eq!(ember_webgen::union_variant_counts(), expected);
 }
@@ -184,7 +186,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 92);
+    assert_eq!(manifest.files.len(), 97);
     assert!(
         manifest
             .files
