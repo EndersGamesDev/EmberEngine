@@ -54,6 +54,8 @@ OpenCode read `web/games/league/v4/{ui.js,index.html,ui.css}` at `70d4263f` agai
 - Verification before the push: CI-scope tests (eight core and server crates, `--locked`) green; `wsprobe` example built; league lib tests 51/51; league clippy with tests clean; wasm32 check clean; `visual-v4.cjs --version=v4 --require-ui` five champions × 8 checks; `browser.cjs` with `LEAGUE_GAME_VERSION=v4` clean; native hands-off captures of the second ground pass. After the push: prove-live passed (11 public files byte-identical, 30 frozen files unchanged, real public 1v1 and 3v3 through wsprobe healthy on protocol 2 in 0.58 s and 0.42 s, 14.1 s total); prove-landing passed (CDN bytes of the landing match the source, 4 s); Pages deployment 34126489361 success at 13:19:04Z.
 - Not verified: the whole-workspace `cargo test` (fails to compile `tools/linter` tests under `-D unused`, pre-existing on main and outside CI's scope); real audio playback; the 390 px layout beyond OpenCode's reading.
 
+The command paths in that publication record describe the historical source. Current reproduction renders templates, stages wasm declarations and compiles them as described in `tools/league/README.md`, then runs the emitted files under `target/web-generated/node-js/tools/league/`.
+
 ## Planned release record
 
 Landing route and scope are set by this cycle, and the plan is to publish once V4 visual passes are green and browser captures confirm map readability and UI usability on desktop and 390px widths.
