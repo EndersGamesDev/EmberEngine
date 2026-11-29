@@ -8,7 +8,7 @@ Each independently released game or lab owns a series. Its application, core, se
 
 | Series | Crates | Initial three-grade version |
 |---|---|---|
-| `arena` | `arena`, `arena-core`, `arena-server` | `31.0.0` |
+| `arena` | `arena`, `arena-bridge`, `arena-core`, `arena-server` | `31.0.0` |
 | `fire` | `fire`, `fire-core`, `fire-server` | `1.0.0` |
 | `kings` | `kings`, `kings-core`, `kings-server` | `1.0.0` |
 | `league` | `league`, `league-core`, `league-server` | `2.0.0` |

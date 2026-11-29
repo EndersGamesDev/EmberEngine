@@ -19,6 +19,8 @@ use ember_engine::glam::{Mat3, Quat, Vec2, Vec3};
 use ember_engine::{Camera, EmberGame, Feedback, Frame, InputState, Instance, PadButton, Particle};
 use serde::Deserialize;
 
+pub use arena_bridge::OnlineConfig;
+
 use crate::contact;
 use crate::feel::{self, Climb, Cue, GLOW_BLUE, Mark, Play, Puff, Rod, Shake, Tracer, weapon_feel};
 use crate::grips;
@@ -753,55 +755,29 @@ fn melee_pose(keys: &[MeleeKey], since: f32) -> Option<(Vec3, f32, f32, f32)> {
 /// Mouse-look sensitivity, radians per pixel.
 const LOOK_SENS: f32 = 0.0026;
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct OnlineConfig {
-    pub url: String,
-    /// "create" or "join"
-    pub action: String,
-    pub lobby: String,
-    #[serde(default)]
-    pub password: Option<String>,
-    pub handle: String,
-    /// The level a `create` asks for, by name (`MAP_FREIGHT_YARD` or
-    /// `MAP_TRENCH_CITY`); empty is the server's default. Ignored on a
-    /// `join`, where the lobby already has one.
-    #[serde(default)]
-    pub map: String,
-    /// The `GameMode` a `create` asks for, by name (`GameMode::name`);
-    /// empty is free for all. Ignored on a `join`, like `map`.
-    #[serde(default)]
-    pub mode: String,
-    #[serde(default)]
-    pub loadout: String,
-    #[serde(default)]
-    pub starting_weapon: u8,
-}
-
-impl OnlineConfig {
-    fn opening_msgs(&self) -> Result<Vec<C2S>, String> {
-        let action = match self.action.as_str() {
-            "create" => C2S::CreateLobby {
-                name: self.lobby.clone(),
-                password: self.password.clone().filter(|p| !p.is_empty()),
-                map: self.map.clone(),
-                mode: self.mode.clone(),
-                loadout: self.loadout.clone(),
-                starting_weapon: self.starting_weapon,
-            },
-            "join" => C2S::JoinLobby {
-                name: self.lobby.clone(),
-                password: self.password.clone().filter(|p| !p.is_empty()),
-            },
-            other => return Err(format!("unknown action \"{other}\"")),
-        };
-        Ok(vec![
-            C2S::Hello {
-                proto: PROTO_VERSION,
-                handle: self.handle.clone(),
-            },
-            action,
-        ])
-    }
+fn opening_msgs(config: &OnlineConfig) -> Result<Vec<C2S>, String> {
+    let action = match config.action.as_str() {
+        "create" => C2S::CreateLobby {
+            name: config.lobby.clone(),
+            password: config.password.clone().filter(|p| !p.is_empty()),
+            map: config.map.clone(),
+            mode: config.mode.clone(),
+            loadout: config.loadout.clone(),
+            starting_weapon: config.starting_weapon,
+        },
+        "join" => C2S::JoinLobby {
+            name: config.lobby.clone(),
+            password: config.password.clone().filter(|p| !p.is_empty()),
+        },
+        other => return Err(format!("unknown action \"{other}\"")),
+    };
+    Ok(vec![
+        C2S::Hello {
+            proto: PROTO_VERSION,
+            handle: config.handle.clone(),
+        },
+        action,
+    ])
 }
 
 /// Tab scoreboard: a monospace overlay on the web page (safe text-only
@@ -1832,7 +1808,7 @@ pub struct ShooterGame {
 
 impl ShooterGame {
     pub fn connect(cfg: &OnlineConfig, assets: Option<Assets>) -> Result<Self, String> {
-        let opening_messages = cfg.opening_msgs()?;
+        let opening_messages = opening_msgs(cfg)?;
         let chan = net::NetChan::connect(&cfg.url, &opening_messages)?;
         set_status("connecting…");
         Ok(Self::with_chan(chan, assets, Audio::new()))
@@ -3708,12 +3684,12 @@ impl EmberGame for ShooterGame {
         // ---- Tab scoreboard overlay ----
         if self.since_hud >= 0.05 {
             self.since_hud = 0.0;
-            crate::hud::Snapshot::from_player(
+            let snapshot = crate::hud::from_player(
                 me_latest.as_ref(),
                 self.my_id.is_some() && !self.lost,
                 self.time - self.last_state_at,
-            )
-            .publish();
+            );
+            crate::hud::publish(&snapshot);
         }
         // Forced on through the pause after a round: the round's result
         // is the one moment the whole table matters, and nobody should

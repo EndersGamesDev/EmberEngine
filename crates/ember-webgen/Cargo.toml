@@ -7,6 +7,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+arena-bridge = { path = "../arena-bridge" }
 arena-core = { path = "../arena-core" }
 ember-boundary = { workspace = true, features = ["models", "schema"] }
 ember-loader = { path = "../ember-loader" }

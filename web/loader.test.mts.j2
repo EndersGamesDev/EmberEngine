@@ -918,7 +918,7 @@ test('the generated Loader omits fields that do not apply', {
 
 test('all multiplayer pages connect late host events to their online controls', async () => {
   const [arena, fire, kings, league] = await Promise.all([
-    readFile(new URL('../../../web/games/arena/v31/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../../../web/games/arena/v31/main.ts.j2', import.meta.url), 'utf8'),
     readFile(new URL('../../../web/games/fire/v2/race.ts.j2', import.meta.url), 'utf8'),
     readFile(new URL('../../../web/games/kings/v1/main.ts.j2', import.meta.url), 'utf8'),
     readFile(new URL('../../../web/games/league/v4/ui.ts.j2', import.meta.url), 'utf8'),

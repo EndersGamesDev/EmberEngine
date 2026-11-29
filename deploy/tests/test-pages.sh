@@ -115,8 +115,10 @@ printf 'hub\n' > "$REPO/web/index.html"
 printf 'export const hostsTemplate = true;\n' > "$REPO/web/hosts.ts.j2"
 printf 'export function loaderTemplate() {}\n' > "$REPO/web/loader.ts.j2"
 printf '{}\n' > "$REPO/web/version.json"
-printf 'arena live<script src="./settings.js?v=1"></script><script type="module">import { emberLoad } from "../../../loader.js?v=1";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html"
-printf 'arena controls\n' > "$REPO/web/$ARENA_LIVE/settings.js"
+printf 'arena live<script type="module">import "./main.js?v=1";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html"
+printf 'export const arenaSettings = true;\n' > "$REPO/web/$ARENA_LIVE/settings.ts.j2"
+printf 'export const arenaRumble = true;\n' > "$REPO/web/$ARENA_LIVE/rumble.ts.j2"
+printf 'import "./rumble.js?v=1"; const loader = "../../../loader.js?v=1"; const settings = "./settings.js?v=1"; export { loader, settings };\n' > "$REPO/web/$ARENA_LIVE/main.ts.j2"
 printf 'arena v0\n' > "$REPO/web/games/arena/v0/index.html"
 for name in index.html style.css; do
     printf "fire v2 fixture %s\n" "$name" > "$REPO/web/games/fire/v2/$name"
@@ -403,12 +405,13 @@ is "$(jget "$SHIM_PUBLISHED/server.json" '[h["name"] for h in d["hosts"]]')" "['
 contains "$(cat "$TMP/build.log")" "dropped 2 seed host entry" "both the source-bound and the seed-bound host were superseded"
 is "$(jget "$SHIM_PUBLISHED/server.json" 'd["league_ws"]')" "wss://new-league.example" "League address recompute follows its shipped protocol"
 contains "$(cat "$TMP/build.log")" "LEAGUE PROTOCOL BUMP: v$LEAGUE_WAS -> v$LEAGUE_PROTO" "a League protocol change reports its required server restart"
-if cmp -s "$REPO/web/$ARENA_LIVE/settings.js" "$SHIM_PUBLISHED/$ARENA_LIVE/settings.js"; then
-    ok "Arena settings.js is copied byte-for-byte beside its live page"
+if cmp -s "$REPO/target/web-generated/js/$ARENA_LIVE/settings.js" "$SHIM_PUBLISHED/$ARENA_LIVE/settings.js"; then
+    ok "Arena settings.js is copied from TypeScript emission beside its live page"
 else
-    bad "Arena settings.js was omitted or changed"
+    bad "Arena emitted settings.js was omitted or changed"
 fi
-contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/index.html")" "src=\"./settings.js?v=$STAMP\"" "Arena settings loader uses the final recomputed deploy stamp"
+contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/main.js")" "./settings.js?v=$STAMP" "Arena settings import uses the final recomputed deploy stamp"
+contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/main.js")" "./rumble.js?v=$STAMP" "Arena rumble import uses the final recomputed deploy stamp"
 # The shared loader: one copy at the root, one bundle under the root pkg, and
 # the page's single cache token rewritten to the same stamp as everything else.
 if cmp -s "$REPO/target/web-generated/js/loader.js" "$SHIM_PUBLISHED/loader.js" \
@@ -525,15 +528,15 @@ else
 fi
 contains "$ARGV" "[-p] [ember-loader] [--lib]" "the shared loader is built as a wasm library"
 contains "$ARGV" "release/ember_loader.wasm" "the shared loader is passed to wasm-bindgen"
-contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/index.html")" "../../../loader.js?v=$STAMP" "the page's loader import carries the deploy stamp"
+contains "$(cat "$SHIM_PUBLISHED/$ARENA_LIVE/main.js")" "../../../loader.js?v=$STAMP" "the page's loader import carries the deploy stamp"
 contains "$(cat "$TMP/build.log")" "stamped the shared loader into 6 live game page" "the assembly reports one stamp per live game page"
 contains "$(cat "$TMP/build.log")" "resolved " "the assembly reports its live-page reference walk"
-if grep -qE 'loader\.js\?v=1([^0-9]|$)' "$SHIM_PUBLISHED/$ARENA_LIVE/index.html"; then
+if grep -qE 'loader\.js\?v=1([^0-9]|$)' "$SHIM_PUBLISHED/$ARENA_LIVE/main.js"; then
     bad "the assembled page kept a stale loader cache key"
 else
     ok "the assembled page has no stale loader cache key"
 fi
-contains "$(cat "$REPO/web/$ARENA_LIVE/index.html")" 'loader.js?v=1' "the Arena source loader import remains pinned at v=1"
+contains "$(cat "$REPO/web/$ARENA_LIVE/main.ts.j2")" 'loader.js?v=1' "the Arena source loader import remains pinned at v=1"
 cp "$REPO/web/games/fire/v2/race.ts.j2" "$TMP/fire-race.saved"
 sed -i '/loader\.js?v=1/d' "$REPO/web/games/fire/v2/race.ts.j2"
 if (cd "$REPO" && SOURCE_DATE_EPOCH=1700000000 EMBER_PAGES_ARCHIVE="$TMP/loader-missing.tar.gz" bash deploy/deploy-pages.sh) > "$TMP/loader-missing.log" 2>&1; then
@@ -558,12 +561,12 @@ for spec in "$ARENA_LIVE arena arena" "$END_GAME_LIVE end-game end_game" "$LEAGU
     served_bytes="$(jget "$SHIM_PUBLISHED/games.json" '[v["bytes"] for g in d["games"] if g["id"] == "'"$game_id"'" for v in g["versions"] if v.get("live") is True][0]')"
     is "$served_bytes" "$expected_bytes" "$game_id live catalog bytes match its decoded wasm file"
 done
-if grep -qE '\./settings\.js\?v=1([^0-9]|$)' "$SHIM_PUBLISHED/$ARENA_LIVE/index.html"; then
+if grep -qE '\./settings\.js\?v=1([^0-9]|$)' "$SHIM_PUBLISHED/$ARENA_LIVE/main.js"; then
     bad "assembled Arena settings loader retained its stale cache key"
 else
     ok "assembled Arena settings loader has no stale cache key"
 fi
-contains "$(cat "$REPO/web/$ARENA_LIVE/index.html")" 'src="./settings.js?v=1"' "Arena source loader remains pinned at v=1"
+contains "$(cat "$REPO/web/$ARENA_LIVE/index.html")" 'main.js?v=1' "Arena source bootstrap remains pinned at v=1"
 for f in index.html settings.js; do
     if cmp -s "$SEED/games/arena/v17/$f" "$SHIM_PUBLISHED/games/arena/v17/$f"; then
         ok "archived Arena $f is untouched"
@@ -662,8 +665,7 @@ for spec in "${ARENA_LIVE#games/} arena" "fire/v2 fire" "kings/v1 kings" "${LEAG
     fi
     if [ "games/$live" = "$ARENA_LIVE" ]; then
         # Expected output is authored independently of the publisher's rewrite.
-        printf 'arena live<script src="./settings.js?v=%s"></script><script type="module">import { emberLoad } from "../../../loader.js?v=%s";</script>\n' "$STAMP" "$STAMP" > "$EXPECTED/games/$live/index.html"
-        cp "$REPO/web/games/$live/settings.js" "$EXPECTED/games/$live/"
+        printf 'arena live<script type="module">import "./main.js?v=%s";</script>\n' "$STAMP" > "$EXPECTED/games/$live/index.html"
     fi
     printf 'shim js for %s\n' "$bundle" > "$EXPECTED/games/$live/pkg/$bundle.js"
     printf 'shim wasm for %s\n' "$bundle" > "$EXPECTED/games/$live/pkg/${bundle}_bg.wasm"
@@ -676,9 +678,13 @@ done
     --module games/fire/v2/garage.js \
     --module games/kings/v1/main.js \
     --module "$LEAGUE_LIVE/ui.js" \
+    --module "$ARENA_LIVE/settings.js" \
+    --module "$ARENA_LIVE/rumble.js" \
+    --module "$ARENA_LIVE/main.js" \
     --stamped games/fire/v2/race.js \
     --stamped games/kings/v1/main.js \
-    --stamped "$LEAGUE_LIVE/ui.js"
+    --stamped "$LEAGUE_LIVE/ui.js" \
+    --stamped "$ARENA_LIVE/main.js"
 mkdir -p "$EXPECTED/games/league/v2"
 cp -R "$REPO/web/games/league/v2/art" "$EXPECTED/games/league/v2/"
 for page in games/kings/v1/index.html "$LEAGUE_LIVE/index.html" "$LEAGUE_LIVE/ui.js"; do
@@ -935,36 +941,48 @@ contains "$(cat "$TMP/missing-league.log")" "$LEAGUE_LIVE/index.html" "the failu
 if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "missing League page attempted a branch push"; else ok "missing League page attempted no branch push"; fi
 mv "$TMP/league-index.saved" "$REPO/web/$LEAGUE_LIVE/index.html"
 
-echo "== a missing Arena controls script is refused before any archive =="
-mv "$REPO/web/$ARENA_LIVE/settings.js" "$TMP/settings.js.saved"
-: > "$SHIM_LOG"
-if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/missing-settings.log" 2>&1; then
-    bad "a live Arena page without settings.js was accepted"
-else
-    ok "a live Arena page without settings.js was refused"
-fi
-contains "$(cat "$TMP/missing-settings.log")" "settings.js" "the missing-controls failure names settings.js"
-if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "missing settings.js attempted a branch push"; else ok "missing settings.js attempted no branch push"; fi
-mv "$TMP/settings.js.saved" "$REPO/web/$ARENA_LIVE/settings.js"
-
-echo "== the Arena cache-token contract fails closed =="
+echo "== the Arena module cache-token contract fails closed =="
 cp "$REPO/web/$ARENA_LIVE/index.html" "$TMP/arena-index.saved"
 for fixture in missing duplicate two-digit; do
     case "$fixture" in
-        missing) printf 'arena live<script src="./settings.js"></script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
-        duplicate) printf '<script src="./settings.js?v=1"></script><script src="./settings.js?v=1"></script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
-        two-digit) printf 'arena live<script src="./settings.js?v=10"></script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
+        missing) printf 'arena live<script type="module">import "./main.js";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
+        duplicate) printf '<script type="module">import "./main.js?v=1"; import "./main.js?v=1";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
+        two-digit) printf 'arena live<script type="module">import "./main.js?v=10";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html" ;;
     esac
     : > "$SHIM_LOG"
     if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/settings-$fixture.log" 2>&1; then
-        bad "the $fixture Arena settings cache token was accepted"
+        bad "the $fixture Arena main cache token was accepted"
     else
-        ok "the $fixture Arena settings cache token was refused"
+        ok "the $fixture Arena main cache token was refused"
     fi
-    contains "$(cat "$TMP/settings-$fixture.log")" "Arena settings cache key must occur exactly once" "the $fixture cache-token failure explains the contract"
+    contains "$(cat "$TMP/settings-$fixture.log")" "main.js cache key must occur exactly once" "the $fixture cache-token failure explains the contract"
     if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "$fixture settings cache token attempted a branch push"; else ok "$fixture settings cache token attempted no branch push"; fi
 done
 cp "$TMP/arena-index.saved" "$REPO/web/$ARENA_LIVE/index.html"
+
+echo "== a missing emitted Arena module is refused before publication =="
+rm "$REPO/target/web-generated/js/$ARENA_LIVE/rumble.js"
+: > "$SHIM_LOG"
+if (cd "$REPO" && SHIM_NPX_OMIT_ARENA_RUMBLE=1 EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/missing-arena-module.log" 2>&1; then
+    bad "a missing emitted Arena rumble module was accepted"
+else
+    ok "a missing emitted Arena rumble module was refused"
+fi
+contains "$(cat "$TMP/missing-arena-module.log")" "$ARENA_LIVE/rumble.js" "the missing emitted module is named"
+if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "missing Arena module attempted a branch push"; else ok "missing Arena module attempted no branch push"; fi
+
+echo "== the Arena settings token rewrite refuses a missing source token =="
+cp "$REPO/web/$ARENA_LIVE/main.ts.j2" "$TMP/arena-main.saved"
+sed -i 's@settings.js?v=1@settings.js?v=2@' "$REPO/web/$ARENA_LIVE/main.ts.j2"
+: > "$SHIM_LOG"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/missing-settings-token.log" 2>&1; then
+    bad "an Arena main module without the settings token was accepted"
+else
+    ok "an Arena main module without the settings token was refused"
+fi
+contains "$(cat "$TMP/missing-settings-token.log")" "Arena settings cache key must occur exactly once" "the missing settings token explains the refusal"
+if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "missing settings token attempted a branch push"; else ok "missing settings token attempted no branch push"; fi
+mv "$TMP/arena-main.saved" "$REPO/web/$ARENA_LIVE/main.ts.j2"
 
 echo "== seed-only references and source symlinks are refused =="
 cp "$REPO/web/$LEAGUE_LIVE/index.html" "$TMP/league-index.saved"

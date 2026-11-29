@@ -2,7 +2,8 @@
 
 use arena_core::proto::PState;
 use arena_core::shooter::{MAX_HP, RESERVE_INFINITE, weapon_stats};
-use serde::Serialize;
+
+pub use arena_bridge::Snapshot;
 
 /// Short taps survive the send cadence; paused/dead input needs a fresh release.
 #[derive(Default)]
@@ -30,21 +31,6 @@ impl SlotInput {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct Snapshot {
-    visible: bool,
-    alive: bool,
-    hp: u8,
-    max_hp: u8,
-    weapon: u8,
-    magazine: u8,
-    reserve: Option<u8>,
-    reload_remaining: f32,
-    reload_duration: f32,
-    slots: [u8; 9],
-    selected_slot: u8,
-}
-
 /// Extrapolate presentation at most one normal input interval. A lost connection
 /// must not pretend the server completed a reload and awarded ammunition.
 pub fn remaining(player: &PState, age: f32) -> f32 {
@@ -61,46 +47,46 @@ pub fn remaining(player: &PState, age: f32) -> f32 {
     (player.reload_remaining - age).max(0.001)
 }
 
-impl Snapshot {
-    pub fn from_player(player: Option<&PState>, visible: bool, age: f32) -> Self {
-        Self {
-            visible,
-            alive: player.is_some_and(|p| p.alive),
-            hp: player.map_or(0, |p| p.hp.min(MAX_HP)),
-            max_hp: MAX_HP,
-            weapon: player.map_or(1, |p| p.weapon),
-            magazine: player.map_or(0, |p| p.ammo),
-            reserve: player.and_then(|p| (p.reserve != RESERVE_INFINITE).then_some(p.reserve)),
-            reload_remaining: player.map_or(0.0, |p| remaining(p, age)),
-            reload_duration: player.map_or(0.0, |p| weapon_stats(p.weapon).reload),
-            slots: player.map_or([0; 9], |p| p.inventory.map(|slot| slot.weapon)),
-            selected_slot: player.map_or(0, |p| p.weapon),
-        }
+/// Project the latest player state into the shared page record.
+#[must_use]
+pub fn from_player(player: Option<&PState>, visible: bool, age: f32) -> Snapshot {
+    Snapshot {
+        visible,
+        alive: player.is_some_and(|p| p.alive),
+        hp: player.map_or(0, |p| p.hp.min(MAX_HP)),
+        max_hp: MAX_HP,
+        weapon: player.map_or(1, |p| p.weapon),
+        magazine: player.map_or(0, |p| p.ammo),
+        reserve: player.and_then(|p| (p.reserve != RESERVE_INFINITE).then_some(p.reserve)),
+        reload_remaining: player.map_or(0.0, |p| remaining(p, age)),
+        reload_duration: player.map_or(0.0, |p| weapon_stats(p.weapon).reload),
+        slots: player.map_or([0; 9], |p| p.inventory.map(|slot| slot.weapon)),
+        selected_slot: player.map_or(0, |p| p.weapon),
     }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn publish(&self) {
-        use wasm_bindgen::{JsCast as _, JsValue};
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        let Ok(callback) =
-            js_sys::Reflect::get(&window, &JsValue::from_str("emberUpdateKillshotHud"))
-        else {
-            return;
-        };
-        let Some(callback) = callback.dyn_ref::<js_sys::Function>() else {
-            return;
-        };
-        if let Ok(json) = serde_json::to_string(self) {
-            drop(callback.call1(&window, &JsValue::from_str(&json)));
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[allow(clippy::unused_self)] // Same call shape as the browser-only DOM bridge.
-    pub const fn publish(&self) {}
 }
+
+/// Publish a projected HUD record to the page, if its callback is available.
+#[cfg(target_arch = "wasm32")]
+pub fn publish(snapshot: &Snapshot) {
+    use wasm_bindgen::{JsCast as _, JsValue};
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Ok(callback) = js_sys::Reflect::get(&window, &JsValue::from_str("emberUpdateKillshotHud"))
+    else {
+        return;
+    };
+    let Some(callback) = callback.dyn_ref::<js_sys::Function>() else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(snapshot) {
+        drop(callback.call1(&window, &JsValue::from_str(&json)));
+    }
+}
+
+/// Native clients do not have a page callback.
+#[cfg(not(target_arch = "wasm32"))]
+pub const fn publish(_: &Snapshot) {}
 
 #[cfg(test)]
 mod tests {
@@ -144,7 +130,7 @@ mod tests {
         let p = player();
         assert!((remaining(&p, 20.0) - 1.15).abs() < 0.0001);
         assert_eq!(remaining(&p, f32::NAN), 1.2);
-        let hud = Snapshot::from_player(Some(&p), true, 20.0);
+        let hud = from_player(Some(&p), true, 20.0);
         assert_eq!(hud.magazine, 9);
         assert_eq!(hud.slots, [1, 0, 3, 0, 0, 0, 0, 0, 0]);
         assert_eq!(hud.selected_slot, 3);
@@ -157,11 +143,11 @@ mod tests {
         p.alive = false;
         p.hp = 0;
         p.reserve = RESERVE_INFINITE;
-        let hud = Snapshot::from_player(Some(&p), true, 0.0);
+        let hud = from_player(Some(&p), true, 0.0);
         assert!(!hud.alive);
         assert_eq!(hud.reload_remaining, 0.0);
         assert_eq!(hud.reserve, None);
-        let absent = Snapshot::from_player(None, false, 0.0);
+        let absent = from_player(None, false, 0.0);
         assert!(!absent.visible);
         assert_eq!(absent.slots, [0; 9]);
     }

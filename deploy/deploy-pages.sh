@@ -299,6 +299,9 @@ timed_step typescript mapped_tsc -p tsconfig.web.json
 EMITTED_WEB_MODULES=(
     hosts.js
     loader.js
+    games/arena/v31/settings.js
+    games/arena/v31/rumble.js
+    games/arena/v31/main.js
     games/fire/v2/race.js
     games/fire/v2/garage.js
     games/kings/v1/main.js
@@ -311,6 +314,7 @@ EMITTED_WEB_MODULES=(
     games/end-game/v12/voice-lines.js
 )
 STAMPED_WEB_MODULES=(
+    games/arena/v31/main.js
     games/fire/v2/race.js
     games/kings/v1/main.js
     games/league/v4/ui.js
@@ -735,17 +739,18 @@ bash "$REPO_DIR/deploy/publish-host.sh" --book "$PAGES_DIR/server.json" --recomp
 # The checked-in lab loader stays pinned at v=1 for its page contract. Only
 # assembled copies receive the final deployment stamp after address recompute.
 DEPLOY_STAMP="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["v"])' "$PAGES_DIR/server.json")"
-# Arena's menu and WASM share a revisioned settings contract. Ship and stamp
-# the menu beside its own versioned page, never mutate archived releases.
-"$PY" - "$PAGES_DIR/$ARENA_LIVE/index.html" "$DEPLOY_STAMP" <<'PY'
+# Arena's modules share the page's deploy stamp, never mutate archived releases.
+"$PY" - "$PAGES_DIR/$ARENA_LIVE/main.js" "$DEPLOY_STAMP" <<'PY'
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
-token = re.compile(r"\./settings\.js\?v=1(?=[\"'])")
-if len(token.findall(text)) != 1:
-    raise SystemExit("FAILED: Arena settings cache key must occur exactly once")
+for module in ("settings", "rumble"):
+    token = re.compile(r"\./" + module + r"\.js\?v=1(?=[\"'])")
+    if len(token.findall(text)) != 1:
+        raise SystemExit("FAILED: Arena " + module + " cache key must occur exactly once")
+    text = token.sub(lambda _: './' + module + '.js?v=' + sys.argv[2], text)
 with open(p, "w", encoding="utf-8", newline="") as fh:
-    fh.write(token.sub(lambda _: './settings.js?v=' + sys.argv[2], text))
+    fh.write(text)
 PY
 "$PY" - "$PAGES_DIR/$LAB_JULIBROT_LIVE" "$DEPLOY_STAMP" <<'PY'
 import pathlib, re, sys
@@ -794,6 +799,7 @@ game_live = {
     if game.get("kind") != "lab" and release.get("live") is True
 }
 page_modules = (
+    ("games/arena/v31", "main.js"),
     ("games/kings/v1", "main.js"),
     ("games/league/v4", "ui.js"),
 )

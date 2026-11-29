@@ -24,6 +24,11 @@ const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
+const ARENA_SETTINGS_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/settings.ts.j2");
+const ARENA_RUMBLE_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/rumble.ts.j2");
+const ARENA_MAIN_TEMPLATE: &str = include_str!("../../../web/games/arena/v31/main.ts.j2");
+const ARENA_MAIN_TEST_TEMPLATE: &str =
+    include_str!("../../../web/games/arena/v31/main.test.mts.j2");
 const LEAGUE_UI_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.ts.j2");
 const LEAGUE_UI_TEST_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.test.mts.j2");
 const HOSTS_TEST_TEMPLATE: &str = include_str!("../../../web/hosts.test.mts.j2");
@@ -91,7 +96,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 36] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 40] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -208,6 +213,59 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 36] = [
         source_path: "web/games/league/v4/ui.test.mts.j2",
         output_path: "node-ts/games/league/v4/ui.test.mts",
         source: LEAGUE_UI_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "arena-settings",
+        source_path: "web/games/arena/v31/settings.ts.j2",
+        output_path: "ts/games/arena/v31/settings.ts",
+        source: ARENA_SETTINGS_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../../arena.js",
+            names: &["SnapshotOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "arena-rumble",
+        source_path: "web/games/arena/v31/rumble.ts.j2",
+        output_path: "ts/games/arena/v31/rumble.ts",
+        source: ARENA_RUMBLE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "arena-main",
+        source_path: "web/games/arena/v31/main.ts.j2",
+        output_path: "ts/games/arena/v31/main.ts",
+        source: ARENA_MAIN_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "arena",
+                specifier: "../../../arena.js",
+                names: &["OnlineConfigInput"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../arena-core.js",
+                names: &["C2SOutput", "LobbyInfoInput", "S2CInput"],
+            },
+            BoundaryImport {
+                module: "ember-loader",
+                specifier: "../../../ember-loader.js",
+                names: &["EventOutput"],
+            },
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ember-boundary.js",
+                names: &["HostBook"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "arena-main-test",
+        source_path: "web/games/arena/v31/main.test.mts.j2",
+        output_path: "node-ts/games/arena/v31/main.test.mts",
+        source: ARENA_MAIN_TEST_TEMPLATE,
         imports: &[],
     },
     BehaviourTemplate {
@@ -899,8 +957,12 @@ pub fn union_variant_counts() -> Vec<(String, String, usize)> {
         .collect()
 }
 
-const fn feeds() -> [Feed; 6] {
+const fn feeds() -> [Feed; 7] {
     [
+        Feed {
+            module: "arena",
+            descriptions: arena_bridge::boundary_descriptions(),
+        },
         Feed {
             module: "arena-core",
             descriptions: arena_core::proto::boundary_descriptions(),

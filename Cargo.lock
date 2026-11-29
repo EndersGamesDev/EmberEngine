@@ -183,6 +183,7 @@ dependencies = [
 name = "arena"
 version = "31.0.1"
 dependencies = [
+ "arena-bridge",
  "arena-core",
  "ember-engine",
  "ember-net",
@@ -197,6 +198,15 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "arena-bridge"
+version = "31.0.1"
+dependencies = [
+ "ember-boundary",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1398,6 +1408,7 @@ dependencies = [
 name = "ember-webgen"
 version = "1.0.4"
 dependencies = [
+ "arena-bridge",
  "arena-core",
  "ember-boundary",
  "ember-loader",

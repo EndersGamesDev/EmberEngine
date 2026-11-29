@@ -14,6 +14,7 @@ case " $* " in
         fi
         if [[ " $* " == *" tsc -p tsconfig.web.json "* ]] && [[ " $* " != *" --noEmit "* ]]; then
             mkdir -p target/web-generated/js/games/kings/v1
+            mkdir -p target/web-generated/js/games/arena/v31
             printf 'export const generatedHosts = "npx-emitted-hosts";\n' \
                 > target/web-generated/js/hosts.js
             printf 'export function emberLoad() { return "npx-emitted-loader"; }\n' \
@@ -23,6 +24,14 @@ case " $* " in
             mkdir -p target/web-generated/js/games/league/v4
             cp target/web-generated/ts/games/league/v4/ui.ts \
                 target/web-generated/js/games/league/v4/ui.js
+            cp target/web-generated/ts/games/arena/v31/settings.ts \
+                target/web-generated/js/games/arena/v31/settings.js
+            if [ "${SHIM_NPX_OMIT_ARENA_RUMBLE:-}" != 1 ]; then
+                cp target/web-generated/ts/games/arena/v31/rumble.ts \
+                    target/web-generated/js/games/arena/v31/rumble.js
+            fi
+            cp target/web-generated/ts/games/arena/v31/main.ts \
+                target/web-generated/js/games/arena/v31/main.js
             printf 'export {};\n' > target/web-generated/js/exhaustive-consumer.js
             mkdir -p target/web-generated/js/games/fire/v2
             cp target/web-generated/ts/games/fire/v2/race.ts \

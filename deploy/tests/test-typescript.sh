@@ -129,6 +129,9 @@ converted_javascript=(
     web/games/fire/v2/garage.js
     web/games/kings/v1/main.js
     web/games/league/v4/ui.js
+    web/games/arena/v31/settings.js
+    web/games/arena/v31/rumble.js
+    web/games/arena/v31/main.js
     web/games/end-game/v12/main.js
     web/games/end-game/v12/dialogue.js
     web/games/end-game/v12/castle-audio.js
@@ -163,6 +166,7 @@ ok "converted names are absent and the phase allowlist preserves $frozen_javascr
 no_inline_pages=(
     "web/games/kings/v1/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
     "web/games/league/v4/index.html|  <script type=\"module\">import './ui.js?v=1';</script>"
+    "web/games/arena/v31/index.html|  <script type=\"module\">import './main.js?v=1';</script>"
 )
 for specification in "${no_inline_pages[@]}"; do
     page="${specification%%|*}"
@@ -1051,6 +1055,7 @@ node_suites=(
     target/web-generated/node-js/fire.test.mjs
     target/web-generated/node-js/games/kings/v1/main.test.mjs
     target/web-generated/node-js/games/league/v4/ui.test.mjs
+    target/web-generated/node-js/games/arena/v31/main.test.mjs
     target/web-generated/node-js/tools/end-game/castle.test.mjs
     target/web-generated/node-js/tools/end-game/dialogue.test.mjs
     target/web-generated/node-js/tools/end-game/guard.test.mjs
@@ -1064,7 +1069,9 @@ for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
 node --experimental-vm-modules --test "${node_suites[@]}"
-ok "all fourteen explicit emitted Node suites pass"
+ok "all fifteen explicit emitted Node suites pass"
+node --experimental-vm-modules tools/v31/settings.test.cjs
+ok "emitted Arena settings and startup regression checks pass"
 
 echo "== unavailable optional toolchains skip for distinct reasons =="
 mkdir -p "$TMP/node-free-path" "$TMP/mismatch-path"

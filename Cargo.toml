@@ -32,6 +32,7 @@ members = [
     "crates/labs/julibrot/shader",
     "crates/labs/julibrot/app",
     "crates/arena",
+    "crates/arena-bridge",
     "crates/arena-core",
     "crates/arena-server",
     "crates/labs/layer",
