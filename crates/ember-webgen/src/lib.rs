@@ -140,6 +140,10 @@ const LEAGUE_TRAILER_GAMEPLAY_TEMPLATE: &str =
 const LEAGUE_COMBAT_GALLERY_TEMPLATE: &str =
     include_str!("../../../tools/league/combat-gallery.cts.j2");
 const LEAGUE_BROWSER_TEMPLATE: &str = include_str!("../../../tools/league/browser.cts.j2");
+const TRAILER_CAPTIONS_TEMPLATE: &str = include_str!("../../../tools/trailer/make-captions.cts.j2");
+const TRAILER_TITLE_TEMPLATE: &str = include_str!("../../../tools/trailer/title-card.cts.j2");
+const TRAILER_TOOLS_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/typed-tools.test.mts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -162,7 +166,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 86] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 89] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1164,6 +1168,27 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 86] = [
                 names: &["C2SInput", "S2CInput"],
             },
         ],
+    },
+    BehaviourTemplate {
+        name: "trailer-make-captions",
+        source_path: "tools/trailer/make-captions.cts.j2",
+        output_path: "node-ts/tools/trailer/make-captions.cts",
+        source: TRAILER_CAPTIONS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-title-card",
+        source_path: "tools/trailer/title-card.cts.j2",
+        output_path: "node-ts/tools/trailer/title-card.cts",
+        source: TRAILER_TITLE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-typed-tools-test",
+        source_path: "tools/trailer/typed-tools.test.mts.j2",
+        output_path: "node-ts/tools/trailer/typed-tools.test.mts",
+        source: TRAILER_TOOLS_TEST_TEMPLATE,
+        imports: &[],
     },
 ];
 

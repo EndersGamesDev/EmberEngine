@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const emitted = dirname(fileURLToPath(import.meta.url));
+
+test('captions use tracked narration from any working directory', () => {
+  const working = mkdtempSync(join(tmpdir(), 'ember-captions-'));
+  const cues = join(working, 'cues.json');
+  const output = join(working, 'captions.vtt');
+  writeFileSync(cues, JSON.stringify({ totalSeconds: 4, cues: [
+    { startSeconds: 0.25, durationSeconds: 1 },
+    { startSeconds: 2, durationSeconds: 1 },
+  ] }));
+  const result = execFileSync(process.execPath, [join(emitted, 'make-captions.cjs'), cues, output],
+    { cwd: working, encoding: 'utf8' });
+  const report: unknown = JSON.parse(result);
+  assert.ok(report && typeof report === 'object' && 'cues' in report);
+  assert.equal(report.cues, 2);
+  const text = readFileSync(output, 'utf8');
+  assert.match(text, /00:00:00\.250 --> 00:00:01\.850/);
+  assert.match(text, /Killshot\. An online shooter for up to eight players\./);
+});
+
+test('title card keeps its arguments and writes through the browser adapter', () => {
+  const working = mkdtempSync(join(tmpdir(), 'ember-title-'));
+  const stub = join(working, 'playwright.cjs');
+  const output = join(working, 'title.png');
+  writeFileSync(stub, `const fs = require('node:fs');
+exports.chromium = { launch: async () => ({
+  newPage: async ({ viewport }) => ({
+    setContent: async text => { if (!text.includes('width: ' + viewport.width + 'px')) throw Error('width'); },
+    waitForTimeout: async () => {},
+    locator: () => ({ screenshot: async ({ path }) => fs.writeFileSync(path, 'PNG') }),
+  }),
+  close: async () => {},
+}) };\n`);
+  const result = execFileSync(process.execPath,
+    [join(emitted, 'title-card.cjs'), output, '900', '500'],
+    { cwd: working, env: { ...process.env, EMBER_QA_PLAYWRIGHT: stub }, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(result), { out: output, width: 900, height: 500, bytes: 3 });
+  assert.equal(readFileSync(output, 'utf8'), 'PNG');
+});
