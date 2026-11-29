@@ -64,13 +64,13 @@ SOURCE_COMMIT_CITED_BY_THE_PENDING_PARAGRAPH
 
 ## Pass the required checks
 
-The live `develop` ruleset requires the strict GitHub Actions contexts `cores + servers`, `deploy scripts` and `workspace`, all bound to integration id `15368`. No bypass actor exists, so a candidate reaches integration only through the same recorded checks as every other pull request.
+The live `develop` ruleset requires the four strict GitHub Actions contexts `cores + servers`, `deploy scripts`, `typed web` and `workspace`, all bound to integration id `15368`. No bypass actor exists, so a candidate reaches integration only through the same recorded checks as every other pull request. Its tracked payload records the same contexts.
 
 `cores + servers` tests the four shared game cores and four server packages, then builds the host probe examples. `deploy scripts` runs the deployment syntax, workflow, ruleset, host, Pages, SSH-deploy and watchdog contract suites and, on pull requests, the repository README, done-list, changelog and commit-message policy suites.
 
-`workspace` checks formatting, runs locked all-target workspace Clippy, and tests the workspace with `linter` excluded. Its complete runner setup and gate have a roughly twenty-minute budget, so a pending result is expected evidence in progress rather than a reason to bypass the check.
+`typed web` generates and compiles the web declarations, then runs the TypeScript fixtures. `workspace` checks formatting, runs locked all-target workspace Clippy, and tests the workspace with `linter` excluded. Its complete runner setup and gate have a roughly twenty-minute budget, so a pending result is expected evidence in progress rather than a reason to bypass the check.
 
-Strict up-to-date checking means a green result belongs only to a candidate based on the current `develop`. When `develop` moves, the candidate is rebased onto its new tip, force-pushed with force-with-lease to its own feature or lane branch, and gated again commit by commit; GitHub then runs all three required contexts on the new proposed merge tree.
+Strict up-to-date checking means a green result belongs only to a candidate based on the current `develop`. When `develop` moves, the candidate is rebased onto its new tip, force-pushed with force-with-lease to its own feature or lane branch, and gated again commit by commit; GitHub then runs all four required contexts on the new proposed merge tree.
 
 The pending changelog paragraph lives in its own later commit because a rebase changes every rewritten source identity. After every rebase, that later commit replaces the cited id with the rebased source commit's id, an open pull-request body receives the same correction through `gh pr edit NUMBER --body-file BODY_FILE`, the affected gates run again, and the corrected stack is force-pushed with force-with-lease; the cited source commit remains untouched by the citation repair.
 
@@ -78,7 +78,7 @@ A reconciliation merge from `develop` into the candidate branch is not part of t
 
 ## Merge the pull request
 
-After all three required contexts are green on an up-to-date candidate, the pull request is merged with the merge-commit method and an explicit subject and body.
+After all four required contexts are green on an up-to-date candidate, the pull request is merged with the merge-commit method and an explicit subject and body.
 
 After the final candidate push, the reviewed head identity is recorded locally and compared with GitHub's current pull-request head. Equality proves that the gated and reviewed local commit is still the proposed head before the merge attempt begins.
 
@@ -143,7 +143,7 @@ Review comments, findings, resolutions and hand-offs live on the pull request be
 - [ ] Adversarial review completed before the pull request, and its record lists every resolved finding or states `NO FINDINGS` as the reviewer's outcome.
 - [ ] The pull request targets `develop`, its title is a valid merge subject, and its body contains all six contract sections in order.
 - [ ] The branch is based on the current `develop`, with no reconciliation merge; any rebase repaired the later changelog citation and pull-request body before the affected gates ran again.
-- [ ] `cores + servers`, `deploy scripts` and `workspace` are green on the current tree, and `REVIEWED_HEAD` equals GitHub's `headRefOid` after the final push.
+- [ ] `cores + servers`, `deploy scripts`, `typed web` and `workspace` are green on the current tree, and `REVIEWED_HEAD` equals GitHub's `headRefOid` after the final push.
 - [ ] The merge uses `gh pr merge --merge --match-head-commit`, a conforming merge subject and body, the selected author identity, no required approval and no administrative override.
 - [ ] After merging, the exact `MERGE_OID` is contained in quarantined `develop`, its second parent is `REVIEWED_HEAD`, the contained candidate is removed from every pushed remote and its local worktree and branch, and local `main` remains aligned with hosted `main`.
 - [ ] Review comments and hand-offs are present on the pull request, or a worker without `gh` has identified the required human action.

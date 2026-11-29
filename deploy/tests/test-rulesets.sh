@@ -43,6 +43,10 @@ import fnmatch
 import json
 import pathlib
 import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path("deploy/tests").resolve()))
+from ci_jobs import JobContractError, read_ci_jobs, reader_route
 
 root = pathlib.Path(".")
 ruleset_root = root / "deploy" / "rulesets"
@@ -71,29 +75,11 @@ for name, document in documents.items():
     if not isinstance(document.get("rules"), list):
         raise SystemExit(f"{name}: rules is not an array")
 
-ci_lines = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").splitlines()
-job_names = set()
-inside_jobs = False
-inside_job = False
-for line in ci_lines:
-    if line == "jobs:":
-        inside_jobs = True
-        inside_job = False
-        continue
-    if inside_jobs and line and not line.startswith(" "):
-        inside_jobs = False
-        inside_job = False
-    if inside_jobs and re.fullmatch(r"  [A-Za-z0-9_-]+:", line):
-        inside_job = True
-        continue
-    match = re.fullmatch(r"    name:\s*(.+)", line) if inside_job else None
-    if match:
-        value = match.group(1).strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-            value = value[1:-1]
-        job_names.add(value)
-if not job_names:
-    raise SystemExit("ci.yml contains no parsed job names")
+try:
+    job_names = set(read_ci_jobs(root / ".github" / "workflows" / "ci.yml").values())
+except JobContractError as error:
+    raise SystemExit(f"rulesets: {error}") from error
+print(f"rulesets: CI job reader: {reader_route()}")
 
 develop = documents["develop.json"]
 if develop["bypass_actors"]:

@@ -355,6 +355,138 @@ PY
     fi
 }
 
+release_ci_jobs_match_contract() {
+    python3 - "$1" "$2" <<'PY_RELEASE_JOBS'
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+sys.path.insert(0, str(pathlib.Path("deploy/tests").resolve()))
+from ci_jobs import JobContractError, read_ci_jobs, reader_route
+
+release = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+ci = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+try:
+    names = list(read_ci_jobs(sys.argv[2]).values())
+except JobContractError as error:
+    raise SystemExit(f"release: {error}") from error
+print(f"release: CI job reader: {reader_route()}")
+ruleset = json.loads(pathlib.Path("deploy/rulesets/develop.json").read_text(encoding="utf-8"))
+status = next(rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks")
+contexts = [item["context"] for item in status["parameters"]["required_status_checks"]]
+if len(contexts) != len(set(contexts)) or set(contexts) != set(names):
+    raise SystemExit("release: tracked develop contexts differ from CI job names")
+
+marker = 'python3 - "$jobs" "$run_id" <<\'PY\''
+starts = [index for index, line in enumerate(release) if line.strip() == marker]
+if len(starts) != 1:
+    raise SystemExit("release: CI job validator was not found exactly once")
+start = starts[0] + 1
+ends = [index for index in range(start, len(release)) if release[index].strip() == "PY"]
+if not ends:
+    raise SystemExit("release: CI job validator has no end marker")
+source = textwrap.dedent("\n".join(release[start:ends[0]]) + "\n")
+
+with tempfile.TemporaryDirectory(prefix="ember-release-jobs-") as work:
+    jobs_file = pathlib.Path(work) / "jobs.json"
+    ci_file = pathlib.Path(work) / "ci.yml"
+
+    def accepts(jobs):
+        jobs_file.write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-c", source, str(jobs_file), "fixture"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return result.returncode == 0
+
+    passing = [{"name": name, "conclusion": "success"} for name in names]
+    if not accepts(passing):
+        raise SystemExit("release: the complete successful CI job set was refused")
+    if accepts(passing[1:]):
+        raise SystemExit("release: a missing job was accepted")
+    if accepts(passing + [{"name": "unexpected", "conclusion": "success"}]):
+        raise SystemExit("release: an extra job was accepted")
+    if accepts(passing + [passing[0]]):
+        raise SystemExit("release: a duplicate job was accepted")
+    renamed = [dict(job) for job in passing]
+    renamed[0]["name"] = "renamed"
+    if accepts(renamed):
+        raise SystemExit("release: a renamed job was accepted")
+    for conclusion in ("failure", "skipped", "cancelled", "neutral", None):
+        changed = [dict(job) for job in passing]
+        changed[0]["conclusion"] = conclusion
+        if accepts(changed):
+            raise SystemExit("release: a %s job was accepted" % conclusion)
+
+    def parsed(extra):
+        ci_file.write_text(ci + "\n" + extra, encoding="utf-8")
+        results = []
+        previous = os.environ.get("EMBER_TEST_NO_PYYAML")
+        try:
+            for fallback in (False, True):
+                if fallback:
+                    os.environ["EMBER_TEST_NO_PYYAML"] = "1"
+                else:
+                    os.environ.pop("EMBER_TEST_NO_PYYAML", None)
+                results.append(read_ci_jobs(ci_file))
+        finally:
+            if previous is None:
+                os.environ.pop("EMBER_TEST_NO_PYYAML", None)
+            else:
+                os.environ["EMBER_TEST_NO_PYYAML"] = previous
+        return results
+
+    for extra, key, name in (
+        ("  New_Job:\n    runs-on: ubuntu-latest\n    name: Additional job\n    steps: []\n", "New_Job", "Additional job"),
+        ("  no_name:\n    runs-on: ubuntu-latest\n    steps: []\n", "no_name", "no_name"),
+        ("  later_name:\n    # comment before the name\n    runs-on: ubuntu-latest\n    name: Later job\n    steps: []\n", "later_name", "Later job"),
+    ):
+        for found in parsed(extra):
+            if found.get(key) != name or accepts(passing + [{"name": name, "conclusion": "success"}]):
+                raise SystemExit("release: an added CI job was missed or accepted")
+
+    for extra in (
+        "  matrix_job:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    steps: []\n",
+        "  flow_matrix:\n    runs-on: ubuntu-latest\n    strategy: {matrix: {os: [ubuntu-latest]}}\n    steps: []\n",
+        "  deep_matrix:\n    runs-on: ubuntu-latest\n    strategy:\n        matrix:\n          os: [ubuntu-latest]\n    steps: []\n",
+        "  next_line_flow_matrix:\n    runs-on: ubuntu-latest\n    strategy:\n      {matrix: {os: [ubuntu-latest]}}\n    steps: []\n",
+        "  quoted_matrix:\n    runs-on: ubuntu-latest\n    strategy:\n      'matrix': {os: [ubuntu-latest]}\n    steps: []\n",
+        "  spaced_matrix:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix : {os: [ubuntu-latest]}\n    steps: []\n",
+        "  indented_condition:\n      if: false\n      runs-on: ubuntu-latest\n      steps: []\n",
+        "  reusable_job:\n    uses: ./.github/workflows/other.yml\n",
+        "  conditional_job:\n    if: false\n    runs-on: ubuntu-latest\n    steps: []\n",
+        "  invalid.key:\n    runs-on: ubuntu-latest\n",
+        "  servers:\n    name: duplicated key\n",
+        "  duplicate_name:\n    name: workspace\n    runs-on: ubuntu-latest\n",
+    ):
+        ci_file.write_text(ci + "\n" + extra, encoding="utf-8")
+        previous = os.environ.get("EMBER_TEST_NO_PYYAML")
+        try:
+            for fallback in (False, True):
+                if fallback:
+                    os.environ["EMBER_TEST_NO_PYYAML"] = "1"
+                else:
+                    os.environ.pop("EMBER_TEST_NO_PYYAML", None)
+                try:
+                    read_ci_jobs(ci_file)
+                except JobContractError:
+                    pass
+                else:
+                    raise SystemExit("release: an undecided or malformed CI job was accepted")
+        finally:
+            if previous is None:
+                os.environ.pop("EMBER_TEST_NO_PYYAML", None)
+            else:
+                os.environ["EMBER_TEST_NO_PYYAML"] = previous
+PY_RELEASE_JOBS
+}
+
 release_pages_toolchain_matches_contract() {
     local file="$1"
     if [ -n "$HAVE_PYYAML" ]; then
@@ -1046,6 +1178,11 @@ if typed_web_matches_contract "$WRONG_TYPED_NODE"; then
     bad "the typed web workflow check accepted a different Node patch"
 else
     ok "the typed web workflow check rejects a different Node patch"
+fi
+if release_ci_jobs_match_contract .github/workflows/release.yml .github/workflows/ci.yml; then
+    ok "release.yml accepts exactly the successful ci.yml jobs and refuses missing, extra, failed or skipped jobs"
+else
+    bad "release.yml does not validate the complete ci.yml job set"
 fi
 if native_packages_match_contract .github/workflows/ci.yml typed-web; then
     ok "ci.yml installs the typed web native packages before the toolchain"
