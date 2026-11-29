@@ -20,6 +20,9 @@ case " $* " in
                 > target/web-generated/js/loader.js
             printf 'import { emberLoad } from "../../../loader.js?v=1"; export const generatedKings = emberLoad;\n' \
                 > target/web-generated/js/games/kings/v1/main.js
+            mkdir -p target/web-generated/js/games/league/v4
+            cp target/web-generated/ts/games/league/v4/ui.ts \
+                target/web-generated/js/games/league/v4/ui.js
             printf 'export {};\n' > target/web-generated/js/exhaustive-consumer.js
             mkdir -p target/web-generated/js/games/fire/v2
             cp target/web-generated/ts/games/fire/v2/race.ts \

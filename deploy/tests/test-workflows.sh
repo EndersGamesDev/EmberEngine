@@ -206,17 +206,17 @@ PY
     fi
 }
 
-workspace_native_packages_match_contract() {
-    local file="$1"
+native_packages_match_contract() {
+    local file="$1" job_name="$2"
     if [ -n "$HAVE_PYYAML" ]; then
-        python3 - "$file" <<'PY'
+        python3 - "$file" "$job_name" <<'PY'
 import pathlib
 import shlex
 import sys
 import yaml
 
 document = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-steps = document.get("jobs", {}).get("workspace", {}).get("steps")
+steps = document.get("jobs", {}).get(sys.argv[2], {}).get("steps")
 if not isinstance(steps, list):
     raise SystemExit(1)
 
@@ -238,7 +238,7 @@ if len(installs) != 1 or not required.issubset(installs[0][len(prefix):]):
     raise SystemExit(1)
 PY
     else
-        awk '
+        awk -v job_name="$job_name" '
             function trim(value) {
                 sub(/^[[:space:]]+/, "", value)
                 sub(/[[:space:]]+$/, "", value)
@@ -255,15 +255,15 @@ PY
                 }
                 if (inside_jobs && indent == 0) {
                     inside_jobs = 0
-                    inside_workspace = 0
+                    inside_job = 0
                 }
                 if (inside_jobs && indent == 2 && text ~ /:$/) {
                     job = text
                     sub(/:$/, "", job)
-                    inside_workspace = job == "workspace"
+                    inside_job = job == job_name
                     next
                 }
-                if (!inside_workspace) next
+                if (!inside_job) next
                 if (indent == 6 && text ~ /^- /) {
                     step++
                     step_name = ""
@@ -1027,12 +1027,12 @@ if ci_trigger_matches_contract .github/workflows/ci.yml; then
 else
     bad "ci.yml does not provide exact-SHA develop gates"
 fi
-if workspace_native_packages_match_contract .github/workflows/ci.yml; then
+if native_packages_match_contract .github/workflows/ci.yml workspace; then
     ok "ci.yml installs the workspace native packages before the toolchain"
 else
     bad "ci.yml does not install the workspace native packages before the toolchain"
 fi
-if workspace_native_packages_match_contract "$MISSING_NATIVE_PACKAGE"; then
+if native_packages_match_contract "$MISSING_NATIVE_PACKAGE" workspace; then
     bad "the workspace native-package check accepted a fixture with one package removed"
 else
     ok "the workspace native-package check rejects a fixture with one package removed"
@@ -1046,6 +1046,16 @@ if typed_web_matches_contract "$WRONG_TYPED_NODE"; then
     bad "the typed web workflow check accepted a different Node patch"
 else
     ok "the typed web workflow check rejects a different Node patch"
+fi
+if native_packages_match_contract .github/workflows/ci.yml typed-web; then
+    ok "ci.yml installs the typed web native packages before the toolchain"
+else
+    bad "ci.yml does not install the typed web native packages before the toolchain"
+fi
+if native_packages_match_contract "$MISSING_NATIVE_PACKAGE" typed-web; then
+    bad "the typed web native-package check accepted a fixture with one package removed"
+else
+    ok "the typed web native-package check rejects a fixture with one package removed"
 fi
 if release_pages_toolchain_matches_contract .github/workflows/release.yml; then
     ok "release.yml installs the pinned Node toolchain before Pages assembly"

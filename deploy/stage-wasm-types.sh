@@ -23,6 +23,7 @@ SOURCE_SHA="${1:-${EMBER_SOURCE_SHA:-}}"
 WASM_TYPE_CRATES=(
     "fire:fire:web/pkg"
     "kings:kings:web/pkg"
+    "league:league:web/pkg"
     "end-game:end_game:web/pkg"
 )
 

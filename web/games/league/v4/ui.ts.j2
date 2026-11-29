@@ -1,34 +1,333 @@
 import { chooseHost, listLobbies, renderChip } from '../../../hosts.js';
-import { emberLoad } from '../../../loader.js?v=1';
+import type { HostView } from '../../../hosts.js';
 
-const ROOT = new URL('../../../', location);
-const $ = (id) => document.getElementById(id);
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const readSaved = (key, fallback, store = localStorage) => { try { return JSON.parse(store.getItem(key)) ?? fallback; } catch { return fallback; } };
-const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
-const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+type UnknownRecord = Record<string, unknown>;
+type LeagueWasm = Pick<typeof import('../../../wasm/league/league.js'),
+  | 'package_version' | 'proto_version' | 'data_json' | 'state_json'
+  | 'binding_options_json' | 'bindings_json' | 'set_bindings_json'
+  | 'set_input_enabled' | 'cmd_json' | 'start_online' | 'start_local'>;
+type HostChoice = HostView;
+type HostSelection = { chosen: HostChoice | null; candidates: HostChoice[]; wrongProto: HostChoice[] };
+type HostEntryShape = NonNullable<HostBook['hosts']>[number];
+type LobbyRow = LobbyInfoOutput;
+type PendingLaunch = { ws: string; lobby: string; password?: unknown; mode?: unknown; action?: unknown };
+type LoaderModule = typeof import('../../../loader.js');
+
+// Page-local descriptions of JSON strings crossing the wasm bridge. Rust owns
+// the command reader in game::ui_command and both drain_ui methods, the full
+// HUD writer in world::state_json, the pre-frame placeholder in hud::get, the
+// tables in world::data_json and the binding readers and writers in bindings.
+// Phase, roster seats and lobby rows already use generated league-core types.
+type UiCommand =
+  | { shop: boolean }
+  | { start: true }
+  | { pick: { champ: number; d: number; f: number; runes: number[] } }
+  | { buy: number }
+  | { use: number }
+  | { rank: number }
+  | { cast: number; aim: [number, number] | null; aspect: number }
+  | { spell: number; aim: [number, number] | null; aspect: number };
+type OnlineConfig = { ws: string; handle: string; lobby: string; password: string;
+  create: boolean; mode: number };
+type BindingMap = Record<string, string>;
+type BindingOption = { code: string; label: string };
+type AbilityData = { name: string; desc: string; mana: number[]; cd: number[] };
+type ChampionData = { key: string; name: string; title: string; colour: number[];
+  hp: number; mana: number; ms: number; ad: number; ap: number; range: number; atkCd: number;
+  q: AbilityData; w: AbilityData; e: AbilityData; r: AbilityData };
+type GameData = { champs: ChampionData[]; spells: Array<{ key: string; name: string; desc: string; cd: number }>;
+  runes: Array<{ key: string; name: string; desc: string }>;
+  items: Array<{ id: number; key: string; name: string; cost: number; tier: number; desc: string; charges: number }>;
+  ultimateLevels: number[]; rules: { maxLevel: number; boonSeconds: number; courtRespawn: number } };
+type HudRoster = SlotInfoOutput;
+type HudMe = { uid: number; champ: number; alive: boolean; resp: number; hp: number; mh: number;
+  mn: number; mm: number; lv: number; g: number; pt: number; rk: number[]; cd: number[];
+  scd: number[]; items: number[]; charges: number[]; d: number; f: number;
+  stats: { ad: number; ap: number; attackSpeed: number; crit: number; critd: number; haste: number } };
+type FeedbackEvent = { id: number; kind: string; left: number; age: number; sx: number; sy: number;
+  unit: number; source: number; amount: number | null; confirmed: boolean; text: string };
+type Feedback = { session: number; events: FeedbackEvent[]; unavailable: { left: number; text: string; slot: number | null } | null;
+  target: { hp: number; mh: number; name: string } | null;
+  order: { kind: string; left: number } | null; impact: number };
+type HudState = { phase: PhaseOutput; slot: number; notice: string | null;
+  connected: boolean; roster: HudRoster[]; left: number; winner: number | null;
+  kills: number[]; secs: number; cores: Array<{ t: number; hp: number; mh: number }>;
+  boon: number[]; boonLeft: number[]; me: HudMe | null; feed: string[];
+  units: Array<[number, number, number, number, number, number]>; feedback: Feedback };
+interface PageEvent extends EventOutput {
+  host?: HostChoice | null;
+  candidates?: HostChoice[];
+  wrongProto?: HostChoice[];
+  proto?: number | null;
+}
+declare global { interface Window { leagueReady: Promise<LeagueWasm | null>; webkitAudioContext?: typeof AudioContext } }
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function parseBridge<T>(json: string, guard: (value: unknown) => value is T): T {
+  const value: unknown = JSON.parse(json);
+  if (!guard(value)) throw new Error('invalid League wasm bridge JSON');
+  return value;
+}
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+const isNumbers = (value: unknown): value is number[] => Array.isArray(value) && value.every(isNumber);
+const isStrings = (value: unknown): value is string[] => Array.isArray(value)
+  && value.every(item => typeof item === 'string');
+type FieldChecks<T> = { [K in keyof T]-?: (value: unknown) => boolean };
+function hasFields<T>(value: unknown, checks: FieldChecks<T>): value is T {
+  return isRecord(value) && Object.keys(checks).every((key) => {
+    const check = checks[key as keyof T];
+    return typeof check === 'function' && check(value[key]);
+  });
+}
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isNullableNumber = (value: unknown): boolean => value === null || isNumber(value);
+const isNullableString = (value: unknown): boolean => value === null || isString(value);
+const phaseCases: { [P in PhaseOutput]: true } = { select: true, live: true, over: true };
+const isPhase = (value: unknown): value is PhaseOutput => typeof value === 'string'
+  && Object.prototype.hasOwnProperty.call(phaseCases, value);
+const isAbility = (value: unknown): value is AbilityData => hasFields(value, {
+  name: isString, desc: isString, mana: isNumbers, cd: isNumbers,
+} satisfies FieldChecks<AbilityData>);
+const isChampion = (value: unknown): value is ChampionData => hasFields(value, {
+  key: isString, name: isString, title: isString, colour: isNumbers,
+  hp: isNumber, mana: isNumber, ms: isNumber, ad: isNumber, ap: isNumber,
+  range: isNumber, atkCd: isNumber,
+  q: isAbility, w: isAbility, e: isAbility, r: isAbility,
+} satisfies FieldChecks<ChampionData>);
+type SpellData = GameData['spells'][number];
+type RuneData = GameData['runes'][number];
+type ItemData = GameData['items'][number];
+const isSpell = (value: unknown): value is SpellData => hasFields(value, {
+  key: isString, name: isString, desc: isString, cd: isNumber,
+} satisfies FieldChecks<SpellData>);
+const isRune = (value: unknown): value is RuneData => hasFields(value, {
+  key: isString, name: isString, desc: isString,
+} satisfies FieldChecks<RuneData>);
+const isItem = (value: unknown): value is ItemData => hasFields(value, {
+  id: isNumber, key: isString, name: isString, cost: isNumber, tier: isNumber,
+  desc: isString, charges: isNumber,
+} satisfies FieldChecks<ItemData>);
+const isRules = (value: unknown): value is GameData['rules'] => hasFields(value, {
+  maxLevel: isNumber, boonSeconds: isNumber, courtRespawn: isNumber,
+} satisfies FieldChecks<GameData['rules']>);
+const isData = (value: unknown): value is GameData => hasFields(value, {
+  champs: (v) => Array.isArray(v) && v.every(isChampion),
+  spells: (v) => Array.isArray(v) && v.every(isSpell),
+  runes: (v) => Array.isArray(v) && v.every(isRune),
+  items: (v) => Array.isArray(v) && v.every(isItem),
+  ultimateLevels: isNumbers, rules: isRules,
+} satisfies FieldChecks<GameData>);
+const isRoster = (value: unknown): value is HudRoster => hasFields(value, {
+  slot: isNumber, team: isNumber, handle: isString, bot: isBoolean,
+  champ: isNumber, picked: isBoolean, d: isNumber, f: isNumber,
+  runes: (v) => isNumbers(v) && v.length === 3, connected: isBoolean,
+} satisfies FieldChecks<SlotInfoOutput>);
+type HudStats = HudMe['stats'];
+const isStats = (value: unknown): value is HudStats => hasFields(value, {
+  ad: isNumber, ap: isNumber, attackSpeed: isNumber, crit: isNumber,
+  critd: isNumber, haste: isNumber,
+} satisfies FieldChecks<HudStats>);
+const isMe = (value: unknown): value is HudMe => hasFields(value, {
+  uid: isNumber, champ: isNumber, alive: isBoolean, resp: isNumber,
+  hp: isNumber, mh: isNumber, mn: isNumber, mm: isNumber, lv: isNumber,
+  g: isNumber, pt: isNumber, rk: isNumbers, cd: isNumbers, scd: isNumbers,
+  items: isNumbers, charges: isNumbers, d: isNumber, f: isNumber,
+  stats: isStats,
+} satisfies FieldChecks<HudMe>);
+const isFeedbackEvent = (value: unknown): value is FeedbackEvent => hasFields(value, {
+  id: isNumber, kind: isString, left: isNumber, age: isNumber,
+  sx: isNumber, sy: isNumber, unit: isNumber, source: isNumber,
+  amount: isNullableNumber, confirmed: isBoolean, text: isString,
+} satisfies FieldChecks<FeedbackEvent>);
+type Unavailable = NonNullable<Feedback['unavailable']>;
+type Target = NonNullable<Feedback['target']>;
+type Order = NonNullable<Feedback['order']>;
+const isUnavailable = (value: unknown): value is Unavailable => hasFields(value, {
+  left: isNumber, text: isString, slot: isNullableNumber,
+} satisfies FieldChecks<Unavailable>);
+const isTarget = (value: unknown): value is Target => hasFields(value, {
+  hp: isNumber, mh: isNumber, name: isString,
+} satisfies FieldChecks<Target>);
+const isOrder = (value: unknown): value is Order => hasFields(value, {
+  kind: isString, left: isNumber,
+} satisfies FieldChecks<Order>);
+const isFeedback = (value: unknown): value is Feedback => hasFields(value, {
+  session: isNumber, events: (v) => Array.isArray(v) && v.every(isFeedbackEvent),
+  unavailable: (v) => v === null || isUnavailable(v),
+  target: (v) => v === null || isTarget(v),
+  order: (v) => v === null || isOrder(v), impact: isNumber,
+} satisfies FieldChecks<Feedback>);
+type Core = HudState['cores'][number];
+const isCore = (value: unknown): value is Core => hasFields(value, {
+  t: isNumber, hp: isNumber, mh: isNumber,
+} satisfies FieldChecks<Core>);
+const isHud = (value: unknown): value is HudState => hasFields(value, {
+  phase: isPhase, slot: isNumber, notice: isNullableString,
+  connected: isBoolean, roster: (v) => Array.isArray(v) && v.every(isRoster),
+  left: isNumber, winner: isNullableNumber, kills: isNumbers, secs: isNumber,
+  cores: (v) => Array.isArray(v) && v.every(isCore),
+  boon: isNumbers, boonLeft: isNumbers, me: (v) => v === null || isMe(v),
+  feed: isStrings, units: (v) => Array.isArray(v)
+    && v.every((unit: unknown) => isNumbers(unit) && unit.length === 6),
+  feedback: isFeedback,
+} satisfies FieldChecks<HudState>);
+type PreFrameState = { phase: 'select'; left: 0; mode: 1; me: 0 };
+const isPreFrame = (value: unknown): value is PreFrameState => hasFields(value, {
+  phase: (v) => v === 'select', left: (v) => v === 0,
+  mode: (v) => v === 1, me: (v) => v === 0,
+} satisfies FieldChecks<PreFrameState>) && isRecord(value) && !('roster' in value);
+const isPageState = (value: unknown): value is HudState | PreFrameState => isHud(value) || isPreFrame(value);
+function preFrameHud(): HudState {
+  return { phase: 'select', slot: 0, notice: null, connected: false, roster: [], left: 0,
+    winner: null, kills: [], secs: 0, cores: [], boon: [], boonLeft: [], me: null,
+    feed: [], units: [], feedback: { session: 0, events: [], unavailable: null,
+      target: null, order: null, impact: 0 } };
+}
+const isBindings = (value: unknown): value is BindingMap => isRecord(value)
+  && Object.values(value).every(item => typeof item === 'string');
+const isOption = (value: unknown): value is BindingOption => hasFields(value, {
+  code: isString, label: isString,
+} satisfies FieldChecks<BindingOption>);
+const isOptions = (value: unknown): value is BindingOption[] => Array.isArray(value)
+  && value.every(isOption);
+const isLobby = (value: unknown): value is LobbyRow => hasFields(value, {
+  name: isString, host: isString, has_password: isBoolean,
+  players: isNumber, cap: isNumber, mode: isNumber, racing: isBoolean,
+} satisfies FieldChecks<LobbyInfoOutput>);
+const isPending = (value: unknown): value is PendingLaunch => isRecord(value)
+  && typeof value['ws'] === 'string' && typeof value['lobby'] === 'string';
+function sendBridge(method: 'cmd_json', value: UiCommand): void;
+function sendBridge(method: 'set_bindings_json', value: BindingMap): void;
+function sendBridge(method: 'start_online', value: OnlineConfig): void;
+function sendBridge(method: 'cmd_json' | 'set_bindings_json' | 'start_online', value: UiCommand | BindingMap | OnlineConfig): void {
+  if (!wasm) return;
+  if (method === 'cmd_json') {
+    const command = value as UiCommand;
+    let wire: UiCommand;
+    if ('shop' in command) wire = { shop: command.shop };
+    else if ('start' in command) wire = { start: command.start };
+    else if ('pick' in command) wire = { pick: command.pick };
+    else if ('buy' in command) wire = { buy: command.buy };
+    else if ('use' in command) wire = { use: command.use };
+    else if ('rank' in command) wire = { rank: command.rank };
+    else if ('cast' in command) wire = { cast: command.cast, aim: command.aim, aspect: command.aspect };
+    else if ('spell' in command) wire = { spell: command.spell, aim: command.aim, aspect: command.aspect };
+    else { const unhandled: never = command; throw new Error(`unhandled League UI command ${String(unhandled)}`); }
+    try { wasm.cmd_json(JSON.stringify(wire)); } catch (error) { console.error(error); }
+  } else if (method === 'set_bindings_json') {
+    wasm.set_bindings_json(JSON.stringify(value));
+  } else if (method === 'start_online') {
+    wasm.start_online(JSON.stringify(value));
+  } else {
+    const unhandled: never = method;
+    throw new Error(`unhandled League JSON bridge method ${String(unhandled)}`);
+  }
+}
+function leagueWasmFrom(value: unknown): LeagueWasm {
+  if (!isRecord(value)) throw new Error('League wasm exports are unavailable');
+  const methods: ReadonlyArray<keyof LeagueWasm> = ['package_version', 'proto_version', 'data_json',
+    'state_json', 'binding_options_json', 'bindings_json', 'set_bindings_json',
+    'set_input_enabled', 'cmd_json', 'start_online', 'start_local'];
+  if (!methods.every(method => typeof value[method] === 'function')) throw new Error('League wasm API is incomplete');
+  return value as LeagueWasm;
+}
+function loaderFrom(value: unknown): Pick<LoaderModule, 'emberLoad'> {
+  if (!isRecord(value) || typeof value['emberLoad'] !== 'function') throw new Error('League loader is unavailable');
+  return value as Pick<LoaderModule, 'emberLoad'>;
+}
+const loaderSpecifier: string = '../../../loader.js?v=1';
+const { emberLoad } = loaderFrom(await import(loaderSpecifier));
+
+const ROOT = new URL('../../../', location.href);
+const BUTTON_IDS = ['btn-practice', 'btn-practice3', 'btn-quick', 'btn-keys', 'btn-guide',
+  'btn-create', 'btn-refresh', 'pgA', 'pgB', 'pgC', 'btn-start', 'btn-recover',
+  'btn-shop', 'btn-menu', 'btn-keys2', 'btn-leave', 'btn-resume', 'btn-fullscreen',
+  'btn-help', 'btn-keys3', 'btn-leave2', 'btn-help-close', 'btn-conflict-take',
+  'btn-conflict-keep', 'btn-keys-reset', 'btn-keys-close'] as const;
+const INPUT_IDS = ['handle', 'newlobby', 'newpass', 'sound-muted', 'sound-volume'] as const;
+const SELECT_IDS = ['newmode', 'pickd', 'pickf'] as const;
+type ButtonId = typeof BUTTON_IDS[number];
+type InputId = typeof INPUT_IDS[number];
+type SelectId = typeof SELECT_IDS[number];
+function hasId<const T extends readonly string[]>(ids: T, id: string): id is T[number] {
+  return ids.some(item => item === id);
+}
+function $(id: ButtonId): HTMLButtonElement;
+function $(id: InputId): HTMLInputElement;
+function $(id: SelectId): HTMLSelectElement;
+function $(id: 'mini'): HTMLCanvasElement;
+function $(id: 'portrait'): HTMLImageElement;
+function $(id: 'sound-volume-value'): HTMLOutputElement;
+function $(id: string): HTMLElement;
+function $(id: string): HTMLElement {
+  const found = document.getElementById(id);
+  if (!(found instanceof HTMLElement)) throw new Error(`missing League element #${id}`);
+  if (hasId(BUTTON_IDS, id)) {
+    if (!(found instanceof HTMLButtonElement)) throw new Error(`League #${id} is not a button`);
+  }
+  if (hasId(INPUT_IDS, id)
+      && !(found instanceof HTMLInputElement)) throw new Error(`League #${id} is not an input`);
+  if (hasId(SELECT_IDS, id) && !(found instanceof HTMLSelectElement))
+    throw new Error(`League #${id} is not a select`);
+  if (id === 'mini' && !(found instanceof HTMLCanvasElement)) throw new Error('missing League minimap');
+  if (id === 'portrait' && !(found instanceof HTMLImageElement)) throw new Error('missing League portrait');
+  if (id === 'sound-volume-value' && !(found instanceof HTMLOutputElement)) throw new Error('missing sound output');
+  return found;
+}
+function all(parent: ParentNode, selector: string): HTMLElement[] {
+  return Array.from(parent.querySelectorAll(selector), found => {
+    if (!(found instanceof HTMLElement)) throw new Error(`League selector ${selector} is not HTML`);
+    return found;
+  });
+}
+function child(parent: Element, selector: string): HTMLElement {
+  const found = parent.querySelector(selector);
+  if (!(found instanceof HTMLElement)) throw new Error(`missing League child ${selector}`);
+  return found;
+}
+function optionalChild(parent: Element, selector: string): HTMLElement | null {
+  const found = parent.querySelector(selector);
+  return found instanceof HTMLElement ? found : null;
+}
+function canvas(): HTMLCanvasElement | null {
+  const found = document.querySelector('#ember-root canvas');
+  return found instanceof HTMLCanvasElement ? found : null;
+}
+const esc = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] ?? c));
+const readSaved = (key: string, fallback: unknown, store: Storage = localStorage): unknown => {
+  try { const raw = store.getItem(key); return raw === null ? fallback : (JSON.parse(raw) as unknown) ?? fallback; }
+  catch { return fallback; }
+};
+const save = (key: string, value: unknown): void => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+const fmtTime = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const ART = ['../v2/art/swarm.webp', '../v2/art/emberknight.webp', '../v2/art/hallow.webp', '../v2/art/bogmaw.webp', '../v2/art/tessera.webp'];
 const EMBLEM = ['◈', '♜', '✦', '⚓', '⌛'];
-const CHAMP_RGB = (c) => c.colour.map((x) => Math.round(x * 255)).join(',');
-const icon = (id) => `<svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="../v2/art/icons.svg#${esc(id)}"></use></svg>`;
-function paintIcon(el, id) {
-  if (el.dataset.icon !== id) { el.innerHTML = icon(id); el.dataset.icon = id; }
+const CHAMP_RGB = (c: ChampionData): string => c.colour.map((x) => Math.round(x * 255)).join(',');
+const icon = (id: string): string => `<svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="../v2/art/icons.svg#${esc(id)}"></use></svg>`;
+function paintIcon(el: HTMLElement, id: string): void {
+  if (el.dataset['icon'] !== id) { el.innerHTML = icon(id); el.dataset['icon'] = id; }
 }
 
-let resolveLeagueReady;
+let resolveLeagueReady: (value: LeagueWasm | null) => void = () => {};
 window.leagueReady = new Promise((resolve) => { resolveLeagueReady = resolve; });
-document.body.dataset.leagueBoot = 'loading';
+document.body.dataset['leagueBoot'] = 'loading';
 
-let wasm = null, PROTO = 0, DATA = null;
-let chosen = null, candidates = [], wrongProto = [];
-let launched = false, mode = 3, shopOpen = false, lastPhase = '', local = false, latest = null, lastAim = null, lastShop = '', pendingPick = null;
+let wasm: LeagueWasm | null = null, PROTO = 0, DATA: GameData | null = null;
+const gameData = (): GameData => { if (!DATA) throw new Error('League data is unavailable'); return DATA; };
+let chosen: HostChoice | null = null, candidates: HostChoice[] = [], wrongProto: HostChoice[] = [];
+let launched = false, mode = 3, shopOpen = false, lastPhase = '', local = false;
+let latest: HudState | null = null, lastAim: [number, number] | null = null, lastShop = '';
+let pendingPick: { champ: number; d: number; f: number; runes: number[]; at: number; noticeBefore: string | null | undefined } | null = null;
 
 // The loader emits, this page renders. The note above the board is the one
 // line a player is already reading while the bridge loads, so the download,
 // the compile and the engine's own start go there instead of leaving it on
 // its placeholder for the whole load.
-function paintLoad(e) {
+function paintLoad(e: PageEvent): void {
   if (e.phase === 'host') {
     if (e.status !== 'begin') {
       // The background retry lands after load resolves. Route it through the
@@ -56,7 +355,7 @@ try {
     bundle: './pkg/league.js',
     onEvent: paintLoad,
   });
-  wasm = ember.exports;
+  wasm = leagueWasmFrom(ember.exports);
   discovered = ember;
   const fullVersion = ember.version || wasm.package_version();
   const versionLabel = `Version ${fullVersion.split('.')[0]}`;
@@ -64,26 +363,26 @@ try {
   $('release-version').title = `Full version ${fullVersion}`;
   document.title = `UltimateLegue · ${versionLabel} · Ember`;
   PROTO = typeof ember.proto === 'number' ? ember.proto : wasm.proto_version();
-  DATA = JSON.parse(wasm.data_json());
+  DATA = parseBridge(wasm.data_json(), isData);
 } catch (e) {
   wasm = null;
   console.error(e);
   const n = $('engine-note');
   n.classList.add('bad');
   n.textContent = 'The game could not load. Reload the page to try again.';
-  for (const id of ['btn-practice', 'btn-practice3', 'btn-create', 'btn-quick']) $(id).disabled = true;
+  for (const id of ['btn-practice', 'btn-practice3', 'btn-create', 'btn-quick'] as const) $(id).disabled = true;
 }
 
 // ---- keybindings -----------------------------------------------------------
 
-const ACTIONS = [
+const ACTIONS: Array<[string, string]> = [
   ['q', 'Q ability'], ['w', 'W ability'], ['e', 'E ability'], ['r', 'R ability'],
   ['d', 'D spell'], ['f', 'F spell'],
   ['item1', 'Item 1'], ['item2', 'Item 2'], ['item3', 'Item 3'],
   ['item4', 'Item 4'], ['item5', 'Item 5'], ['item6', 'Item 6'],
   ['stop', 'Stop moving'], ['shop', 'Open shop'], ['attackMove', 'Attack-move'],
 ];
-const DEFAULT_KEYS = {
+const DEFAULT_KEYS: BindingMap = {
   q: 'KeyQ', w: 'KeyW', e: 'KeyE', r: 'KeyR',
   d: 'KeyD', f: 'KeyF',
   item1: 'Digit1', item2: 'Digit2', item3: 'Digit3',
@@ -91,7 +390,7 @@ const DEFAULT_KEYS = {
   stop: 'KeyS', shop: 'KeyB', attackMove: 'KeyA',
 };
 const RESERVED = new Set(['Escape', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
-const RESERVED_MSG = {
+const RESERVED_MSG: BindingMap = {
   Escape: 'Esc is fixed for menus and cannot be remapped.',
   ShiftLeft: 'Shift is the rank modifier and cannot be remapped.',
   ShiftRight: 'Shift is the rank modifier and cannot be remapped.',
@@ -99,31 +398,31 @@ const RESERVED_MSG = {
   ControlRight: 'Ctrl is the rank modifier and cannot be remapped.',
 };
 
-function sanitizeKeys(raw) {
+function sanitizeKeys(raw: unknown): BindingMap {
   const out = { ...DEFAULT_KEYS };
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const act of Object.keys(DEFAULT_KEYS)) {
-      const v = raw[act];
+      const v = (raw as UnknownRecord)[act];
       if (typeof v === 'string' && v.length > 0 && v.length < 32) out[act] = v;
     }
   }
   return out;
 }
 let keys = sanitizeKeys(readSaved('ember-league-v3-keys', {}));
-const actionLabel = (act) => (ACTIONS.find(([a]) => a === act) ?? [act, act])[1];
+const actionLabel = (act: string): string => (ACTIONS.find(([a]) => a === act) ?? [act, act])[1] ?? act;
 
-let keyOpts = null;
-function optionLabels() {
+let keyOpts: BindingMap | null = null;
+function optionLabels(): BindingMap | null {
   if (!keyOpts && wasm?.binding_options_json) {
     try {
-      const v = JSON.parse(wasm.binding_options_json());
-      if (Array.isArray(v)) keyOpts = Object.fromEntries(v.map((o) => [o.code, o.label]));
-      else if (v && typeof v === 'object') keyOpts = Object.fromEntries(Object.entries(v).map(([c, o]) => [c, o && typeof o === 'object' ? o.label : o]));
+      const v = parseBridge(wasm.binding_options_json(), isOptions);
+      keyOpts = Object.fromEntries(v.map((o) => [o.code, o.label]));
     } catch { keyOpts = null; }
   }
   return keyOpts;
 }
-function keyLabel(code) {
+function keyLabel(code: string | undefined): string {
+  if (code === undefined) return '';
   const opts = optionLabels();
   if (opts?.[code]) return opts[code];
   if (code.startsWith('Key')) return code.slice(3);
@@ -132,27 +431,29 @@ function keyLabel(code) {
   return code;
 }
 const hasBindingApi = () => typeof wasm?.set_bindings_json === 'function';
-const setEnabled = (v) => { try { wasm?.set_input_enabled?.(v); } catch {} };
+const setEnabled = (v: boolean): void => { try { wasm?.set_input_enabled(v); } catch {} };
 
-let keysOpen = false, listening = null, conflict = null;
+let keysOpen = false, listening: string | null = null;
+let conflict: { act: string; code: string; other: string } | null = null;
 let bindingRecoveryNote = '';
-let keysReturnFocus = null;
-const typingTarget = (el) => !!el?.closest?.('input, textarea, select, [contenteditable="true"]');
-const visible = (id) => !$(id).classList.contains('hidden');
+let keysReturnFocus: HTMLElement | null = null;
+const typingTarget = (el: EventTarget | null): boolean => el instanceof Element
+  && !!el.closest('input, textarea, select, [contenteditable="true"]');
+const visible = (id: string): boolean => !$(id).classList.contains('hidden');
 function syncInputLock() {
   setEnabled(!(keysOpen || visible('pause') || visible('help') || typingTarget(document.activeElement)));
 }
 document.addEventListener('focusin', syncInputLock);
 document.addEventListener('focusout', () => queueMicrotask(syncInputLock));
-const setKeyStatus = (text, bad = false) => {
+const setKeyStatus = (text: string, bad = false): void => {
   const el = $('key-status');
   el.textContent = text || '';
   el.classList.toggle('bad', bad);
 };
-function applyKeys(next) {
-  if (!hasBindingApi()) throw new Error('keybindings are unavailable');
-  wasm.set_bindings_json(JSON.stringify(next));
-  keys = JSON.parse(wasm.bindings_json());
+function applyKeys(next: BindingMap): void {
+  if (!wasm || !hasBindingApi()) throw new Error('keybindings are unavailable');
+  sendBridge('set_bindings_json', next);
+  keys = parseBridge(wasm.bindings_json(), isBindings);
 }
 const persistKeys = () => save('ember-league-v3-keys', keys);
 
@@ -179,7 +480,7 @@ function paintKeys() {
       <span class="kchip">${listening === act ? 'press…' : esc(keyLabel(keys[act]))}</span>
       <button class="kset" data-act="${act}">${listening === act ? 'listening' : 'change'}</button>
     </div>`).join('');
-  $('key-rows').querySelectorAll('.kset').forEach((b) => { b.onclick = () => startListening(b.dataset.act); });
+  all($('key-rows'), '.kset').forEach((b) => { b.onclick = () => startListening(b.dataset['act'] ?? ''); });
   const cf = $('key-conflict');
   if (conflict) {
     cf.classList.remove('hidden');
@@ -188,7 +489,7 @@ function paintKeys() {
     cf.classList.add('hidden');
   }
 }
-function startListening(act) {
+function startListening(act: string): void {
   listening = act;
   conflict = null;
   setKeyStatus(`Press any key for ${actionLabel(act)}…  (Esc cancels)`);
@@ -199,7 +500,7 @@ function cancelListening() {
   setKeyStatus('');
   paintKeys();
 }
-function bindAction(act, code) {
+function bindAction(act: string, code: string): void {
   if (keys[act] === code) {
     listening = null;
     setKeyStatus(`${actionLabel(act)} is already on ${keyLabel(code)}.`);
@@ -211,23 +512,24 @@ function bindAction(act, code) {
     persistKeys();
     setKeyStatus(`${actionLabel(act)} → ${keyLabel(code)}`);
   } catch (e) {
-    setKeyStatus(`Engine rejected: ${String(e.message ?? e)}`, true);
+    setKeyStatus(`Engine rejected: ${e instanceof Error ? e.message : String(e)}`, true);
   }
   listening = null;
   paintKeys();
   paintHudKeys();
 }
-function resolveConflict(take) {
+function resolveConflict(take: boolean): void {
   if (!conflict) return;
   const { act, code, other } = conflict;
   const oldAct = keys[act];
+  if (oldAct === undefined) return;
   if (take) {
     try {
       applyKeys({ ...keys, [act]: code, [other]: oldAct });
       persistKeys();
       setKeyStatus(`Swapped: ${actionLabel(act)} → ${keyLabel(code)}, ${actionLabel(other)} → ${keyLabel(oldAct)}.`);
     } catch (e) {
-      setKeyStatus(`Engine rejected the swap: ${String(e.message ?? e)}`, true);
+    setKeyStatus(`Engine rejected the swap: ${e instanceof Error ? e.message : String(e)}`, true);
     }
   } else {
     setKeyStatus('Kept the previous bindings.');
@@ -244,32 +546,32 @@ function resetKeys() {
     persistKeys();
     setKeyStatus('Reset to defaults.');
   } catch (e) {
-    setKeyStatus(`Engine rejected the reset: ${String(e.message ?? e)}`, true);
+    setKeyStatus(`Engine rejected the reset: ${e instanceof Error ? e.message : String(e)}`, true);
   }
   paintKeys();
   paintHudKeys();
 }
 function paintHudKeys() {
   const abilKey = ['q', 'w', 'e', 'r'], spellKey = ['d', 'f'];
-  document.querySelectorAll('#abils .slot').forEach((el) => {
-    const k = el.querySelector('.key');
-    if (k) k.textContent = keyLabel(keys[abilKey[Number(el.dataset.abil)]]);
+  all(document, '#abils .slot').forEach((el) => {
+    const k = optionalChild(el, '.key');
+    if (k) k.textContent = keyLabel(keys[abilKey[Number(el.dataset['abil'])] ?? '']);
   });
-  document.querySelectorAll('#spells .slot').forEach((el) => {
-    const k = el.querySelector('.key');
-    if (k) k.textContent = keyLabel(keys[spellKey[Number(el.dataset.spell)]]);
+  all(document, '#spells .slot').forEach((el) => {
+    const k = optionalChild(el, '.key');
+    if (k) k.textContent = keyLabel(keys[spellKey[Number(el.dataset['spell'])] ?? '']);
   });
-  document.querySelectorAll('#islots .slot').forEach((el) => {
-    const k = el.querySelector('.key');
-    if (k) k.textContent = keyLabel(keys[`item${Number(el.dataset.item) + 1}`]);
+  all(document, '#islots .slot').forEach((el) => {
+    const k = optionalChild(el, '.key');
+    if (k) k.textContent = keyLabel(keys[`item${Number(el.dataset['item']) + 1}`]);
   });
   renderHelpKeys();
-  document.querySelectorAll('[data-key-label]').forEach(el => { el.textContent = keyLabel(keys[el.dataset.keyLabel]); });
-  $('btn-shop').textContent = `${shopOpen ? 'Close shop' : 'Shop'} [${keyLabel(keys.shop)}]`;
+  all(document, '[data-key-label]').forEach(el => { el.textContent = keyLabel(keys[el.dataset['keyLabel'] ?? '']); });
+  $('btn-shop').textContent = `${shopOpen ? 'Close shop' : 'Shop'} [${keyLabel(keys['shop'])}]`;
   lastShop = '';
 }
 function openKeys() {
-  keysReturnFocus = document.activeElement;
+  keysReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   keysOpen = true;
   listening = null;
   conflict = null;
@@ -300,7 +602,7 @@ $('btn-conflict-keep').onclick = () => resolveConflict(false);
 addEventListener('keydown', (e) => {
   if (!keysOpen) {
     // Winit consumes canvas key defaults. Let Tab leave the field normally.
-    if (e.code === 'Tab' && e.target.matches?.('#ember-root canvas')) e.stopImmediatePropagation();
+    if (e.code === 'Tab' && e.target instanceof Element && e.target.matches('#ember-root canvas')) e.stopImmediatePropagation();
     return;
   }
   if (listening) {
@@ -326,8 +628,8 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeKeys(); }
   if (e.code === 'Tab') {
-    const buttons = [...$('keys').querySelectorAll('button:not(:disabled)')].filter(el => el.getClientRects().length);
-    const i = buttons.indexOf(document.activeElement);
+    const buttons = all($('keys'), 'button:not(:disabled)').filter(el => el.getClientRects().length);
+    const i = document.activeElement instanceof HTMLElement ? buttons.indexOf(document.activeElement) : -1;
     if (e.shiftKey && i <= 0) { e.preventDefault(); buttons.at(-1)?.focus(); }
     else if (!e.shiftKey && (i < 0 || i === buttons.length - 1)) { e.preventDefault(); buttons[0]?.focus(); }
   }
@@ -335,15 +637,15 @@ addEventListener('keydown', (e) => {
 
 // ---- page keys (shop, menus, scroll) ---------------------------------------
 
-const typing = (e) => typingTarget(e.target);
+const typing = (e: KeyboardEvent): boolean => typingTarget(e.target);
 addEventListener('keydown', (e) => {
   if (keysOpen) return;
   const modal = visible('help') ? $('help') : visible('pause') ? $('pause') : null;
   if (e.code === 'Tab' && modal) {
     // Inputs (the sound mute and volume) and anything tabbable belong to the cycle too.
-    const controls = [...modal.querySelectorAll('button, a[href], summary, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-      .filter(el => el.getClientRects().length && !el.disabled);
-    const index = controls.indexOf(document.activeElement);
+    const controls = all(modal, 'button, a[href], summary, input, select, textarea, [tabindex]:not([tabindex="-1"])')
+      .filter(el => el.getClientRects().length && (!(el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) || !el.disabled));
+    const index = document.activeElement instanceof HTMLElement ? controls.indexOf(document.activeElement) : -1;
     if (e.shiftKey && index <= 0) { e.preventDefault(); controls.at(-1)?.focus(); }
     else if (!e.shiftKey && (index < 0 || index === controls.length - 1)) { e.preventDefault(); controls[0]?.focus(); }
     return;
@@ -360,25 +662,25 @@ addEventListener('keydown', (e) => {
   if (typing(e)) return;
   if (launched && Object.values(keys).includes(e.code)) e.preventDefault();
   if (e.repeat || !launched) return;
-  if (e.code === keys.shop && !visible('pause') && !visible('help')) { e.preventDefault(); setShop(!shopOpen); return; }
+  if (e.code === keys['shop'] && !visible('pause') && !visible('help')) { e.preventDefault(); setShop(!shopOpen); return; }
 }, { capture: true });
 
 document.addEventListener('pointermove', (e) => {
-  if (!e.target.matches('#ember-root canvas')) return;
+  if (!(e.target instanceof HTMLCanvasElement) || !e.target.matches('#ember-root canvas')) return;
   const r = e.target.getBoundingClientRect();
   lastAim = [2 * (e.clientX - r.left) / r.width - 1, 1 - 2 * (e.clientY - r.top) / r.height];
 });
-document.addEventListener('contextmenu', (e) => { if (e.target.matches('#ember-root canvas')) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target instanceof Element && e.target.matches('#ember-root canvas')) e.preventDefault(); });
 
 // ---- menus ------------------------------------------------------------------
 
-const showStatus = (text) => { $('status-text').textContent = text; $('status').classList.toggle('hidden', !text); };
+const showStatus = (text: string): void => { $('status-text').textContent = text; $('status').classList.toggle('hidden', !text); };
 $('btn-leave').onclick = $('btn-recover').onclick = $('btn-leave2').onclick = () => location.reload();
-const fail = (msg) => showStatus('Unable to start the game: ' + (msg || 'see browser console'));
+const fail = (msg: unknown): void => showStatus('Unable to start the game: ' + String(msg || 'see browser console'));
 window.addEventListener('error', (e) => fail(e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
 
-let guideReturnFocus = null;
+let guideReturnFocus: HTMLElement | null = null;
 function openPause() {
   $('pause').classList.remove('hidden');
   syncFullscreen();
@@ -387,16 +689,16 @@ function openPause() {
 }
 function closePause() {
   $('pause').classList.add('hidden');
-  document.querySelector('#ember-root canvas')?.focus({ preventScroll: true });
+  canvas()?.focus({ preventScroll: true });
   syncInputLock();
 }
-function openOverlay(id) {
-  guideReturnFocus = document.activeElement;
+function openOverlay(id: string): void {
+  guideReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   $(id).classList.remove('hidden');
   $('btn-help-close').focus({ preventScroll: true });
   syncInputLock();
 }
-function closeOverlay(id) {
+function closeOverlay(id: string): void {
   $(id).classList.add('hidden');
   guideReturnFocus?.focus?.({ preventScroll: true });
   syncInputLock();
@@ -414,21 +716,29 @@ function syncFullscreen() {
 // ---- V4 confirmed feedback and gesture-gated sound --------------------------
 
 const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
-const soundSaved = readSaved('ember-league-v4-sound', {});
-const sound = {
-  muted: soundSaved?.muted === true,
-  volume: Number.isFinite(soundSaved?.volume) ? Math.max(0, Math.min(1, soundSaved.volume)) : .35,
+const soundSavedRaw = readSaved('ember-league-v4-sound', {});
+const soundSaved = isRecord(soundSavedRaw) ? soundSavedRaw : {};
+type Voice = { nodes: AudioNode[]; oscillators: OscillatorNode[] };
+type SoundState = { muted: boolean; volume: number; context: AudioContext | null;
+  master: GainNode | null; limiter: DynamicsCompressorNode | null; voices: Set<Voice>;
+  last: number; kinds: Map<string, number>; tokens: number; refill: number };
+const sound: SoundState = {
+  muted: soundSaved['muted'] === true,
+  volume: typeof soundSaved['volume'] === 'number' && Number.isFinite(soundSaved['volume'])
+    ? Math.max(0, Math.min(1, soundSaved['volume'])) : .35,
   context: null, master: null, limiter: null, voices: new Set(),
   last: -Infinity, kinds: new Map(), tokens: 6, refill: 0,
 };
-let feedbackSession = null, feedbackCursor = 0, discardFeedback = true, lastOwnLevel = null;
-const floatNodes = new Map(), readyStates = new Map(), readyUntil = new Map();
+let feedbackSession: number | null = null, feedbackCursor = 0, discardFeedback = true;
+let lastOwnLevel: { uid: number; level: number } | null = null;
+const floatNodes = new Map<string, HTMLElement>();
+const readyStates = new Map<string, number>(), readyUntil = new Map<string, number>();
 const feedbackKinds = new Set(['damage', 'crit', 'heal', 'level']);
-const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
+const clamp01 = (value: unknown): number => Math.max(0, Math.min(1, Number(value) || 0));
 
 function paintSoundSettings() {
   $('sound-muted').checked = sound.muted;
-  $('sound-volume').value = Math.round(sound.volume * 100);
+  $('sound-volume').value = String(Math.round(sound.volume * 100));
   $('sound-volume-value').value = `${Math.round(sound.volume * 100)}%`;
   $('sound-state').textContent = sound.muted || sound.volume === 0 ? 'Combat sounds are muted. Visual feedback stays on.'
     : document.hidden ? 'Sound is paused while this tab is hidden.'
@@ -445,7 +755,7 @@ function stopVoices() {
   }
   sound.voices.clear();
 }
-async function unlockSound(event) {
+async function unlockSound(event: Event): Promise<void> {
   if (!event?.isTrusted || !navigator.userActivation?.isActive || document.hidden || sound.muted || sound.volume === 0) return;
   try {
     if (!sound.context) {
@@ -467,7 +777,7 @@ async function unlockSound(event) {
 }
 document.addEventListener('pointerdown', unlockSound, { capture: true, passive: true });
 document.addEventListener('keydown', event => { if (!event.repeat) unlockSound(event); }, { capture: true });
-function saveSound(event) {
+function saveSound(event: Event): void {
   sound.muted = $('sound-muted').checked;
   sound.volume = clamp01(Number($('sound-volume').value) / 100);
   save('ember-league-v4-sound', { muted: sound.muted, volume: sound.volume });
@@ -479,29 +789,32 @@ $('sound-muted').addEventListener('change', saveSound);
 $('sound-volume').addEventListener('input', saveSound);
 paintSoundSettings();
 
-function playCue(kind, sx = .5, champ = 0) {
+function playCue(kind: string, sx = .5, champ = 0): void {
   const context = sound.context;
   if (!context || context.state !== 'running' || document.hidden || sound.muted || sound.volume <= 0) return;
   const now = context.currentTime;
   sound.tokens = Math.min(6, sound.tokens + Math.max(0, now - sound.refill) * 8); sound.refill = now;
-  const perKind = { attack: .1, hit: .1, crit: .18, cast: .15, hurt: .22, heal: .3, level: .8 };
-  if (!Object.hasOwn(perKind, kind) || sound.voices.size >= 6 || sound.tokens < 1 || now - sound.last < .04 || now - (sound.kinds.get(kind) ?? -Infinity) < perKind[kind]) return;
+  const perKind: Record<string, number> = { attack: .1, hit: .1, crit: .18, cast: .15, hurt: .22, heal: .3, level: .8 };
+  if (!Object.hasOwn(perKind, kind) || sound.voices.size >= 6 || sound.tokens < 1 || now - sound.last < .04 || now - (sound.kinds.get(kind) ?? -Infinity) < (perKind[kind] ?? 0)) return;
   sound.tokens -= 1; sound.last = now; sound.kinds.set(kind, now);
   const castPitch = [440, 220, 660, 160, 520][champ] || 440;
-  const [wave, start, end, duration, overtone] = {
+  const cue: Record<string, [OscillatorType, number, number, number, number]> = {
     attack: ['triangle', 150, 80, .075, 2], hit: ['triangle', 310, 105, .09, 2.3],
     crit: ['triangle', 520, 150, .14, 1.5], cast: ['sine', castPitch, castPitch * 1.4, .17, 1.5],
     hurt: ['triangle', 95, 48, .12, 1.4], heal: ['sine', 660, 880, .2, 1.5],
     level: ['sine', 523, 1046, .28, 1.25],
-  }[kind];
-  const voice = { nodes: [], oscillators: [] };
-  let destination = sound.master;
+  };
+  const selected = cue[kind];
+  if (!selected || !sound.master) return;
+  const [wave, start, end, duration, overtone] = selected;
+  const voice: Voice = { nodes: [], oscillators: [] };
+  let destination: AudioNode = sound.master;
   if (typeof context.createStereoPanner === 'function') {
     const pan = context.createStereoPanner();
     pan.pan.value = motionPreference.matches ? 0 : (clamp01(sx) - .5) * .35;
     pan.connect(destination); destination = pan; voice.nodes.push(pan);
   }
-  for (const [ratio, strength] of [[1, .12], [overtone, .045]]) {
+  for (const [ratio, strength] of [[1, .12], [overtone, .045]] as Array<[number, number]>) {
     const oscillator = context.createOscillator(), envelope = context.createGain();
     oscillator.type = wave;
     oscillator.frequency.setValueAtTime(start * ratio, now);
@@ -514,7 +827,8 @@ function playCue(kind, sx = .5, champ = 0) {
     voice.nodes.push(oscillator, envelope); voice.oscillators.push(oscillator);
   }
   sound.voices.add(voice);
-  voice.oscillators[0].onended = () => { for (const node of voice.nodes) node.disconnect(); sound.voices.delete(voice); };
+  const first = voice.oscillators[0];
+  if (first) first.onended = () => { for (const node of voice.nodes) node.disconnect(); sound.voices.delete(voice); };
 }
 
 function clearFeedbackVisuals() {
@@ -524,8 +838,8 @@ function clearFeedbackVisuals() {
   $('target-panel').classList.add('hidden');
   $('order-status').classList.add('hidden');
   $('impact-frame').style.opacity = '0';
-  document.querySelectorAll('.ready-cue, .action-blocked').forEach(node => node.classList.remove('ready-cue', 'action-blocked'));
-  document.querySelectorAll('.ready-word').forEach(node => node.remove());
+  all(document, '.ready-cue, .action-blocked').forEach(node => node.classList.remove('ready-cue', 'action-blocked'));
+  all(document, '.ready-word').forEach(node => node.remove());
   readyStates.clear(); readyUntil.clear();
 }
 document.addEventListener('visibilitychange', () => {
@@ -536,34 +850,34 @@ document.addEventListener('visibilitychange', () => {
 motionPreference.addEventListener('change', () => { discardFeedback = true; clearFeedbackVisuals(); });
 window.addEventListener('pagehide', () => { stopVoices(); sound.context?.suspend().catch(() => {}); });
 
-function paintReadyCues(me, now) {
-  document.querySelectorAll('#abils .slot, #spells .slot').forEach(el => {
-    const ability = el.dataset.abil !== undefined;
-    const index = Number(ability ? el.dataset.abil : el.dataset.spell), key = `${ability ? 'a' : 's'}${index}`;
+function paintReadyCues(me: HudMe, now: number): void {
+  all(document, '#abils .slot, #spells .slot').forEach(el => {
+    const ability = el.dataset['abil'] !== undefined;
+    const index = Number(ability ? el.dataset['abil'] : el.dataset['spell']), key = `${ability ? 'a' : 's'}${index}`;
     const cooldown = Number((ability ? me.cd : me.scd)?.[index]);
     const rank = ability ? me.rk?.[index] : 1;
     const before = readyStates.get(key);
     // A crossing creates one deadline. Subsequent HUD polls never restart it.
-    if (before > .05 && cooldown <= .05 && rank && me.alive) readyUntil.set(key, now + 850);
+    if (before !== undefined && before > .05 && cooldown <= .05 && rank && me.alive) readyUntil.set(key, now + 850);
     readyStates.set(key, cooldown);
     const ready = (readyUntil.get(key) || 0) > now && cooldown <= .05 && rank && me.alive;
     el.classList.toggle('ready-cue', !!ready);
-    let word = el.querySelector('.ready-word');
+    let word = optionalChild(el, '.ready-word');
     if (ready && !word) { word = document.createElement('span'); word.className = 'ready-word'; word.textContent = 'READY'; el.append(word); }
     else if (!ready) { word?.remove(); readyUntil.delete(key); }
   });
 }
 
-function renderFeedback(h) {
+function renderFeedback(h: HudState): void {
   const feedback = h.feedback, me = h.me, now = performance.now();
   if (!feedback || h.phase !== 'live' || !me || document.hidden) { clearFeedbackVisuals(); return; }
   const newSession = feedback.session !== feedbackSession;
   if (newSession) { clearFeedbackVisuals(); feedbackSession = feedback.session; feedbackCursor = 0; lastOwnLevel = null; }
   const skip = discardFeedback || newSession;
   discardFeedback = false;
-  const priorCursor = feedbackCursor, active = new Set(), cues = [];
+  const priorCursor = feedbackCursor, active = new Set<string>(), cues: Array<[string, number]> = [];
   const events = Array.isArray(feedback.events) ? feedback.events.slice(-48) : [];
-  const textPriority = event => ({ level: 5, crit: 4, heal: 2, damage: event.unit === me.uid ? 3 : 1 }[event.kind] || 0);
+  const textPriority = (event: FeedbackEvent): number => ({ level: 5, crit: 4, heal: 2, damage: event.unit === me.uid ? 3 : 1 } as Record<string, number>)[event.kind] || 0;
   const shown = new Set(events.filter(event => feedbackKinds.has(event.kind) && event.left > 0)
     .sort((a, b) => textPriority(b) - textPriority(a) || b.id - a.id).slice(0, 14).map(event => `${feedback.session}:${event.id}`));
   for (const [id, node] of floatNodes) if (!shown.has(id)) { node.remove(); floatNodes.delete(id); }
@@ -575,7 +889,7 @@ function renderFeedback(h) {
     const ownSource = me.uid > 0 && event.source === me.uid;
     const ownVictim = me.uid > 0 && event.unit === me.uid;
     if (fresh) {
-      if (event.kind === 'damage' && ownVictim && Number.isFinite(event.amount) && event.amount > 0) cues.push(['hurt', event.sx]);
+      if (event.kind === 'damage' && ownVictim && event.amount !== null && Number.isFinite(event.amount) && event.amount > 0) cues.push(['hurt', event.sx]);
       else if (ownSource && ['attack', 'hit', 'crit', 'cast', 'heal'].includes(event.kind)) cues.push([event.kind, event.sx]);
       else if (event.kind === 'heal' && ownVictim) cues.push(['heal', event.sx]);
     }
@@ -587,14 +901,14 @@ function renderFeedback(h) {
     if (!node && floatNodes.size >= 14) continue;
     if (!node) {
       node = document.createElement('span'); node.className = 'combat-float';
-      node.dataset.event = id; node.dataset.kind = event.kind;
+      node.dataset['event'] = id; node.dataset['kind'] = event.kind;
       node.classList.toggle('own', ownVictim); $('combat-text').append(node); floatNodes.set(id, node);
     }
     active.add(id);
     // Same-id damage can grow during the short authoritative grouping window.
-    const text = event.kind === 'damage' && Number.isFinite(event.amount) && event.amount > 0 ? `−${Math.round(event.amount)}` : String(event.text || '');
+    const text = event.kind === 'damage' && event.amount !== null && Number.isFinite(event.amount) && event.amount > 0 ? `−${Math.round(event.amount)}` : String(event.text || '');
     if (node.textContent !== text) node.textContent = text;
-    const extra = { damage: 0, crit: 22, heal: 17, level: 36 }[event.kind];
+    const extra = ({ damage: 0, crit: 22, heal: 17, level: 36 } as Record<string, number>)[event.kind] ?? 0;
     if (!motionPreference.matches || !node.style.left) {
       node.style.left = `${event.sx * 100}%`; node.style.top = `${event.sy * 100}%`;
     }
@@ -604,14 +918,14 @@ function renderFeedback(h) {
   for (const [id, node] of floatNodes) if (!active.has(id)) { node.remove(); floatNodes.delete(id); }
   if (!skip && me.uid > 0 && lastOwnLevel?.uid === me.uid && me.lv > lastOwnLevel.level) cues.push(['level', .5]);
   lastOwnLevel = { uid: me.uid, level: me.lv };
-  const cuePriority = { hurt: 7, level: 6, crit: 5, cast: 4, heal: 3, hit: 2, attack: 1 };
-  cues.sort((a, b) => cuePriority[b[0]] - cuePriority[a[0]]);
-  if (cues.length) playCue(cues[0][0], cues[0][1], me.champ);
+  const cuePriority: Record<string, number> = { hurt: 7, level: 6, crit: 5, cast: 4, heal: 3, hit: 2, attack: 1 };
+  cues.sort((a, b) => (cuePriority[b[0]] ?? 0) - (cuePriority[a[0]] ?? 0));
+  if (cues[0]) playCue(cues[0][0], cues[0][1], me.champ);
   const hint = feedback.unavailable, toast = $('action-feedback');
-  const hasHint = hint?.left > 0 && typeof hint.text === 'string';
+  const hasHint = !!hint && hint.left > 0 && typeof hint.text === 'string';
   toast.classList.toggle('hidden', !hasHint);
-  if (hasHint && toast.textContent !== hint.text) toast.textContent = hint.text;
-  document.querySelectorAll('#abils .slot').forEach(el => el.classList.toggle('action-blocked', hasHint && Number(el.dataset.abil) === hint.slot));
+  if (hasHint && hint && toast.textContent !== hint.text) toast.textContent = hint.text;
+  all(document, '#abils .slot').forEach(el => el.classList.toggle('action-blocked', hasHint && Number(el.dataset['abil']) === hint?.slot));
   const target = feedback.target, hasTarget = target && target.hp > 0 && Number.isFinite(target.mh) && target.mh > 0;
   $('target-panel').classList.toggle('hidden', !hasTarget);
   if (hasTarget) {
@@ -619,9 +933,10 @@ function renderFeedback(h) {
     $('target-hp').textContent = `${Math.ceil(target.hp)} / ${Math.ceil(target.mh)} HP`;
     $('target-fill').style.width = `${clamp01(target.hp / target.mh) * 100}%`;
   }
-  const order = feedback.order, orderText = { move: 'Moving', attack_move: 'Attack move', attack: 'Attack target' }[order?.kind];
-  $('order-status').classList.toggle('hidden', !(order?.left > 0 && orderText));
-  if (orderText) { $('order-status').textContent = orderText; $('order-status').dataset.order = order.kind; }
+  const order = feedback.order;
+  const orderText = order ? { move: 'Moving', attack_move: 'Attack move', attack: 'Attack target' }[order.kind] : undefined;
+  $('order-status').classList.toggle('hidden', !(order && order.left > 0 && orderText));
+  if (orderText && order) { $('order-status').textContent = orderText; $('order-status').dataset['order'] = order.kind; }
   $('impact-frame').style.opacity = motionPreference.matches ? '0' : String(clamp01(feedback.impact));
   paintReadyCues(me, now);
 }
@@ -663,7 +978,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 function renderHelpKeys() {
-  const k = (a) => `<b>${esc(keyLabel(keys[a]))}</b>`;
+  const k = (a: string): string => `<b>${esc(keyLabel(keys[a]))}</b>`;
   $('help-keys').innerHTML = `
     <li><b>Right-click</b> clear ground to move or an enemy to follow and auto-attack. Left-click operates the UI.</li>
     <li>${k('attackMove')} attack-moves toward the cursor, engaging nearby enemies.</li>
@@ -676,8 +991,8 @@ function renderHelpKeys() {
 }
 
 function renderGuide() {
-  const rules = DATA.rules;
-  $('guide-progression').textContent = `Start at level 1 with one unspent point and no learned abilities. Every level grants another point, up to level ${rules.maxLevel}. Each ability has three ranks. Q, W and E can use available points immediately; R ranks unlock at levels ${DATA.ultimateLevels.join(', ')} and still cost a point. Use the + on an ability, or hold Shift/Ctrl and press its bound key.`;
+  const rules = gameData().rules;
+  $('guide-progression').textContent = `Start at level 1 with one unspent point and no learned abilities. Every level grants another point, up to level ${rules.maxLevel}. Each ability has three ranks. Q, W and E can use available points immediately; R ranks unlock at levels ${gameData().ultimateLevels.join(', ')} and still cost a point. Use the + on an ability, or hold Shift/Ctrl and press its bound key.`;
   $('guide-courts').textContent = `The neutral North Court grants +12% damage. The South Court grants +15 haste and +15% earned gold. The team landing the final hit receives a ${rules.boonSeconds}-second boon; each living teammate also earns gold and experience. You can hold one boon at a time: taking the other replaces it. Courts respawn ${rules.courtRespawn} seconds after destruction. They do not attack back.`;
   const tips = [
     'Ranged drone attacks. Q needs a nearby enemy champion or minion; W pierces a line. E creates an untargetable five-second copy. R needs an enemy champion and creates three copies for eight seconds: the initial volley casts Q/W, then the copies auto-attack. E and R replace old copies; copies disappear if you die.',
@@ -686,31 +1001,30 @@ function renderGuide() {
     'Melee claw attacks. Q stops on the first enemy champion or minion: champions are pulled and rooted; minions are damaged and slowed. W creates an aura that heals from damage dealt. E lunges to your cursor and hits nearby enemies. R damages and roots nearby enemies, with a simultaneous slow.',
     'Ranged clockwork attacks. Q damages the first enemy hit. W plants a trap for up to forty seconds; you can maintain three. E blinks and speeds you up. R makes a zone that repeatedly damages and roots enemies, then detonates. Faraway ground targets clamp to the ability range.',
   ];
-  $('guide-kits').innerHTML = DATA.champs.map((champ, index) => `<details><summary>${esc(champ.name)} <small>· ${esc(champ.title)}</small></summary><p>${esc(tips[index])}</p><p class="note">Base attack reach: ${champ.range} units · Base attack interval: ${champ.atkCd}s · Health: ${champ.hp} · Mana: ${champ.mana}</p>${['q', 'w', 'e', 'r'].map(action => { const ability = champ[action]; return `<article><h4>${action.toUpperCase()} · ${esc(ability.name)} <small>[<span data-key-label="${action}">${esc(keyLabel(keys[action]))}</span>]</small></h4><p>${esc(ability.desc)}</p><p class="note">Ranks 1 / 2 / 3 — mana ${ability.mana.join(' / ')} · base cooldown ${ability.cd.join(' / ')}s</p></article>`; }).join('')}</details>`).join('');
-  $('guide-spells').innerHTML = DATA.spells.map(spell => `<article><h4>${esc(spell.name)}</h4><p>${esc(spell.desc)} Cooldown: ${spell.cd}s. No mana cost.</p></article>`).join('') + '<p>Spells use independent cooldowns; ability haste does not shorten them. Flash travels up to seven units. Heal includes yourself and nearby allies. Smite can hit enemy minions and Courts, never champions or cores. Exhaust targets an enemy champion near the cursor.</p>';
-  $('guide-runes').innerHTML = DATA.runes.map(rune => `<article><h4>${esc(rune.name)}</h4><p>${esc(rune.desc)}</p></article>`).join('') + '<p>Riches increases earned gold, not your starting gold. Haste reduces ability cooldowns by the formula base cooldown × 100 / (100 + haste); it is not direct percentage reduction.</p>';
-  $('guide-items').innerHTML = DATA.items.map(item => `<article><h4>${esc(item.name)} · ${item.cost}g</h4><p>${esc(item.desc)}${item.charges ? ` ${item.charges} charges when purchased.` : ' Passive equipment; no key activation required.'}</p></article>`).join('');
+  $('guide-kits').innerHTML = gameData().champs.map((champ, index) => `<details><summary>${esc(champ.name)} <small>· ${esc(champ.title)}</small></summary><p>${esc(tips[index])}</p><p class="note">Base attack reach: ${champ.range} units · Base attack interval: ${champ.atkCd}s · Health: ${champ.hp} · Mana: ${champ.mana}</p>${(['q', 'w', 'e', 'r'] as const).map(action => { const ability = champ[action]; return `<article><h4>${action.toUpperCase()} · ${esc(ability.name)} <small>[<span data-key-label="${action}">${esc(keyLabel(keys[action]))}</span>]</small></h4><p>${esc(ability.desc)}</p><p class="note">Ranks 1 / 2 / 3 — mana ${ability.mana.join(' / ')} · base cooldown ${ability.cd.join(' / ')}s</p></article>`; }).join('')}</details>`).join('');
+  $('guide-spells').innerHTML = gameData().spells.map(spell => `<article><h4>${esc(spell.name)}</h4><p>${esc(spell.desc)} Cooldown: ${spell.cd}s. No mana cost.</p></article>`).join('') + '<p>Spells use independent cooldowns; ability haste does not shorten them. Flash travels up to seven units. Heal includes yourself and nearby allies. Smite can hit enemy minions and Courts, never champions or cores. Exhaust targets an enemy champion near the cursor.</p>';
+  $('guide-runes').innerHTML = gameData().runes.map(rune => `<article><h4>${esc(rune.name)}</h4><p>${esc(rune.desc)}</p></article>`).join('') + '<p>Riches increases earned gold, not your starting gold. Haste reduces ability cooldowns by the formula base cooldown × 100 / (100 + haste); it is not direct percentage reduction.</p>';
+  $('guide-items').innerHTML = gameData().items.map(item => `<article><h4>${esc(item.name)} · ${item.cost}g</h4><p>${esc(item.desc)}${item.charges ? ` ${item.charges} charges when purchased.` : ' Passive equipment; no key activation required.'}</p></article>`).join('');
 }
 
 // ---- shop -------------------------------------------------------------------
 
-function setShop(open) {
+function setShop(open: boolean): void {
   shopOpen = !!open && latest?.phase === 'live';
   $('shop').classList.toggle('hidden', !shopOpen);
-  $('btn-shop').textContent = `${shopOpen ? 'Close shop' : 'Shop'} [${keyLabel(keys.shop)}]`;
-  wasm_cmd({ shop: shopOpen });
-  if (shopOpen) renderShop(latest?.me);
+  $('btn-shop').textContent = `${shopOpen ? 'Close shop' : 'Shop'} [${keyLabel(keys['shop'])}]`;
+  sendBridge('cmd_json', { shop: shopOpen });
+  if (shopOpen) renderShop(latest?.me ?? null);
 }
 $('btn-shop').onclick = () => setShop(!shopOpen);
 
 // ---- engine commands --------------------------------------------------------
 
-function wasm_cmd(obj) {
-  try { wasm?.cmd_json(JSON.stringify(obj)); } catch (e) { console.error(e); }
-}
-function aimedCommand(kind, slot) {
-  const c = document.querySelector('#ember-root canvas');
-  wasm_cmd({ [kind]: slot, aim: lastAim, aspect: c ? c.clientWidth / c.clientHeight : 16 / 9 });
+function aimedCommand(kind: 'cast' | 'spell', slot: number): void {
+  const c = canvas();
+  const aim = lastAim, aspect = c ? c.clientWidth / c.clientHeight : 16 / 9;
+  if (kind === 'cast') sendBridge('cmd_json', { cast: slot, aim, aspect });
+  else sendBridge('cmd_json', { spell: slot, aim, aspect });
 }
 
 // ---- lobby ------------------------------------------------------------------
@@ -725,12 +1039,12 @@ try { $('handle').value = localStorage.getItem('ember-league-handle') || 'summon
 
 // One place decides what a ranking means for this page, whether it came from
 // the loader on the way in or from the refresh button later.
-function adoptHosts(r, proto = PROTO) {
+function adoptHosts(r: HostSelection, proto = PROTO): void {
   if (launched) return;
   chosen = r.chosen || null;
   candidates = r.candidates || [];
   wrongProto = r.wrongProto || [];
-  for (const id of ['btn-create', 'btn-quick']) $(id).disabled = !wasm || !(chosen || candidates[0]);
+  for (const id of ['btn-create', 'btn-quick'] as const) $(id).disabled = !wasm || !(chosen || candidates[0]);
   renderChip($('host-chip'), chosen, { wrongProto, proto });
 }
 
@@ -749,11 +1063,11 @@ async function showLobbies() {
   }
   const lists = await Promise.all(candidates.map((c) => listLobbies(c.url, { proto: PROTO || 0 }).catch(() => [])));
   if (launched) return;
-  const all = [];
-  candidates.forEach((host, i) => { for (const l of lists[i] || []) all.push({ host, lobby: l }); });
+  const found: Array<{ host: HostChoice; lobby: LobbyRow }> = [];
+  candidates.forEach((host, i) => { for (const l of lists[i] || []) if (isLobby(l)) found.push({ host, lobby: l }); });
   list.innerHTML = '';
-  if (!all.length) $('lobby-note').textContent = 'no open lobbies — create one';
-  for (const { host, lobby: l } of all) {
+  if (!found.length) $('lobby-note').textContent = 'no open lobbies — create one';
+  for (const { host, lobby: l } of found) {
     const li = document.createElement('li');
     const go = document.createElement('button');
     go.className = 'go';
@@ -779,12 +1093,16 @@ async function showLobbies() {
   }
 }
 
-function onlyHost(url) {
-  const entry = { name: '', league_ws: url, league_version: '', league_commit: '', updated: '' };
-  return { chosen: { ...entry, url }, candidates: [{ ...entry, url }], wrongProto: [] };
+function onlyHost(url: string): HostSelection {
+  const entry: HostEntryShape & { league_ws: string; league_version: string; league_commit: string; updated: string } =
+    { name: '', league_ws: url, league_version: '', league_commit: '', updated: '' };
+  const host: HostView = { entry, game: 'league', bookName: '', name: '', url,
+    version: '', versionNum: 0, commit: '', updated: '', proto: null,
+    players: 0, lobbies: 0, ok: false, rttMs: null, reason: null, legacy: true };
+  return { chosen: host, candidates: [host], wrongProto: [] };
 }
 
-function launchOnline(lobby, password, create, host) {
+function launchOnline(lobby: string, password: string | null, create: boolean, host: HostChoice): void {
   if (!wasm || launched) return;
   launched = true;
   local = false;
@@ -793,10 +1111,10 @@ function launchOnline(lobby, password, create, host) {
   $('menu').classList.add('hidden');
   $('draft').classList.remove('hidden');
   try {
-    wasm.start_online(JSON.stringify({
+    sendBridge('start_online', {
       ws: host.url, handle: handleValue(), lobby,
       password: password || '', create: !!create, mode,
-    }));
+    });
   } catch (e) {
     launched = false;
     $('menu').classList.remove('hidden');
@@ -825,17 +1143,19 @@ $('btn-quick').onclick = async () => {
   const host = chosen || candidates[0];
   if (!host) { $('lobby-note').textContent = 'no server right now'; return; }
   const rows = await listLobbies(host.url, { proto: PROTO });
-  const open = (rows || []).filter((l) => !l.racing && !l.has_password && l.players < l.cap && l.mode === Number($('newmode').value));
+  const open = (rows || []).filter(isLobby).filter((l) => !l.racing && !l.has_password && l.players < l.cap && l.mode === Number($('newmode').value));
   if (!open.length) {
     mode = Number($('newmode').value);
     launchOnline('Quick ' + Math.random().toString(36).slice(2, 8), '', true, host);
     return;
   }
-  mode = open[0].mode;
-  launchOnline(open[0].name, null, false, host);
+  const first = open[0];
+  if (!first) return;
+  mode = first.mode;
+  launchOnline(first.name, null, false, host);
 };
 
-function launchLocal(m) {
+function launchLocal(m: number): void {
   if (!wasm || launched) return;
   launched = true;
   local = true;
@@ -848,22 +1168,24 @@ function launchLocal(m) {
 
 // ---- draft ------------------------------------------------------------------
 
-let mySlot = 0, roster = [], picked = null, dSel = 0, fSel = 1, runes = [0, 1, 2];
+let mySlot = 0, roster: HudRoster[] = [], picked: number | null = null, dSel = 0, fSel = 1, runes = [0, 1, 2];
 let draftFeedback = '';
-let pages = readSaved('ember-league-pages', { A: [0, 1, 2], B: [3, 4, 0], C: [5, 6, 7] });
-if (!pages || typeof pages !== 'object' || Array.isArray(pages)) pages = {};
+const savedPages = readSaved('ember-league-pages', { A: [0, 1, 2], B: [3, 4, 0], C: [5, 6, 7] });
+let pages: Record<string, number[]> = isRecord(savedPages) ? Object.fromEntries(
+  Object.entries(savedPages).filter((entry): entry is [string, number[]] => Array.isArray(entry[1])
+    && entry[1].every(value => typeof value === 'number'))) : {};
 let curPage = 'A';
 let cardsBuilt = false;
 
 function buildDraftChrome() {
-  const opt = (v, t) => `<option value="${v}">${t}</option>`;
-  $('pickd').innerHTML = DATA.spells.map((s, i) => opt(i, s.name)).join('');
-  $('pickf').innerHTML = DATA.spells.map((s, i) => opt(i, s.name)).join('');
-  $('runebox').innerHTML = DATA.runes.map((r, i) =>
+  const opt = (v: number, t: string): string => `<option value="${v}">${t}</option>`;
+  $('pickd').innerHTML = gameData().spells.map((s, i) => opt(i, s.name)).join('');
+  $('pickf').innerHTML = gameData().spells.map((s, i) => opt(i, s.name)).join('');
+  $('runebox').innerHTML = gameData().runes.map((r, i) =>
     `<button class="rune" data-r="${i}" title="${esc(r.desc)}">${esc(r.name)}</button>`).join('');
-  $('runebox').querySelectorAll('.rune').forEach((el) => {
+  all($('runebox'), '.rune').forEach((el) => {
     el.onclick = () => {
-      const i = Number(el.dataset.r);
+      const i = Number(el.dataset['r']);
       runes = runes.includes(i) ? runes.filter((x) => x !== i) : [...(runes.length === 3 ? runes.slice(1) : runes), i];
       pages[curPage] = [...runes];
       save('ember-league-pages', pages);
@@ -874,29 +1196,29 @@ function buildDraftChrome() {
   for (const p of ['A', 'B', 'C']) {
     $('pg' + p).onclick = () => { curPage = p; runes = cleanRunes(pages[p] || [0, 1, 2]); sendPick(); paintRunes(); };
   }
-  $('btn-start').onclick = () => { sendPick(); wasm_cmd({ start: true }); };
-  $('pickd').onchange = () => { dSel = Number($('pickd').value); if (dSel === fSel) fSel = (dSel + 1) % DATA.spells.length; $('pickf').value = fSel; sendPick(); };
-  $('pickf').onchange = () => { fSel = Number($('pickf').value); if (fSel === dSel) dSel = (fSel + 1) % DATA.spells.length; $('pickd').value = dSel; sendPick(); };
-  runes = cleanRunes(pages.A || [0, 1, 2]);
-  $('pickd').value = dSel;
-  $('pickf').value = fSel;
+  $('btn-start').onclick = () => { sendPick(); sendBridge('cmd_json', { start: true }); };
+  $('pickd').onchange = () => { dSel = Number($('pickd').value); if (dSel === fSel) fSel = (dSel + 1) % gameData().spells.length; $('pickf').value = String(fSel); sendPick(); };
+  $('pickf').onchange = () => { fSel = Number($('pickf').value); if (fSel === dSel) dSel = (fSel + 1) % gameData().spells.length; $('pickd').value = String(dSel); sendPick(); };
+  runes = cleanRunes(pages['A'] || [0, 1, 2]);
+  $('pickd').value = String(dSel);
+  $('pickf').value = String(fSel);
 }
-function cleanRunes(values) {
-  return Array.isArray(values) ? [...new Set(values)].filter((n) => Number.isInteger(n) && n >= 0 && n < DATA.runes.length).slice(0, 3) : [];
+function cleanRunes(values: unknown): number[] {
+  return Array.isArray(values) ? [...new Set(values as unknown[])].filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < gameData().runes.length).slice(0, 3) : [];
 }
 function paintRunes() {
   for (const p of ['A', 'B', 'C']) $('pg' + p).classList.toggle('go', curPage === p);
-  $('runebox').querySelectorAll('.rune').forEach((el) => el.classList.toggle('on', runes.includes(Number(el.dataset.r))));
+  all($('runebox'), '.rune').forEach((el) => el.classList.toggle('on', runes.includes(Number(el.dataset['r']))));
 }
 function sendPick() {
   if (picked === null || runes.length !== 3 || !launched) return;
   draftFeedback = '';
   pendingPick = { champ: picked, d: dSel, f: fSel, runes: [...runes], at: performance.now(), noticeBefore: latest?.notice };
-  wasm_cmd({ pick: { champ: picked, d: dSel, f: fSel, runes } });
+  sendBridge('cmd_json', { pick: { champ: picked, d: dSel, f: fSel, runes } });
 }
 
 function buildCards() {
-  $('cards').innerHTML = DATA.champs.map((c, i) => `
+  $('cards').innerHTML = gameData().champs.map((c, i) => `
     <button class="card" data-c="${i}">
       <span class="art"><span class="emb" style="color:rgb(${CHAMP_RGB(c)})" aria-hidden="true">${EMBLEM[i]}</span>
       <img src="${ART[i]}" alt="" onerror="this.style.display='none'"></span>
@@ -905,8 +1227,9 @@ function buildCards() {
       <div class="kit"><b>Q</b> ${c.q.name}<br><b>W</b> ${c.w.name}<br>
       <b>E</b> ${c.e.name}<br><b>R</b> ${c.r.name}</div>
     </button>`).join('');
-  $('cards').querySelectorAll('.card').forEach((el) => {
-    el.onclick = () => { if (el.disabled) return; picked = Number(el.dataset.c); buildCardsSel(); buildDetail(); sendPick(); };
+  all($('cards'), '.card').forEach((el) => {
+    if (!(el instanceof HTMLButtonElement)) throw new Error('League card is not a button');
+    el.onclick = () => { if (el.disabled) return; picked = Number(el.dataset['c']); buildCardsSel(); buildDetail(); sendPick(); };
   });
   cardsBuilt = true;
 }
@@ -914,25 +1237,27 @@ function buildCardsSel() {
   if (!cardsBuilt) return;
   const team = roster.find((r) => r.slot === mySlot)?.team;
   const taken = new Set(roster.filter((r) => r.team === team && r.picked && r.slot !== mySlot).map((r) => r.champ));
-  $('cards').querySelectorAll('.card').forEach((el) => {
-    const i = Number(el.dataset.c);
+  all($('cards'), '.card').forEach((el) => {
+    const i = Number(el.dataset['c']);
     el.classList.toggle('sel', i === picked);
     el.classList.toggle('taken', taken.has(i));
+    if (!(el instanceof HTMLButtonElement)) throw new Error('League card is not a button');
     el.disabled = taken.has(i);
     el.setAttribute('aria-pressed', String(i === picked));
   });
 }
 function buildDetail() {
   const box = $('detail');
-  if (picked === null || !DATA.champs[picked]) {
+  const selected = picked;
+  const c = selected === null ? undefined : gameData().champs[selected];
+  if (!c || selected === null) {
     box.innerHTML = '<p class="note">Pick a champion to inspect their kit.</p>';
     return;
   }
-  const c = DATA.champs[picked];
-  const row = (k, a) => `<div>${icon(`${c.key}-${k.toLowerCase()}`)}<span><b>${esc(keyLabel(keys[k.toLowerCase()]))}</b> ${a.name} <span class="cd">${a.cd.join(' / ')}s</span> — ${a.desc}</span></div>`;
+  const row = (k: string, a: AbilityData): string => `<div>${icon(`${c.key}-${k.toLowerCase()}`)}<span><b>${esc(keyLabel(keys[k.toLowerCase()]))}</b> ${a.name} <span class="cd">${a.cd.join(' / ')}s</span> — ${a.desc}</span></div>`;
   box.innerHTML = `
-    <div class="dport"><span class="emb" style="color:rgb(${CHAMP_RGB(c)})" aria-hidden="true">${EMBLEM[picked]}</span>
-      <img src="${ART[picked]}" alt="" onerror="this.style.display='none'"></div>
+    <div class="dport"><span class="emb" style="color:rgb(${CHAMP_RGB(c)})" aria-hidden="true">${EMBLEM[selected]}</span>
+      <img src="${ART[selected]}" alt="" onerror="this.style.display='none'"></div>
     <div>
       <h3 class="dname" style="color:rgb(${CHAMP_RGB(c)})">${c.name}</h3>
       <p class="dtitle">${c.title}</p>
@@ -947,9 +1272,15 @@ function buildDetail() {
 
 // ---- HUD --------------------------------------------------------------------
 
-const mini = $('mini'), mctx = mini.getContext('2d');
+const mini = $('mini');
+function context2d(canvasElement: HTMLCanvasElement): CanvasRenderingContext2D {
+  const found = canvasElement.getContext('2d');
+  if (!found) throw new Error('League minimap canvas is unavailable');
+  return found;
+}
+const mctx = context2d(mini);
 
-function render(h) {
+function render(h: HudState): void {
   latest = h;
   renderFeedback(h);
   mySlot = h.slot ?? 0;
@@ -982,12 +1313,12 @@ function render(h) {
       fSel = me.f;
       runes = cleanRunes(me.runes);
     }
-    $('pickd').value = dSel;
-    $('pickf').value = fSel;
+    $('pickd').value = String(dSel);
+    $('pickf').value = String(fSel);
     $('draft-left').textContent = Math.ceil(h.left || 0) + 's';
     $('teams').innerHTML = [0, 1].map((t) => {
       const row = roster.filter((r) => r.team === t).map((r) => {
-        const who = r.handle + (r.bot ? ' [bot]' : '') + (r.picked ? ' — ' + (DATA.champs[r.champ]?.name ?? '?') : ' — picking…');
+        const who = r.handle + (r.bot ? ' [bot]' : '') + (r.picked ? ' — ' + (gameData().champs[r.champ]?.name ?? '?') : ' — picking…');
         return `<li>${esc(who)}${r.slot === mySlot ? ' (you)' : ''}</li>`;
       }).join('');
       return `<div><b style="color:${t ? 'var(--red)' : 'var(--blue)'}">${t ? 'RED' : 'BLUE'}</b><ul>${row}</ul></div>`;
@@ -1008,7 +1339,7 @@ function render(h) {
   if (lastPhase !== h.phase) {
     setShop(false);
     closePause();
-    if (h.phase === 'live') requestAnimationFrame(() => document.querySelector('#ember-root canvas')?.focus({ preventScroll: true }));
+    if (h.phase === 'live') requestAnimationFrame(() => canvas()?.focus({ preventScroll: true }));
   }
   $('draft').classList.add('hidden');
   $('menu').classList.add('hidden');
@@ -1023,7 +1354,7 @@ function render(h) {
   $('timer').textContent = fmtTime(h.secs || 0);
   $('kills').textContent = `${h.kills?.[0] ?? 0} : ${h.kills?.[1] ?? 0}`;
   const cores = h.cores || [];
-  const paintCore = (i, t) => {
+  const paintCore = (i: number, t: number): void => {
     const c = cores.find((x) => x.t === t);
     if (!c) return;
     const fill = i === 0 ? $('corehp0') : $('corehp1');
@@ -1039,42 +1370,43 @@ function render(h) {
   if (me) {
     const champ = me.champ ?? 0;
     const img = $('portrait');
-    if (img.getAttribute('src') !== ART[champ]) img.src = ART[champ];
-    $('portrait-emb').textContent = EMBLEM[champ];
+    if (img.getAttribute('src') !== ART[champ] && ART[champ]) img.src = ART[champ];
+    $('portrait-emb').textContent = EMBLEM[champ] ?? '';
     $('hp').style.width = `${Math.max(0, 100 * me.hp / Math.max(1, me.mh))}%`;
     $('mn').style.width = `${Math.max(0, 100 * me.mn / Math.max(1, me.mm))}%`;
     $('vitals').textContent = `${Math.ceil(me.hp)} HP · ${Math.floor(me.mn)} mana`;
     $('lvl').textContent = `lv ${me.lv} · ${me.g} g` + (me.pt ? ` · ${me.pt} pts` : '');
     $('respawn').classList.toggle('hidden', me.alive);
     if (!me.alive) $('respawn').textContent = `respawn ${Math.ceil(me.resp)}s`;
-    document.querySelectorAll('#abils .slot').forEach((el) => {
-      const i = Number(el.dataset.abil);
-      const rank = me.rk[i];
-      const ability = DATA.champs[champ]?.[['q', 'w', 'e', 'r'][i]];
-      paintIcon(el.querySelector('.face'), `${DATA.champs[champ].key}-${['q','w','e','r'][i]}`);
+    all(document, '#abils .slot').forEach((el) => {
+      const i = Number(el.dataset['abil']);
+      const rank = me.rk[i] ?? 0;
+      const abilityKey = (['q', 'w', 'e', 'r'] as const)[i];
+      const ability = abilityKey ? gameData().champs[champ]?.[abilityKey] : undefined;
+      paintIcon(child(el, '.face'), `${gameData().champs[champ]?.key ?? ''}-${['q','w','e','r'][i] ?? ''}`);
       el.classList.toggle('unlearned', !rank);
-      el.title = `${keyLabel(keys[['q','w','e','r'][i]])} · ${ability?.name || ''} — ${ability?.desc || ''} · ${ability?.mana?.[Math.max(0, rank - 1)] ?? '?'} mana · rank ${rank}/3. Click to cast at your last field cursor; + or rank-modifier + key ranks up.`;
-      el.querySelector('.rk').textContent = rank ? '●'.repeat(rank) : '';
-      const cd = el.querySelector('.cd');
+      el.title = `${keyLabel(keys[abilityKey ?? ''])} · ${ability?.name || ''} — ${ability?.desc || ''} · ${ability?.mana?.[Math.max(0, rank - 1)] ?? '?'} mana · rank ${rank}/3. Click to cast at your last field cursor; + or rank-modifier + key ranks up.`;
+      child(el, '.rk').textContent = rank ? '●'.repeat(rank) : '';
+      const cd = child(el, '.cd');
       if (!rank) { cd.classList.remove('hidden'); cd.textContent = i === 3 ? 'Lv 6' : 'Learn'; }
-      else if (me.cd[i] > 0.05) { cd.classList.remove('hidden'); cd.textContent = me.cd[i].toFixed(1); }
+      else if ((me.cd[i] ?? 0) > 0.05) { cd.classList.remove('hidden'); cd.textContent = (me.cd[i] ?? 0).toFixed(1); }
       else cd.classList.add('hidden');
-      el.querySelector('.up').classList.toggle('hidden', !(me.pt > 0 && me.rk[i] < 3 && (i !== 3 || me.lv >= (DATA.ultimateLevels || [6, 9, 12])[me.rk[i]])));
+      child(el, '.up').classList.toggle('hidden', !(me.pt > 0 && (me.rk[i] ?? 0) < 3 && (i !== 3 || me.lv >= ((gameData().ultimateLevels || [6, 9, 12])[me.rk[i] ?? 0] ?? Infinity))));
     });
-    document.querySelectorAll('#spells .slot').forEach((el) => {
-      const i = Number(el.dataset.spell);
+    all(document, '#spells .slot').forEach((el) => {
+      const i = Number(el.dataset['spell']);
       const id = i === 0 ? me.d : me.f;
-      paintIcon(el.querySelector('.face'), DATA.spells[id].key);
-      el.title = `${DATA.spells[id]?.name} — ${DATA.spells[id]?.desc}`;
-      const cd = el.querySelector('.cd');
-      if (me.scd[i] > 0.5) { cd.classList.remove('hidden'); cd.textContent = Math.ceil(me.scd[i]); }
+      paintIcon(child(el, '.face'), gameData().spells[id]?.key ?? '');
+      el.title = `${gameData().spells[id]?.name} — ${gameData().spells[id]?.desc}`;
+      const cd = child(el, '.cd');
+      if ((me.scd[i] ?? 0) > 0.5) { cd.classList.remove('hidden'); cd.textContent = String(Math.ceil(me.scd[i] ?? 0)); }
       else cd.classList.add('hidden');
     });
-    document.querySelectorAll('#islots .slot').forEach((el) => {
-      const i = Number(el.dataset.item);
-      const it = DATA.items.find((x) => x.id === me.items[i]);
+    all(document, '#islots .slot').forEach((el) => {
+      const i = Number(el.dataset['item']);
+      const it = gameData().items.find((x) => x.id === me.items[i]);
       const markup = `<span class="key">${esc(keyLabel(keys[`item${i + 1}`]))}</span>${it ? icon(it.key) : '<span class="empty-slot">·</span>'}${it?.charges ? `<small>${me.charges[i]}</small>` : ''}`;
-      if (el.dataset.markup !== markup) { el.innerHTML = markup; el.dataset.markup = markup; }
+      if (el.dataset['markup'] !== markup) { el.innerHTML = markup; el.dataset['markup'] = markup; }
       el.title = it ? `${it.name}${it.charges ? ' x' + me.charges[i] : ''}` : 'empty';
     });
     const st = me.stats;
@@ -1083,7 +1415,7 @@ function render(h) {
   if (shopOpen) renderShop(me);
   $('score-body').innerHTML = (h.roster || []).map((r) => {
     const name = (r.handle || '?') + (r.bot ? ' [bot]' : '');
-    return `<tr><td style="color:${r.team ? 'var(--red)' : 'var(--blue)'}">${esc(name)}</td><td>${DATA.champs[r.champ]?.name ?? '—'}</td></tr>`;
+    return `<tr><td style="color:${r.team ? 'var(--red)' : 'var(--blue)'}">${esc(name)}</td><td>${gameData().champs[r.champ]?.name ?? '—'}</td></tr>`;
   }).join('');
   $('feed').classList.toggle('hidden', !(h.feed || []).length);
   $('feed').innerHTML = (h.feed || []).map((t) => `• ${esc(t)}`).join('<br>');
@@ -1091,29 +1423,29 @@ function render(h) {
   lastPhase = h.phase;
 }
 
-function renderShop(me) {
+function renderShop(me: HudMe | null): void {
   const s = $('shop');
   if (!me) { s.textContent = 'The shop needs a live match.'; return; }
   const signature = JSON.stringify([me.g, me.alive, me.items, me.charges]);
   if (signature === lastShop) return;
   lastShop = signature;
-  s.innerHTML = `<h4>Item shop</h4> <span class="kbd">${me.g} gold · buy anywhere · ${esc(keyLabel(keys.shop))} closes</span><p class="note">Permanent items grant passive stats. Use potion slots with your item keys.</p>` + DATA.items.map((it) => {
+  s.innerHTML = `<h4>Item shop</h4> <span class="kbd">${me.g} gold · buy anywhere · ${esc(keyLabel(keys['shop']))} closes</span><p class="note">Permanent items grant passive stats. Use potion slots with your item keys.</p>` + gameData().items.map((it) => {
     const owned = me.items.includes(it.id);
-    const refill = it.charges > 0 && me.items.some((id, i) => id === it.id && me.charges[i] < it.charges);
+    const refill = it.charges > 0 && me.items.some((id, i) => id === it.id && (me.charges[i] ?? 0) < it.charges);
     const room = me.items.includes(0) || refill;
     const can = me.alive && me.g >= it.cost && room && (!owned || it.charges > 0);
     const label = !me.alive ? 'Respawning' : owned && !it.charges ? 'Owned' : !room ? 'Full' : `${it.cost}g`;
     return `<div class="it">${icon(it.key)}<button ${can ? '' : 'disabled'} data-buy="${it.id}">${refill ? 'Refill ' : ''}${label}</button><span class="d"><b>${esc(it.name)}</b> <span class="tier">TIER ${it.tier}</span><br>${esc(it.desc)}</span></div>`;
   }).join('');
-  s.querySelectorAll('[data-buy]').forEach((b) => { b.onclick = () => wasm_cmd({ buy: Number(b.dataset.buy) }); });
+  all(s, '[data-buy]').forEach((b) => { b.onclick = () => sendBridge('cmd_json', { buy: Number(b.dataset['buy']) }); });
 }
 
-function drawMini(h) {
+function drawMini(h: HudState): void {
   mctx.clearRect(0, 0, mini.width, mini.height);
   mctx.fillStyle = '#0d1017';
   mctx.fillRect(0, 0, mini.width, mini.height);
-  const X = (x) => ((x + 70) / 140) * mini.width;
-  const Z = (z) => ((z + 40) / 80) * mini.height;
+  const X = (x: number): number => ((x + 70) / 140) * mini.width;
+  const Z = (z: number): number => ((z + 40) / 80) * mini.height;
   mctx.fillStyle = '#1d2233';
   mctx.fillRect(X(-70), Z(-7), mini.width, Z(7) - Z(-7));
   for (const u of (h.units || [])) {
@@ -1130,55 +1462,59 @@ function drawMini(h) {
   }
 }
 
-function pollHud() {
-  if (pollHud.started) return;
-  pollHud.started = true;
+let pollStarted = false, pollWarned = false;
+function pollHud(): void {
+  if (pollStarted) return;
+  pollStarted = true;
   let previous = 0;
-  const tick = (now) => {
+  const tick = (now: number): void => {
     if (now - previous < 50) { requestAnimationFrame(tick); return; }
     previous = now;
     try {
-      const h = JSON.parse(wasm.state_json());
+      if (!wasm) throw new Error('League wasm is unavailable');
+      const state = parseBridge(wasm.state_json(), isPageState);
+      const h = isPreFrame(state) ? preFrameHud() : state;
       render(h);
     } catch (e) {
-      if (!pollHud.warned) { pollHud.warned = true; console.error(e); }
+      if (!pollWarned) { pollWarned = true; console.error(e); }
     }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
 
-document.querySelectorAll('#abils .slot').forEach((el) => {
+all(document, '#abils .slot').forEach((el) => {
   el.addEventListener('click', (e) => {
-    const i = Number(el.dataset.abil);
-    if (e.target.closest('.up') || !latest?.me?.rk[i]) wasm_cmd({ rank: i });
+    const i = Number(el.dataset['abil']);
+    if ((e.target instanceof Element && e.target.closest('.up')) || !latest?.me?.rk[i]) sendBridge('cmd_json', { rank: i });
     else aimedCommand('cast', i);
   });
 });
-document.querySelectorAll('#islots .slot').forEach((el) => {
-  el.addEventListener('click', () => wasm_cmd({ use: Number(el.dataset.item) }));
+all(document, '#islots .slot').forEach((el) => {
+  el.addEventListener('click', () => sendBridge('cmd_json', { use: Number(el.dataset['item']) }));
 });
-document.querySelectorAll('#spells .slot').forEach((el) => {
-  el.addEventListener('click', () => aimedCommand('spell', Number(el.dataset.spell)));
+all(document, '#spells .slot').forEach((el) => {
+  el.addEventListener('click', () => aimedCommand('spell', Number(el.dataset['spell'])));
 });
 
 if (DATA) {
   renderGuide();
   buildDraftChrome();
   buildDetail();
-  for (const id of ['btn-practice', 'btn-practice3']) $(id).disabled = false;
+  for (const id of ['btn-practice', 'btn-practice3'] as const) $(id).disabled = false;
   $('engine-note').textContent = '';
-  document.body.dataset.leagueBoot = 'ready';
+  document.body.dataset['leagueBoot'] = 'ready';
   syncEngine();
   paintHudKeys();
 } else {
-  document.body.dataset.leagueBoot = 'failed';
+  document.body.dataset['leagueBoot'] = 'failed';
 }
 resolveLeagueReady(wasm);
 
 // ---- boot -------------------------------------------------------------------
 
-const pending = readSaved('ember-pending', null, sessionStorage);
+const pendingRaw = readSaved('ember-pending', null, sessionStorage);
+const pending = isPending(pendingRaw) ? pendingRaw : null;
 try { sessionStorage.removeItem('ember-pending'); } catch {}
 // The loader already ranked, so the chip and the buttons come from its
 // result. Painted here as well as from its events, because a loader whose own
@@ -1195,7 +1531,7 @@ if (discovered) {
 if (pending && pending.ws && wasm) {
   const h = onlyHost(pending.ws).chosen;
   mode = pending.mode ? Number(pending.mode) : 3;
-  launchOnline(pending.lobby, pending.password, pending.action === 'create', h);
+  if (h) launchOnline(pending.lobby, typeof pending.password === 'string' ? pending.password : null, pending.action === 'create', h);
 } else {
   await showLobbies();
   setInterval(() => { if (!launched) showLobbies(); }, 10000);
