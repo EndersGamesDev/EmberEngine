@@ -49,6 +49,11 @@ const FRAME_STALL_THRESHOLD_MS: u128 = 100;
 #[cfg(not(target_arch = "wasm32"))]
 const FULLSCREEN_EXIT_WAIT: Duration = Duration::from_millis(750);
 
+#[cfg(not(target_arch = "wasm32"))]
+const fn native_owns_escape(capture_mouse: bool, key: PhysicalKey) -> bool {
+    capture_mouse && matches!(key, PhysicalKey::Code(KeyCode::Escape))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LadderEffect {
     ExitFullscreen,
@@ -478,13 +483,12 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
         self.refresh_input_pause();
         // Escape belongs to the native ladder before the overlay can consume it.
         #[cfg(not(target_arch = "wasm32"))]
-        if self.config.capture_mouse
-            && let WindowEvent::KeyboardInput {
-                event: key,
-                is_synthetic,
-                ..
-            } = &event
-            && key.physical_key == PhysicalKey::Code(KeyCode::Escape)
+        if let WindowEvent::KeyboardInput {
+            event: key,
+            is_synthetic,
+            ..
+        } = &event
+            && native_owns_escape(self.config.capture_mouse, key.physical_key)
         {
             if let Some(effect) = self.ladder.native_escape(
                 key.state == ElementState::Pressed,
@@ -1613,6 +1617,16 @@ mod tests {
         );
         ladder.acknowledge(LadderEffect::CloseMenu, true);
         assert!(!ladder.menu);
+    }
+
+    #[test]
+    fn native_escape_dispatch_leaves_noncapturing_games_input_intact() {
+        assert!(!native_owns_escape(
+            false,
+            PhysicalKey::Code(KeyCode::Escape)
+        ));
+        assert!(!native_owns_escape(true, PhysicalKey::Code(KeyCode::F11)));
+        assert!(native_owns_escape(true, PhysicalKey::Code(KeyCode::Escape)));
     }
 
     #[test]
