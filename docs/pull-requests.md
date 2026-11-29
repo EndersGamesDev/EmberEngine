@@ -93,11 +93,11 @@ The merge request carries the reviewed identity through `--match-head-commit`, s
 gh pr merge NUMBER --merge --match-head-commit "$REVIEWED_HEAD" --author-email AUTHOR_EMAIL --subject 'TYPE(SCOPE): SUMMARY' --body-file MERGE_BODY_FILE
 ```
 
-The merge subject follows [`commit-messages.md`](commit-messages.md), and the merge body describes the integrated change as a whole, explains why it has that shape, and states explicitly what was and was not verified. Required approvals remain at zero because CI is the mechanical merge gate and the adversarial reasoning is already recorded in the pull-request body.
+The merge subject follows [`commit-messages.md`](commit-messages.md), and the merge body describes the integrated change as a whole, explains why it has that shape, and states explicitly what was and was not verified. The baseline required approving-review count is zero because CI is the mechanical merge gate and the adversarial reasoning is recorded in the pull-request body; the live rule separately enables extra approval for unattributed changes.
 
 Administrative override is not part of the merge path. GitHub creates the merge commit with the selected author identity after the ruleset accepts it; that server-created commit is not signed by the integrator's key, and release provenance instead rests on the signed annotated tag that later selects an integrated commit.
 
-A refused merge is resolved by its recorded cause. An out-of-date candidate returns to the rebase and per-commit gates, a red check returns to a fix on the candidate branch and a fresh check run, and a moved head returns to identity recording, affected gates and review; a repository rule remains enabled because removing the evidence boundary would not resolve the candidate defect.
+A refused merge is resolved by its recorded cause. An out-of-date candidate returns to the rebase and per-commit gates, a red check returns to a fix on the candidate branch and a fresh check run, a moved head returns to identity recording, affected gates and review, and a missing-approval refusal waits for a person whom the service permits to grant that approval; a repository rule remains enabled because removing the evidence boundary would not resolve the candidate defect.
 
 ## Inspect and clean up after the merge
 
@@ -144,6 +144,6 @@ Review comments, findings, resolutions and hand-offs live on the pull request be
 - [ ] The pull request targets `develop`, its title is a valid merge subject, and its body contains all six contract sections in order.
 - [ ] The branch is based on the current `develop`, with no reconciliation merge; any rebase repaired the later changelog citation and pull-request body before the affected gates ran again.
 - [ ] `cores + servers`, `deploy scripts`, `typed web` and `workspace` are green on the current tree, and `REVIEWED_HEAD` equals GitHub's `headRefOid` after the final push.
-- [ ] The merge uses `gh pr merge --merge --match-head-commit`, a conforming merge subject and body, the selected author identity, no required approval and no administrative override.
+- [ ] GitHub shows every required approval for this pull request as satisfied; the merge uses `gh pr merge --merge --match-head-commit`, a conforming merge subject and body, the selected author identity and no administrative override.
 - [ ] After merging, the exact `MERGE_OID` is contained in quarantined `develop`, its second parent is `REVIEWED_HEAD`, the contained candidate is removed from every pushed remote and its local worktree and branch, and local `main` remains aligned with hosted `main`.
 - [ ] Review comments and hand-offs are present on the pull request, or a worker without `gh` has identified the required human action.

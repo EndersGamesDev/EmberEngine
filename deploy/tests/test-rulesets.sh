@@ -93,9 +93,12 @@ pull_request = develop_rules["pull_request"]["parameters"]
 expected_pull_request = {
     "allowed_merge_methods": ["merge"],
     "dismiss_stale_reviews_on_push": True,
+    "dismissal_restriction": {"enabled": False, "allowed_actors": []},
     "require_code_owner_review": False,
+    "require_extra_approval_for_unattributed_changes": True,
     "require_last_push_approval": False,
     "required_approving_review_count": 0,
+    "required_reviewers": [],
     "required_review_thread_resolution": False,
 }
 if pull_request != expected_pull_request:
