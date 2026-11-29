@@ -20,17 +20,17 @@ That command is the native Arena command in [`CONTRIBUTING.md`](../CONTRIBUTING.
 
 ## Build and serve the browser launcher
 
-The launcher itself is the static `web/` tree; the following repository recipe builds its Julibrot wasm entry and serves the whole tree locally:
+The launcher and Julibrot lab use compiler-emitted scripts, so serve an assembled Pages tree. From the repository root:
 
 ```sh
-cargo build --target wasm32-unknown-unknown --release -p ember-julibrot-app --lib
-wasm-bindgen --target web --no-typescript --out-dir web/labs/julibrot/pkg target/wasm32-unknown-unknown/release/ember_lab_julibrot.wasm
-python3 -m http.server 8000 --directory web
+npm ci
+EMBER_PAGES_ARCHIVE=target/ember-pages-local.tar.gz bash deploy/deploy-pages.sh
+mkdir -p target/ember-pages-local
+tar -xzf target/ember-pages-local.tar.gz -C target/ember-pages-local
+python3 -m http.server 8000 --directory target/ember-pages-local
 ```
 
-The three commands are the served-proof recipe in [`docs/julibrot/refactor-survey.md`](julibrot/refactor-survey.md); open `http://localhost:8000/` for the launcher or `http://localhost:8000/labs/julibrot/` for the built lab.
-
-The full release assembly is handled by [`deploy/deploy-pages.sh`](../deploy/deploy-pages.sh), which builds every current bundle and publishes the Pages tree; it is not the local serving command.
+The assembly builds every current bundle and emits the checked scripts; open `http://localhost:8000/` for the launcher or `http://localhost:8000/labs/julibrot/` for the lab. The earlier direct-source recipe in [`docs/julibrot/refactor-survey.md`](julibrot/refactor-survey.md) is a historical measurement, not the current serving path.
 
 ## Run a dedicated server
 
