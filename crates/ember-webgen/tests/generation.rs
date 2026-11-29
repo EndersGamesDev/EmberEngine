@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "8a12636516ca3279e08ff2f0688f50d5d9d82a780466c24fc22c775a635b3c4e";
+const TEMPLATE_HASH: &str = "8d233267bf1ddb9308240f14ca09587e65ca6e3c9ed3d9069c8c9f84149625be";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -184,7 +184,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 79);
+    assert_eq!(manifest.files.len(), 83);
     assert!(
         manifest
             .files
@@ -310,97 +310,108 @@ const V30_BEHAVIOUR_TEMPLATES: [(&str, &str, &str); 12] = [
     ),
 ];
 
+const BEHAVIOUR_TEMPLATES: &[(&str, &str, &str)] = &[
+    (
+        "ts/hosts.ts",
+        "web/hosts.ts.j2",
+        "// Generated from web/hosts.ts.j2 at golden. Do not edit.\nimport type { HostBook, HostEntry, Mirror, ServerGameId } from './ember-boundary.js';\n\n",
+    ),
+    (
+        "ts/loader.ts",
+        "web/loader.ts.j2",
+        "// Generated from web/loader.ts.j2 at golden. Do not edit.\nimport type { Phase, Status, Event, EventOutput } from './ember-loader.js';\nimport type { GameCatalog, GameRelease } from './ember-boundary.js';\n\n",
+    ),
+    (
+        "ts/games/kings/v1/main.ts",
+        "web/games/kings/v1/main.ts.j2",
+        "// Generated from web/games/kings/v1/main.ts.j2 at golden. Do not edit.\nimport type { C2SOutput, EndReason, Kind, LastAction, LobbyInfoInput, Phase, PieceState, PlayerMeta, S2CInput, SeatState } from '../../../kings-core.js';\nimport type { EventOutput } from '../../../ember-loader.js';\nimport type { HostBook } from '../../../ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/games/kings/v1/main.test.mts",
+        "web/games/kings/v1/main.test.mts.j2",
+        "// Generated from web/games/kings/v1/main.test.mts.j2 at golden. Do not edit.\nimport type { C2SOutput, S2CInput } from '../../../../ts/kings-core.js';\n\n",
+    ),
+    (
+        "ts/games/league/v4/ui.ts",
+        "web/games/league/v4/ui.ts.j2",
+        "// Generated from web/games/league/v4/ui.ts.j2 at golden. Do not edit.\nimport type { LobbyInfoOutput, PhaseOutput, SlotInfoOutput } from '../../../league-core.js';\nimport type { EventOutput } from '../../../ember-loader.js';\nimport type { HostBook } from '../../../ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/games/league/v4/ui.test.mts",
+        "web/games/league/v4/ui.test.mts.j2",
+        "// Generated from web/games/league/v4/ui.test.mts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/hosts.test.mts",
+        "web/hosts.test.mts.j2",
+        "// Generated from web/hosts.test.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/loader.test.mts",
+        "web/loader.test.mts.j2",
+        "// Generated from web/loader.test.mts.j2 at golden. Do not edit.\nimport type { Phase, Status, Event, EventOutput } from '../ts/ember-loader.js';\nimport type { GameCatalog, GameRelease } from '../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/check-hosts.mts",
+        "deploy/check-hosts.mts.j2",
+        "// Generated from deploy/check-hosts.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/check-hosts.test.mts",
+        "deploy/check-hosts.test.mts.j2",
+        "// Generated from deploy/check-hosts.test.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
+    ),
+    (
+        "ts/games/fire/v2/race.ts",
+        "web/games/fire/v2/race.ts.j2",
+        "// Generated from web/games/fire/v2/race.ts.j2 at golden. Do not edit.\nimport type { C2SOutput, LobbyInfoInput, S2CInput } from '../../../fire-core.js';\nimport type { Event } from '../../../ember-loader.js';\n\n",
+    ),
+    (
+        "ts/games/fire/v2/garage.ts",
+        "web/games/fire/v2/garage.ts.j2",
+        "// Generated from web/games/fire/v2/garage.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "node-ts/fire.test.mts",
+        "web/games/fire/v2/fire.test.mts.j2",
+        "// Generated from web/games/fire/v2/fire.test.mts.j2 at golden. Do not edit.\nimport type { S2CInput } from '../ts/fire-core.js';\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/main.ts",
+        "web/games/end-game/v12/main.ts.j2",
+        "// Generated from web/games/end-game/v12/main.ts.j2 at golden. Do not edit.\nimport type { EventOutput } from '../../../ember-loader.js';\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/dialogue.ts",
+        "web/games/end-game/v12/dialogue.ts.j2",
+        "// Generated from web/games/end-game/v12/dialogue.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/castle-audio.ts",
+        "web/games/end-game/v12/castle-audio.ts.j2",
+        "// Generated from web/games/end-game/v12/castle-audio.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/castle-ui.ts",
+        "web/games/end-game/v12/castle-ui.ts.j2",
+        "// Generated from web/games/end-game/v12/castle-ui.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/quality.ts",
+        "web/games/end-game/v12/quality.ts.j2",
+        "// Generated from web/games/end-game/v12/quality.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/end-game/v12/voice-lines.ts",
+        "web/games/end-game/v12/voice-lines.ts.j2",
+        "// Generated from web/games/end-game/v12/voice-lines.ts.j2 at golden. Do not edit.\n\n",
+    ),
+];
+
 #[test]
 fn behaviour_inputs_have_exact_bodies_and_adjacent_template_line_maps() {
     let bundle = bundle();
-    let templates = [
-        (
-            "ts/hosts.ts",
-            "web/hosts.ts.j2",
-            "// Generated from web/hosts.ts.j2 at golden. Do not edit.\nimport type { HostBook, HostEntry, Mirror, ServerGameId } from './ember-boundary.js';\n\n",
-        ),
-        (
-            "ts/loader.ts",
-            "web/loader.ts.j2",
-            "// Generated from web/loader.ts.j2 at golden. Do not edit.\nimport type { Phase, Status, Event, EventOutput } from './ember-loader.js';\nimport type { GameCatalog, GameRelease } from './ember-boundary.js';\n\n",
-        ),
-        (
-            "ts/games/kings/v1/main.ts",
-            "web/games/kings/v1/main.ts.j2",
-            "// Generated from web/games/kings/v1/main.ts.j2 at golden. Do not edit.\nimport type { C2SOutput, EndReason, Kind, LastAction, LobbyInfoInput, Phase, PieceState, PlayerMeta, S2CInput, SeatState } from '../../../kings-core.js';\nimport type { EventOutput } from '../../../ember-loader.js';\nimport type { HostBook } from '../../../ember-boundary.js';\n\n",
-        ),
-        (
-            "node-ts/games/kings/v1/main.test.mts",
-            "web/games/kings/v1/main.test.mts.j2",
-            "// Generated from web/games/kings/v1/main.test.mts.j2 at golden. Do not edit.\nimport type { C2SOutput, S2CInput } from '../../../../ts/kings-core.js';\n\n",
-        ),
-        (
-            "node-ts/hosts.test.mts",
-            "web/hosts.test.mts.j2",
-            "// Generated from web/hosts.test.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
-        ),
-        (
-            "node-ts/loader.test.mts",
-            "web/loader.test.mts.j2",
-            "// Generated from web/loader.test.mts.j2 at golden. Do not edit.\nimport type { Phase, Status, Event, EventOutput } from '../ts/ember-loader.js';\nimport type { GameCatalog, GameRelease } from '../ts/ember-boundary.js';\n\n",
-        ),
-        (
-            "node-ts/check-hosts.mts",
-            "deploy/check-hosts.mts.j2",
-            "// Generated from deploy/check-hosts.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
-        ),
-        (
-            "node-ts/check-hosts.test.mts",
-            "deploy/check-hosts.test.mts.j2",
-            "// Generated from deploy/check-hosts.test.mts.j2 at golden. Do not edit.\nimport type { GameCatalog, GameRelease, HostBook, HostEntry, Mirror, ServerGameId } from '../ts/ember-boundary.js';\n\n",
-        ),
-        (
-            "ts/games/fire/v2/race.ts",
-            "web/games/fire/v2/race.ts.j2",
-            "// Generated from web/games/fire/v2/race.ts.j2 at golden. Do not edit.\nimport type { C2SOutput, LobbyInfoInput, S2CInput } from '../../../fire-core.js';\nimport type { Event } from '../../../ember-loader.js';\n\n",
-        ),
-        (
-            "ts/games/fire/v2/garage.ts",
-            "web/games/fire/v2/garage.ts.j2",
-            "// Generated from web/games/fire/v2/garage.ts.j2 at golden. Do not edit.\n\n",
-        ),
-        (
-            "node-ts/fire.test.mts",
-            "web/games/fire/v2/fire.test.mts.j2",
-            "// Generated from web/games/fire/v2/fire.test.mts.j2 at golden. Do not edit.\nimport type { S2CInput } from '../ts/fire-core.js';\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/main.ts",
-            "web/games/end-game/v12/main.ts.j2",
-            "// Generated from web/games/end-game/v12/main.ts.j2 at golden. Do not edit.\nimport type { EventOutput } from '../../../ember-loader.js';\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/dialogue.ts",
-            "web/games/end-game/v12/dialogue.ts.j2",
-            "// Generated from web/games/end-game/v12/dialogue.ts.j2 at golden. Do not edit.\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/castle-audio.ts",
-            "web/games/end-game/v12/castle-audio.ts.j2",
-            "// Generated from web/games/end-game/v12/castle-audio.ts.j2 at golden. Do not edit.\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/castle-ui.ts",
-            "web/games/end-game/v12/castle-ui.ts.j2",
-            "// Generated from web/games/end-game/v12/castle-ui.ts.j2 at golden. Do not edit.\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/quality.ts",
-            "web/games/end-game/v12/quality.ts.j2",
-            "// Generated from web/games/end-game/v12/quality.ts.j2 at golden. Do not edit.\n\n",
-        ),
-        (
-            "ts/games/end-game/v12/voice-lines.ts",
-            "web/games/end-game/v12/voice-lines.ts.j2",
-            "// Generated from web/games/end-game/v12/voice-lines.ts.j2 at golden. Do not edit.\n\n",
-        ),
-    ];
-    for (rendered_path, template_path, expected_preamble) in templates {
+    for &(rendered_path, template_path, expected_preamble) in BEHAVIOUR_TEMPLATES {
         assert_behaviour_input(&bundle, rendered_path, template_path, expected_preamble);
     }
     for (rendered_path, template_path, expected_preamble) in V30_BEHAVIOUR_TEMPLATES {

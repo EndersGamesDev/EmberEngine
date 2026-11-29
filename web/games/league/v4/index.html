@@ -6,6 +6,7 @@
 <title>UltimateLegue · Ember</title>
 <meta name="description" content="Five champions. One lane. Free 1v1 and 3v3 MOBA battles in your browser.">
 <link rel="stylesheet" href="./ui.css">
+<link rel="modulepreload" href="../../../loader.js?v=1">
 </head>
 <body>
 <header class="col top">
@@ -185,6 +186,6 @@
   <div class="btnrow"><button id="btn-keys-reset">Reset to defaults</button><button id="btn-keys-close" class="go">Done</button></div>
 </div></div>
 
-<script type="module" src="./ui.js"></script>
+  <script type="module">import './ui.js?v=1';</script>
 </body>
 </html>

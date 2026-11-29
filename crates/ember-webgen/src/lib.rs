@@ -24,6 +24,8 @@ const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const KINGS_MAIN_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.ts.j2");
 const KINGS_MAIN_TEST_TEMPLATE: &str = include_str!("../../../web/games/kings/v1/main.test.mts.j2");
+const LEAGUE_UI_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.ts.j2");
+const LEAGUE_UI_TEST_TEMPLATE: &str = include_str!("../../../web/games/league/v4/ui.test.mts.j2");
 const HOSTS_TEST_TEMPLATE: &str = include_str!("../../../web/hosts.test.mts.j2");
 const LOADER_TEST_TEMPLATE: &str = include_str!("../../../web/loader.test.mts.j2");
 const CHECK_HOSTS_TEMPLATE: &str = include_str!("../../../deploy/check-hosts.mts.j2");
@@ -89,7 +91,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 34] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 36] = [
     BehaviourTemplate {
         name: "hosts",
         source_path: "web/hosts.ts.j2",
@@ -177,6 +179,36 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 34] = [
             specifier: "../../../../ts/kings-core.js",
             names: &["C2SOutput", "S2CInput"],
         }],
+    },
+    BehaviourTemplate {
+        name: "league-ui",
+        source_path: "web/games/league/v4/ui.ts.j2",
+        output_path: "ts/games/league/v4/ui.ts",
+        source: LEAGUE_UI_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "league-core",
+                specifier: "../../../league-core.js",
+                names: &["LobbyInfoOutput", "PhaseOutput", "SlotInfoOutput"],
+            },
+            BoundaryImport {
+                module: "ember-loader",
+                specifier: "../../../ember-loader.js",
+                names: &["EventOutput"],
+            },
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ember-boundary.js",
+                names: &["HostBook"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "league-ui-test",
+        source_path: "web/games/league/v4/ui.test.mts.j2",
+        output_path: "node-ts/games/league/v4/ui.test.mts",
+        source: LEAGUE_UI_TEST_TEMPLATE,
+        imports: &[],
     },
     BehaviourTemplate {
         name: "hosts-test",

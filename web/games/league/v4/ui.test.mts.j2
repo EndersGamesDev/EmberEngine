@@ -1,0 +1,169 @@
+// Exercise the emitted League module with its wasm JSON bridge and browser
+// edges replaced. The page's bridge shapes are local until Rust owns them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+class FakeClassList {
+  readonly values = new Set<string>();
+  add(...names: string[]): void { names.forEach(name => this.values.add(name)); }
+  remove(...names: string[]): void { names.forEach(name => this.values.delete(name)); }
+  contains(name: string): boolean { return this.values.has(name); }
+  toggle(name: string, force?: boolean): boolean {
+    const enabled = force ?? !this.values.has(name);
+    if (enabled) this.values.add(name); else this.values.delete(name);
+    return enabled;
+  }
+}
+
+class FakeElement {
+  readonly classList = new FakeClassList();
+  readonly dataset: Record<string, string> = {};
+  readonly style: Record<string, string> = {};
+  readonly children: FakeElement[] = [];
+  textContent = '';
+  innerHTML = '';
+  title = '';
+  value = '';
+  checked = false;
+  disabled = false;
+  onclick: (() => void) | null = null;
+  onchange: (() => void) | null = null;
+  addEventListener(_name: string, _listener: unknown): void {}
+  focus(): void {}
+  append(...items: FakeElement[]): void { this.children.push(...items); }
+  querySelectorAll(_selector: string): FakeElement[] { return []; }
+  querySelector(_selector: string): FakeElement | null { return null; }
+  getAttribute(_name: string): string | null { return null; }
+}
+class FakeButtonElement extends FakeElement {}
+class FakeInputElement extends FakeElement {}
+class FakeSelectElement extends FakeElement {}
+class FakeImageElement extends FakeElement {}
+class FakeOutputElement extends FakeElement {}
+class FakeCanvasElement extends FakeElement {
+  width = 260;
+  height = 150;
+  getContext(_kind: string): Record<string, unknown> { return {}; }
+}
+class FakeDocument {
+  readonly elements = new Map<string, FakeElement>();
+  readonly body = new FakeElement();
+  readonly documentElement = new FakeElement();
+  activeElement: FakeElement | null = null;
+  title = '';
+  hidden = false;
+  fullscreenElement: FakeElement | null = null;
+  getElementById(id: string): FakeElement {
+    let element = this.elements.get(id);
+    if (!element) {
+      if (id.startsWith('btn-') || /^pg[ABC]$/.test(id)) element = new FakeButtonElement();
+      else if (['handle', 'newlobby', 'newpass', 'sound-muted', 'sound-volume'].includes(id)) element = new FakeInputElement();
+      else if (['newmode', 'pickd', 'pickf'].includes(id)) element = new FakeSelectElement();
+      else if (id === 'portrait') element = new FakeImageElement();
+      else if (id === 'sound-volume-value') element = new FakeOutputElement();
+      else if (id === 'mini') element = new FakeCanvasElement();
+      else element = new FakeElement();
+      this.elements.set(id, element);
+    }
+    return element;
+  }
+  addEventListener(_name: string, _listener: unknown): void {}
+  querySelectorAll(_selector: string): FakeElement[] { return []; }
+  querySelector(_selector: string): FakeElement | null { return null; }
+  createElement(_tag: string): FakeElement { return new FakeElement(); }
+}
+class FakeStorage {
+  readonly values = new Map<string, string>();
+  getItem(key: string): string | null { return this.values.get(key) ?? null; }
+  setItem(key: string, value: string): void { this.values.set(key, value); }
+  removeItem(key: string): void { this.values.delete(key); }
+}
+
+function installBrowser(): { document: FakeDocument; restore(): void } {
+  const document = new FakeDocument();
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  const assign = (name: string, value: unknown): void => {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  };
+  assign('window', globalThis);
+  assign('document', document);
+  assign('location', { href: 'https://example.test/games/league/v4/index.html', reload() {} });
+  assign('HTMLElement', FakeElement);
+  assign('HTMLButtonElement', FakeButtonElement);
+  assign('HTMLInputElement', FakeInputElement);
+  assign('HTMLSelectElement', FakeSelectElement);
+  assign('HTMLImageElement', FakeImageElement);
+  assign('HTMLOutputElement', FakeOutputElement);
+  assign('HTMLCanvasElement', FakeCanvasElement);
+  assign('Element', FakeElement);
+  assign('localStorage', new FakeStorage());
+  assign('sessionStorage', new FakeStorage());
+  assign('matchMedia', () => ({ matches: false, addEventListener() {} }));
+  assign('addEventListener', () => undefined);
+  assign('requestAnimationFrame', () => 1);
+  assign('setInterval', () => 1);
+  return {
+    document,
+    restore(): void {
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    },
+  };
+}
+
+test('the emitted League page boots and sends its local wasm commands', async () => {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-league-page-'));
+  const copied = join(scratch, 'js');
+  await cp(join(generated, 'js'), copied, { recursive: true });
+  const emitted = await readFile(join(copied, 'games/league/v4/ui.js'), 'utf8');
+  assert.match(emitted, /cmd_json/);
+  await writeFile(join(copied, 'hosts.js'), [
+    'export async function chooseHost() { return { chosen: null, candidates: [], wrongProto: [] }; }',
+    'export async function listLobbies() { return []; }',
+    'export function renderChip(element, host) { element.textContent = host?.name || "offline"; }',
+    '',
+  ].join('\n'));
+  await writeFile(join(copied, 'loader.js'), [
+    'export async function emberLoad(options) {',
+    '  options.onEvent({ phase: "host", status: "done", host: null, candidates: [], wrongProto: [], proto: 9 });',
+    '  return { version: "2.0.1+smoke", proto: 9, host: null, candidates: [], wrongProto: [],',
+    '    exports: { package_version() { return "2.0.1+smoke"; }, proto_version() { return 9; },',
+    '      data_json() { return JSON.stringify({ champs: [], spells: [], runes: [], items: [], ultimateLevels: [6, 9, 12], rules: { maxLevel: 15, boonSeconds: 20, courtRespawn: 30 } }); },',
+    '      state_json() { return "{}"; }, binding_options_json() { return "[]"; }, bindings_json() { return "{}"; },',
+    '      set_bindings_json() {}, set_input_enabled() {}, cmd_json(json) { globalThis.leagueCommands.push(json); },',
+    '      start_online() {}, start_local(mode) { globalThis.leagueLocalMode = mode; } },',
+    '  };',
+    '}',
+    '',
+  ].join('\n'));
+  const savedCommands = Object.getOwnPropertyDescriptor(globalThis, 'leagueCommands');
+  const savedMode = Object.getOwnPropertyDescriptor(globalThis, 'leagueLocalMode');
+  Object.defineProperty(globalThis, 'leagueCommands', { configurable: true, value: [] });
+  const browser = installBrowser();
+  try {
+    await import(`${pathToFileURL(join(copied, 'games/league/v4/ui.js')).href}?smoke=${Date.now()}`);
+    assert.equal(browser.document.body.dataset['leagueBoot'], 'ready');
+    assert.equal(browser.document.getElementById('release-version').textContent, 'Version 2');
+    assert.equal(browser.document.getElementById('host-chip').textContent, 'offline');
+    browser.document.getElementById('btn-practice').onclick?.();
+    assert.equal(Reflect.get(globalThis, 'leagueLocalMode'), 1);
+    browser.document.getElementById('btn-start').onclick?.();
+    const commands = Reflect.get(globalThis, 'leagueCommands') as string[];
+    assert.deepEqual(commands.map(command => JSON.parse(command) as unknown), [{ start: true }]);
+  } finally {
+    browser.restore();
+    if (savedCommands) Object.defineProperty(globalThis, 'leagueCommands', savedCommands);
+    else Reflect.deleteProperty(globalThis, 'leagueCommands');
+    if (savedMode) Object.defineProperty(globalThis, 'leagueLocalMode', savedMode);
+    else Reflect.deleteProperty(globalThis, 'leagueLocalMode');
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
