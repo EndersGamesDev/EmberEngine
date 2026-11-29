@@ -201,7 +201,7 @@ mod tests {
     fn page() -> &'static str {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../web/games/what-is-this/v1/index.html"
+            "/../../web/games/what-is-this/v1/main.ts.j2"
         ))
     }
 
@@ -342,8 +342,12 @@ mod tests {
             "function julibrotTimingOverlap",
             "function julibrotTimingFieldSample",
         );
-        assert!(timing.contains("const exactIdentity = record => JSON.stringify(record)"));
-        assert!(timing.contains("const stableIdentity = record =>"));
+        assert!(
+            timing.contains(
+                "const exactIdentity = (record: JulibrotTiming) => JSON.stringify(record)"
+            )
+        );
+        assert!(timing.contains("const stableIdentity = (record: JulibrotTiming) =>"));
         assert!(timing.contains("overflowed = true"));
         assert!(timing.contains("records[recordIndex] = current[index]"));
         assert!(!timing.contains("return finalTimings"));

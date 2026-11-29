@@ -1,0 +1,358 @@
+// Exercise the emitted diagnostic page through a failed optional lab and an
+// explicit upload. The generated payload type also checks the test's witness.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+
+type Listener = (event: Record<string, unknown>) => void;
+const realSetTimeout = globalThis.setTimeout;
+
+async function waitForCondition(ready: () => boolean, description: string): Promise<void> {
+  const deadline = performance.now() + 10_000;
+  while (!ready()) {
+    if (performance.now() >= deadline) assert.fail(`timed out waiting for ${description}`);
+    await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+  }
+}
+
+class FakeElement {
+  readonly listeners = new Map<string, Listener[]>();
+  readonly children: FakeElement[] = [];
+  readonly classes = new Set<string>();
+  readonly classList = {
+    add: (...names: string[]) => names.forEach(name => this.classes.add(name)),
+    remove: (...names: string[]) => names.forEach(name => this.classes.delete(name)),
+    contains: (name: string) => this.classes.has(name),
+    toggle: (name: string, force?: boolean) => {
+      const enabled = force ?? !this.classes.has(name);
+      if (enabled) this.classes.add(name);
+      else this.classes.delete(name);
+      return enabled;
+    },
+  };
+  readonly style: Record<string, string> = {};
+  readonly dataset: Record<string, string> = {};
+  textContent = '';
+  className = '';
+  title = '';
+  value = '';
+  href = '';
+  download = '';
+  hidden = false;
+  disabled = false;
+  isConnected = true;
+  contentDocument: object | null = null;
+  contentWindow: object | null = null;
+  src = '';
+
+  addEventListener(name: string, listener: Listener): void {
+    this.listeners.set(name, [...this.listeners.get(name) ?? [], listener]);
+  }
+
+  removeEventListener(name: string, listener: Listener): void {
+    this.listeners.set(name, (this.listeners.get(name) ?? []).filter(candidate => candidate !== listener));
+  }
+
+  click(): void {
+    for (const listener of this.listeners.get('click') ?? []) listener({});
+  }
+
+  focus(): void {}
+
+  append(...children: FakeElement[]): void {
+    this.children.push(...children);
+  }
+
+  replaceChildren(...children: FakeElement[]): void {
+    this.children.length = 0;
+    this.append(...children);
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    if (selector === '.mark') return this.children[0] ?? null;
+    if (selector === '.detail') return this.children[1] ?? null;
+    return null;
+  }
+
+  remove(): void { this.isConnected = false; }
+}
+
+class FakeDocument {
+  readonly elements = new Map<string, FakeElement>();
+  readonly stages = new Map<string, FakeElement>();
+  readonly listeners = new Map<string, Listener[]>();
+  title = '';
+  hidden = false;
+  visibilityState = 'visible';
+
+  querySelector(selector: string): FakeElement | null {
+    const stage = /^\[data-stage="([^"]+)"\]$/.exec(selector);
+    if (stage) return this.stages.get(stage[1] ?? '') ?? null;
+    if (selector.startsWith('#')) return this.elements.get(selector.slice(1)) ?? null;
+    return null;
+  }
+
+  createElement(): FakeElement { return new FakeElement(); }
+
+  addEventListener(name: string, listener: Listener): void {
+    this.listeners.set(name, [...this.listeners.get(name) ?? [], listener]);
+  }
+
+  removeEventListener(name: string, listener: Listener): void {
+    this.listeners.set(name, (this.listeners.get(name) ?? []).filter(candidate => candidate !== listener));
+  }
+}
+
+function installBrowser(wasm: Record<string, (...args: unknown[]) => unknown>, stageOnly = true) {
+  const document = new FakeDocument();
+  const ids = [
+    'progress', 'progress-label', 'guess-card', 'thread-guess', 'guess-and-run',
+    'skip-and-run', 'guess-note', 'julibrot-window', 'julibrot-frame',
+    'julibrot-window-status', 'guess-reveal', 'telemetry', 'telemetry-kernel',
+    'telemetry-count', 'telemetry-median', 'gpu-bar', 'gpu-placeholder',
+    'gpu-window-status', 'verdict', 'download', 'submit', 'run-again',
+    'action-status', 'verdict-title', 'verdict-copy', 'observations', 'badges',
+    'facts', 'julibrot-result', 'julibrot-facts', 'julibrot-result-copy',
+    'release-version',
+  ];
+  ids.forEach(id => document.elements.set(id, new FakeElement()));
+  document.elements.get('download')!.disabled = true;
+  document.elements.get('submit')!.disabled = true;
+  const stages = [
+    'stage.environment.v1', 'stage.wasm-capabilities.v1', 'stage.cpu.v1',
+    'stage.gpu-compute.v1', 'stage.float-behavior.v1', 'stage.timing.v1',
+    'stage.gpu-render-bar.v1', 'stage.gpu.v1', 'stage.julibrot-slide.v1',
+  ];
+  stages.forEach(id => {
+    const row = new FakeElement();
+    row.append(new FakeElement(), new FakeElement());
+    document.stages.set(id, row);
+  });
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  const assign = (name: string, value: unknown): void => {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  };
+  assign('document', document);
+  const search = stageOnly ? '?stage=julibrot-slide' : '';
+  assign('location', { href: `https://example.test/games/what-is-this/v1/index.html${search}`, search });
+  for (const name of ['HTMLElement', 'HTMLDivElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLParagraphElement', 'HTMLSpanElement', 'HTMLCanvasElement', 'HTMLIFrameElement']) assign(name, FakeElement);
+  assign('__diagnosticWasm', wasm);
+  let fetches = 0;
+  assign('fetch', async () => {
+    fetches += 1;
+    return { ok: true, json: async () => ({ ws: 'wss://example.test/ws' }) };
+  });
+  // Keep the page's watchdogs real; shortening its one-second frame deadline
+  // to three milliseconds lets it beat the fake animation frame under load.
+  assign('setTimeout', (callback: () => void, milliseconds: number) => realSetTimeout(callback, milliseconds >= 1_000 ? milliseconds : Math.min(milliseconds, 3)));
+  return {
+    document,
+    fetches: () => fetches,
+    setGlobal: assign,
+    restore(): void {
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    },
+  };
+}
+
+test('emitted diagnostic keeps a failed stage downloadable and submits only on click', async () => {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const emitted = join(generated, 'js');
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-diagnostic-page-'));
+  const copied = join(scratch, 'js');
+  await cp(emitted, copied, { recursive: true });
+  const loader = join(copied, 'loader.js');
+  assert.match(await readFile(loader, 'utf8'), /export async function emberLoad/);
+  await writeFile(loader, [
+    'export async function emberLoad(options) {',
+    "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
+    "  return { version: '1.0.4+smoke', exports: globalThis.__diagnosticWasm };",
+    '}',
+    '',
+  ].join('\n'));
+  const names = [
+    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
+    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
+    'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
+    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
+  ];
+  const wasm: Record<string, (...args: unknown[]) => unknown> = {};
+  names.forEach(name => { wasm[name] = () => 0; });
+  wasm['package_version'] = () => '1.0.4+smoke';
+  wasm['faer_wasm_verdict_json'] = () => JSON.stringify({ version: '0.24.4', compiled: true, configuration: 'test', consequence: 'test' });
+  wasm['julibrot_scenario_inventory_json'] = () => JSON.stringify(Array.from({ length: 8 }, (_, index) => ({
+    scenario_id: `fixture-${index}`, name: `fixture ${index}`, baseline_row: 'fixture', step_count: 1, interval_ms: 1,
+  })));
+  wasm['verdict_json'] = () => { throw new Error('mapper unavailable'); };
+  let submitted = '';
+  wasm['start_submission'] = (_url, payload) => { submitted = String(payload); };
+  wasm['poll_submission_json'] = () => JSON.stringify({ state: 'accepted', detail: 'accepted', receipt_id: 'receipt-1' });
+  const browser = installBrowser(wasm);
+  try {
+    const main = join(copied, 'games/what-is-this/v1/main.js');
+    await import(`${pathToFileURL(main).href}?smoke=${Date.now()}`);
+    const frame = browser.document.elements.get('julibrot-frame')!;
+    await waitForCondition(() => (frame.listeners.get('error')?.length ?? 0) > 0, 'Julibrot frame error listener');
+    for (const listener of frame.listeners.get('error') ?? []) listener({});
+    await waitForCondition(() => browser.document.elements.get('download')?.disabled === false, 'failed-stage report download');
+    assert.equal(browser.document.elements.get('download')?.disabled, false);
+    assert.equal(browser.document.elements.get('submit')?.disabled, false);
+    assert.equal(browser.fetches(), 0, 'the server is not contacted before Submit');
+    assert.equal(browser.document.stages.get('stage.julibrot-slide.v1')?.children[1]?.textContent.includes('unavailable'), true);
+    browser.document.elements.get('submit')?.click();
+    await waitForCondition(() => submitted.length > 0, 'explicit report submission');
+    assert.equal(browser.fetches(), 1);
+    const parsed: unknown = JSON.parse(submitted);
+    assert.ok(parsed && typeof parsed === 'object' && 'report_schema_version' in parsed);
+    const report = parsed as DiagnosticReportOutput;
+    assert.equal(report.report_schema_version, 1);
+    assert.equal(report.stages[0]?.stage_id, 'stage.julibrot-slide.v1');
+    assert.equal(report.stages[0]?.status, 'unavailable');
+    assert.equal(report.kernels[0]?.kernel_id, 'julibrot-slide.unavailable.v1');
+    assert.equal(browser.document.elements.get('action-status')?.textContent, 'accepted Receipt: receipt-1');
+  } finally {
+    browser.restore();
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test('a failed wasm load leaves every diagnostic stage and download available', async () => {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-diagnostic-no-wasm-'));
+  const copied = join(scratch, 'js');
+  await cp(join(generated, 'js'), copied, { recursive: true });
+  await writeFile(join(copied, 'loader.js'), 'export async function emberLoad() { throw new Error("wasm missing"); }\n');
+  const browser = installBrowser({}, false);
+  try {
+    await import(`${pathToFileURL(join(copied, 'games/what-is-this/v1/main.js')).href}?no-wasm=${Date.now()}`);
+    browser.document.elements.get('skip-and-run')?.click();
+    await waitForCondition(() => browser.document.elements.get('download')?.disabled === false, 'failed-wasm report download');
+    assert.equal(browser.document.elements.get('download')?.disabled, false);
+    assert.equal(browser.document.elements.get('submit')?.disabled, true);
+    for (const [id, stage] of browser.document.stages) {
+      assert.ok(stage.classes.has('complete') || stage.classes.has('unavailable'), id);
+    }
+    for (const id of ['stage.cpu.v1', 'stage.gpu-compute.v1', 'stage.float-behavior.v1', 'stage.julibrot-slide.v1']) {
+      assert.ok(browser.document.stages.get(id)?.classes.has('unavailable'), id);
+    }
+    assert.equal(browser.fetches(), 0);
+  } finally {
+    browser.restore();
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test('the Julibrot stage accepts controls from the iframe realm and partial first facts', async () => {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-diagnostic-lab-realm-'));
+  const copied = join(scratch, 'js');
+  await cp(join(generated, 'js'), copied, { recursive: true });
+  await writeFile(join(copied, 'loader.js'), [
+    'export async function emberLoad(options) {',
+    "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
+    "  return { version: '1.0.4+smoke', exports: globalThis.__diagnosticWasm };",
+    '}', '',
+  ].join('\n'));
+  const wasm: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const name of [
+    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
+    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
+    'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
+    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
+  ]) wasm[name] = () => 0;
+  wasm['package_version'] = () => '1.0.4+smoke';
+  wasm['faer_wasm_verdict_json'] = () => JSON.stringify({ version: '0.24.4', compiled: true, configuration: 'test', consequence: 'test' });
+  wasm['julibrot_report_byte_budget'] = () => 32_000;
+  const scenarioIds = [
+    'object-o13-range', 'height-near', 'height-far', 'scale-deep-row',
+    'rapid-a-to-b-morph', 'iteration-cap-mid-view', 'hold-exact-2000ms', 'alternating-two-slider-burst',
+  ];
+  wasm['julibrot_scenario_inventory_json'] = () => JSON.stringify(scenarioIds.map(id => ({
+    scenario_id: id, name: id, baseline_row: 'gentle-d5-8', step_count: 1, interval_ms: 1,
+  })));
+  wasm['verdict_json'] = () => { throw new Error('mapper unavailable'); };
+  const browser = installBrowser(wasm);
+  const realm = runInNewContext(`
+    class LabEvent { constructor(type) { this.type = type; } }
+    class LabControl {
+      constructor() { this.tagName = 'INPUT'; this.value = ''; }
+      dispatchEvent(event) { if (!(event instanceof LabEvent)) throw new Error('wrong event realm'); return true; }
+    }
+    ({ LabEvent, LabControl });
+  `) as { LabEvent: new (type: string) => object; LabControl: new () => { tagName: string; value: string; dispatchEvent(event: object): boolean } };
+  const controls = new Map<string, InstanceType<typeof realm.LabControl>>();
+  const getControl = (id: string) => {
+    if (!controls.has(id)) controls.set(id, new realm.LabControl());
+    return controls.get(id)!;
+  };
+  assert.equal(getControl('o13') instanceof FakeElement, false);
+  let publications = 0;
+  let nullDuringScenario = false;
+  const grid = {
+    querySelectorAll: () => {
+      publications += 1;
+      const scenarioRunning = browser.document.elements.get('julibrot-window-status')?.textContent?.includes(' updates at ') ?? false;
+      const injectNull = scenarioRunning && !nullDuringScenario;
+      if (injectNull) nullDuringScenario = true;
+      const facts: Record<string, string | null> = publications === 1
+        ? { refinement_level: 'unavailable' }
+        : {
+          refinement_level: injectNull ? null : 'Final', completed_scene_id: '1', refinement_pending: 'false', scene_update_pending: 'false',
+          loop_stopped_reason: 'unavailable', level_timings: '[]', frames_from_raf: '1', frames_from_fallback: '0',
+          frame_schedules: '1', warp_kind: 'HoldStale', surface_uncovered_fraction: '0',
+          sampled_reference_requests: '1', delivered_iteration_cap: '512',
+        };
+      return Object.entries(facts).map(([name, textContent]) => ({
+        textContent: name, nextElementSibling: { tagName: 'DD', textContent },
+      }));
+    },
+  };
+  const lab = {
+    defaultView: { Event: realm.LabEvent },
+    querySelector: (selector: string) => selector === '#facts-grid' ? grid : selector === '#status' ? new FakeElement() : getControl(selector.slice(1)),
+    getElementById: getControl,
+  };
+  const frame = browser.document.elements.get('julibrot-frame')!;
+  frame.contentDocument = lab;
+  frame.contentWindow = { localStorage: { getItem: () => null, removeItem: () => {}, setItem: () => {} } };
+  Object.defineProperty(frame, 'src', {
+    configurable: true,
+    set: () => queueMicrotask(() => { for (const listener of frame.listeners.get('load') ?? []) listener({}); }),
+  });
+  frame.remove = () => { frame.isConnected = false; frame.contentDocument = null; };
+  let nextFrame = 0;
+  const frames = new Map<number, ReturnType<typeof setTimeout>>();
+  browser.setGlobal('requestAnimationFrame', (callback: () => void) => {
+    const id = ++nextFrame;
+    frames.set(id, setTimeout(callback, 1));
+    return id;
+  });
+  browser.setGlobal('cancelAnimationFrame', (id: number) => {
+    const handle = frames.get(id);
+    if (handle) clearTimeout(handle);
+  });
+  try {
+    await import(`${pathToFileURL(join(copied, 'games/what-is-this/v1/main.js')).href}?lab-realm=${Date.now()}`);
+    await waitForCondition(() => browser.document.elements.get('download')?.disabled === false, 'distinct-realm report download');
+    assert.equal(browser.document.elements.get('download')?.disabled, false);
+    const julibrotStage = browser.document.stages.get('stage.julibrot-slide.v1');
+    assert.ok(julibrotStage?.classes.has('complete'), julibrotStage?.children[1]?.textContent || 'Julibrot stage did not complete');
+    assert.ok(publications > 1, 'the first partial facts publication was accepted before Final');
+    assert.ok(nullDuringScenario, 'a null refinement level was accepted during a scenario');
+  } finally {
+    browser.restore();
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

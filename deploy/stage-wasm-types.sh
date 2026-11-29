@@ -25,6 +25,7 @@ WASM_TYPE_CRATES=(
     "fire:fire:web/pkg"
     "kings:kings:web/pkg"
     "league:league:web/pkg"
+    "what-is-this:what_is_this:web/pkg"
     "end-game:end_game:web/pkg"
 )
 

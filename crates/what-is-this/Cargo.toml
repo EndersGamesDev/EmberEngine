@@ -25,3 +25,8 @@ wgpu = { workspace = true, features = ["wgsl"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ember-boundary = { workspace = true, features = ["derive", "schema"] }
+jsonschema = { version = "0.56", default-features = false }
+what-is-this-boundary = { path = "../what-is-this-boundary" }

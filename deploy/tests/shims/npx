@@ -24,6 +24,9 @@ case " $* " in
             mkdir -p target/web-generated/js/games/league/v4
             cp target/web-generated/ts/games/league/v4/ui.ts \
                 target/web-generated/js/games/league/v4/ui.js
+            mkdir -p target/web-generated/js/games/what-is-this/v1
+            printf 'import { emberLoad } from "../../../loader.js?v=1"; export const generatedDiagnostic = emberLoad;\n' \
+                > target/web-generated/js/games/what-is-this/v1/main.js
             cp target/web-generated/ts/games/arena/v31/settings.ts \
                 target/web-generated/js/games/arena/v31/settings.js
             if [ "${SHIM_NPX_OMIT_ARENA_RUMBLE:-}" != 1 ]; then

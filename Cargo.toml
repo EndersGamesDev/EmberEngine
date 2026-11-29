@@ -37,6 +37,7 @@ members = [
     "crates/arena-server",
     "crates/labs/layer",
     "crates/what-is-this",
+    "crates/what-is-this-boundary",
     "games/arena/v002",
     "games/arena/v003",
     "games/arena/v004",

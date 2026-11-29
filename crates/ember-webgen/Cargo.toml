@@ -14,6 +14,7 @@ ember-loader = { path = "../ember-loader" }
 fire-core = { path = "../fire-core" }
 kings-core = { path = "../kings-core" }
 league-core = { path = "../league-core" }
+what-is-this-boundary = { path = "../what-is-this-boundary" }
 minijinja = { version = "=2.24.0", default-features = false, features = ["builtins", "multi_template", "serde"] }
 serde.workspace = true
 serde_json.workspace = true

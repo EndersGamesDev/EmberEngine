@@ -36,6 +36,10 @@ import type { Phase as EmberLoaderPhase } from "./ember-loader.js";
 
 import type { Status as EmberLoaderStatus } from "./ember-loader.js";
 
+import type { StageStatus as WhatIsThisStageStatus } from "./what-is-this.js";
+
+import type { KernelStatus as WhatIsThisKernelStatus } from "./what-is-this.js";
+
 
 function assertNever(value: never): never {
   throw new Error(`unhandled generated boundary variant: ${JSON.stringify(value)}`);
@@ -425,6 +429,28 @@ export function checkEmberLoaderStatus(value: EmberLoaderStatus): void {
     case "done":
       return;
     case "fail":
+      return;
+    default:
+      return assertNever(value);
+  }
+}
+
+export function checkWhatIsThisStageStatus(value: WhatIsThisStageStatus): void {
+  switch (value) {
+    case "complete":
+      return;
+    case "unavailable":
+      return;
+    default:
+      return assertNever(value);
+  }
+}
+
+export function checkWhatIsThisKernelStatus(value: WhatIsThisKernelStatus): void {
+  switch (value) {
+    case "complete":
+      return;
+    case "unavailable":
       return;
     default:
       return assertNever(value);
