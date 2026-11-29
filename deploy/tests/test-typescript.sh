@@ -1040,6 +1040,10 @@ if check_module_closure "$closure_fixture/main.js" "$closure_fixture/reexport.js
 else
     bad "module closure missed a re-export or dynamic sibling import"
 fi
+EMBER_LEAGUE_BRIDGE_FIXTURE_PATH="$PWD/target/web-generated/league-bridge-fixtures.json" \
+    cargo test --locked -p league --test bridge_fixtures
+[ -f target/web-generated/league-bridge-fixtures.json ] || bad "League Rust bridge fixtures are missing"
+ok "League Rust writers produced the emitted page's JSON fixtures"
 node_suites=(
     target/web-generated/node-js/hosts.test.mjs
     target/web-generated/node-js/loader.test.mjs

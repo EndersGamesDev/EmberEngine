@@ -74,73 +74,111 @@ const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isNumbers = (value: unknown): value is number[] => Array.isArray(value) && value.every(isNumber);
 const isStrings = (value: unknown): value is string[] => Array.isArray(value)
   && value.every(item => typeof item === 'string');
+type FieldChecks<T> = { [K in keyof T]-?: (value: unknown) => boolean };
+function hasFields<T>(value: unknown, checks: FieldChecks<T>): value is T {
+  return isRecord(value) && Object.keys(checks).every((key) => {
+    const check = checks[key as keyof T];
+    return typeof check === 'function' && check(value[key]);
+  });
+}
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isNullableNumber = (value: unknown): boolean => value === null || isNumber(value);
+const isNullableString = (value: unknown): boolean => value === null || isString(value);
 const phaseCases: { [P in PhaseOutput]: true } = { select: true, live: true, over: true };
 const isPhase = (value: unknown): value is PhaseOutput => typeof value === 'string'
   && Object.prototype.hasOwnProperty.call(phaseCases, value);
-const isAbility = (value: unknown): value is AbilityData => isRecord(value)
-  && typeof value['name'] === 'string' && typeof value['desc'] === 'string'
-  && isNumbers(value['mana']) && isNumbers(value['cd']);
-const isChampion = (value: unknown): value is ChampionData => isRecord(value)
-  && ['key', 'name', 'title'].every(key => typeof value[key] === 'string')
-  && ['hp', 'mana', 'ms', 'ad', 'ap', 'range', 'atkCd'].every(key => isNumber(value[key]))
-  && isNumbers(value['colour']) && ['q', 'w', 'e', 'r'].every(key => isAbility(value[key]));
-const isData = (value: unknown): value is GameData => isRecord(value)
-  && Array.isArray(value['champs']) && value['champs'].every(isChampion)
-  && Array.isArray(value['spells']) && value['spells'].every((item: unknown) => isRecord(item)
-    && ['key', 'name', 'desc'].every(key => typeof item[key] === 'string') && isNumber(item['cd']))
-  && Array.isArray(value['runes']) && value['runes'].every((item: unknown) => isRecord(item)
-    && ['key', 'name', 'desc'].every(key => typeof item[key] === 'string'))
-  && Array.isArray(value['items']) && value['items'].every((item: unknown) => isRecord(item)
-    && ['key', 'name', 'desc'].every(key => typeof item[key] === 'string')
-    && ['id', 'cost', 'tier', 'charges'].every(key => isNumber(item[key])))
-  && isNumbers(value['ultimateLevels']) && isRecord(value['rules'])
-  && isNumber(value['rules']['maxLevel']) && isNumber(value['rules']['boonSeconds'])
-  && isNumber(value['rules']['courtRespawn']);
-const isRoster = (value: unknown): value is HudRoster => isRecord(value)
-  && ['slot', 'team', 'champ', 'd', 'f'].every(key => isNumber(value[key]))
-  && ['picked', 'bot', 'connected'].every(key => typeof value[key] === 'boolean')
-  && typeof value['handle'] === 'string' && isNumbers(value['runes']);
-const isMe = (value: unknown): value is HudMe => isRecord(value)
-  && ['uid', 'champ', 'resp', 'hp', 'mh', 'mn', 'mm', 'lv', 'g', 'pt', 'd', 'f']
-    .every(key => isNumber(value[key])) && typeof value['alive'] === 'boolean'
-  && ['rk', 'cd', 'scd', 'items', 'charges'].every(key => isNumbers(value[key]))
-  && isRecord(value['stats'])
-  && isNumber(value['stats']['ad']) && isNumber(value['stats']['ap'])
-  && isNumber(value['stats']['attackSpeed']) && isNumber(value['stats']['crit'])
-  && isNumber(value['stats']['critd']) && isNumber(value['stats']['haste']);
-const isFeedbackEvent = (value: unknown): value is FeedbackEvent => isRecord(value)
-  && ['id', 'left', 'age', 'sx', 'sy', 'unit', 'source'].every(key => isNumber(value[key]))
-  && (value['amount'] === null || isNumber(value['amount']))
-  && typeof value['kind'] === 'string' && typeof value['text'] === 'string'
-  && typeof value['confirmed'] === 'boolean';
-const isFeedback = (value: unknown): value is Feedback => isRecord(value)
-  && isNumber(value['session']) && isNumber(value['impact'])
-  && Array.isArray(value['events']) && value['events'].every(isFeedbackEvent)
-  && (value['unavailable'] === null || (isRecord(value['unavailable'])
-    && isNumber(value['unavailable']['left']) && typeof value['unavailable']['text'] === 'string'
-    && (value['unavailable']['slot'] === null || isNumber(value['unavailable']['slot']))))
-  && (value['target'] === null || (isRecord(value['target'])
-    && isNumber(value['target']['hp']) && isNumber(value['target']['mh'])
-    && typeof value['target']['name'] === 'string'))
-  && (value['order'] === null || (isRecord(value['order'])
-    && typeof value['order']['kind'] === 'string' && isNumber(value['order']['left'])));
-const isHud = (value: unknown): value is HudState => isRecord(value)
-  && isPhase(value['phase'])
-  && ['slot', 'left', 'secs'].every(key => isNumber(value[key]))
-  && typeof value['connected'] === 'boolean'
-  && (value['notice'] === null || typeof value['notice'] === 'string')
-  && (value['winner'] === null || isNumber(value['winner']))
-  && Array.isArray(value['roster']) && value['roster'].every(isRoster)
-  && isNumbers(value['kills']) && isNumbers(value['boon']) && isNumbers(value['boonLeft'])
-  && (value['me'] === null || isMe(value['me'])) && isStrings(value['feed'])
-  && Array.isArray(value['units']) && value['units'].every((unit: unknown) => isNumbers(unit) && unit.length === 6)
-  && Array.isArray(value['cores']) && value['cores'].every((core: unknown) => isRecord(core)
-    && isNumber(core['t']) && isNumber(core['hp']) && isNumber(core['mh']))
-  && isFeedback(value['feedback']);
+const isAbility = (value: unknown): value is AbilityData => hasFields(value, {
+  name: isString, desc: isString, mana: isNumbers, cd: isNumbers,
+} satisfies FieldChecks<AbilityData>);
+const isChampion = (value: unknown): value is ChampionData => hasFields(value, {
+  key: isString, name: isString, title: isString, colour: isNumbers,
+  hp: isNumber, mana: isNumber, ms: isNumber, ad: isNumber, ap: isNumber,
+  range: isNumber, atkCd: isNumber,
+  q: isAbility, w: isAbility, e: isAbility, r: isAbility,
+} satisfies FieldChecks<ChampionData>);
+type SpellData = GameData['spells'][number];
+type RuneData = GameData['runes'][number];
+type ItemData = GameData['items'][number];
+const isSpell = (value: unknown): value is SpellData => hasFields(value, {
+  key: isString, name: isString, desc: isString, cd: isNumber,
+} satisfies FieldChecks<SpellData>);
+const isRune = (value: unknown): value is RuneData => hasFields(value, {
+  key: isString, name: isString, desc: isString,
+} satisfies FieldChecks<RuneData>);
+const isItem = (value: unknown): value is ItemData => hasFields(value, {
+  id: isNumber, key: isString, name: isString, cost: isNumber, tier: isNumber,
+  desc: isString, charges: isNumber,
+} satisfies FieldChecks<ItemData>);
+const isRules = (value: unknown): value is GameData['rules'] => hasFields(value, {
+  maxLevel: isNumber, boonSeconds: isNumber, courtRespawn: isNumber,
+} satisfies FieldChecks<GameData['rules']>);
+const isData = (value: unknown): value is GameData => hasFields(value, {
+  champs: (v) => Array.isArray(v) && v.every(isChampion),
+  spells: (v) => Array.isArray(v) && v.every(isSpell),
+  runes: (v) => Array.isArray(v) && v.every(isRune),
+  items: (v) => Array.isArray(v) && v.every(isItem),
+  ultimateLevels: isNumbers, rules: isRules,
+} satisfies FieldChecks<GameData>);
+const isRoster = (value: unknown): value is HudRoster => hasFields(value, {
+  slot: isNumber, team: isNumber, handle: isString, bot: isBoolean,
+  champ: isNumber, picked: isBoolean, d: isNumber, f: isNumber,
+  runes: (v) => isNumbers(v) && v.length === 3, connected: isBoolean,
+} satisfies FieldChecks<SlotInfoOutput>);
+type HudStats = HudMe['stats'];
+const isStats = (value: unknown): value is HudStats => hasFields(value, {
+  ad: isNumber, ap: isNumber, attackSpeed: isNumber, crit: isNumber,
+  critd: isNumber, haste: isNumber,
+} satisfies FieldChecks<HudStats>);
+const isMe = (value: unknown): value is HudMe => hasFields(value, {
+  uid: isNumber, champ: isNumber, alive: isBoolean, resp: isNumber,
+  hp: isNumber, mh: isNumber, mn: isNumber, mm: isNumber, lv: isNumber,
+  g: isNumber, pt: isNumber, rk: isNumbers, cd: isNumbers, scd: isNumbers,
+  items: isNumbers, charges: isNumbers, d: isNumber, f: isNumber,
+  stats: isStats,
+} satisfies FieldChecks<HudMe>);
+const isFeedbackEvent = (value: unknown): value is FeedbackEvent => hasFields(value, {
+  id: isNumber, kind: isString, left: isNumber, age: isNumber,
+  sx: isNumber, sy: isNumber, unit: isNumber, source: isNumber,
+  amount: isNullableNumber, confirmed: isBoolean, text: isString,
+} satisfies FieldChecks<FeedbackEvent>);
+type Unavailable = NonNullable<Feedback['unavailable']>;
+type Target = NonNullable<Feedback['target']>;
+type Order = NonNullable<Feedback['order']>;
+const isUnavailable = (value: unknown): value is Unavailable => hasFields(value, {
+  left: isNumber, text: isString, slot: isNullableNumber,
+} satisfies FieldChecks<Unavailable>);
+const isTarget = (value: unknown): value is Target => hasFields(value, {
+  hp: isNumber, mh: isNumber, name: isString,
+} satisfies FieldChecks<Target>);
+const isOrder = (value: unknown): value is Order => hasFields(value, {
+  kind: isString, left: isNumber,
+} satisfies FieldChecks<Order>);
+const isFeedback = (value: unknown): value is Feedback => hasFields(value, {
+  session: isNumber, events: (v) => Array.isArray(v) && v.every(isFeedbackEvent),
+  unavailable: (v) => v === null || isUnavailable(v),
+  target: (v) => v === null || isTarget(v),
+  order: (v) => v === null || isOrder(v), impact: isNumber,
+} satisfies FieldChecks<Feedback>);
+type Core = HudState['cores'][number];
+const isCore = (value: unknown): value is Core => hasFields(value, {
+  t: isNumber, hp: isNumber, mh: isNumber,
+} satisfies FieldChecks<Core>);
+const isHud = (value: unknown): value is HudState => hasFields(value, {
+  phase: isPhase, slot: isNumber, notice: isNullableString,
+  connected: isBoolean, roster: (v) => Array.isArray(v) && v.every(isRoster),
+  left: isNumber, winner: isNullableNumber, kills: isNumbers, secs: isNumber,
+  cores: (v) => Array.isArray(v) && v.every(isCore),
+  boon: isNumbers, boonLeft: isNumbers, me: (v) => v === null || isMe(v),
+  feed: isStrings, units: (v) => Array.isArray(v)
+    && v.every((unit: unknown) => isNumbers(unit) && unit.length === 6),
+  feedback: isFeedback,
+} satisfies FieldChecks<HudState>);
 type PreFrameState = { phase: 'select'; left: 0; mode: 1; me: 0 };
-const isPreFrame = (value: unknown): value is PreFrameState => isRecord(value)
-  && value['phase'] === 'select' && value['left'] === 0
-  && value['mode'] === 1 && value['me'] === 0 && !('roster' in value);
+const isPreFrame = (value: unknown): value is PreFrameState => hasFields(value, {
+  phase: (v) => v === 'select', left: (v) => v === 0,
+  mode: (v) => v === 1, me: (v) => v === 0,
+} satisfies FieldChecks<PreFrameState>) && isRecord(value) && !('roster' in value);
 const isPageState = (value: unknown): value is HudState | PreFrameState => isHud(value) || isPreFrame(value);
 function preFrameHud(): HudState {
   return { phase: 'select', slot: 0, notice: null, connected: false, roster: [], left: 0,
@@ -150,13 +188,15 @@ function preFrameHud(): HudState {
 }
 const isBindings = (value: unknown): value is BindingMap => isRecord(value)
   && Object.values(value).every(item => typeof item === 'string');
+const isOption = (value: unknown): value is BindingOption => hasFields(value, {
+  code: isString, label: isString,
+} satisfies FieldChecks<BindingOption>);
 const isOptions = (value: unknown): value is BindingOption[] => Array.isArray(value)
-  && value.every(item => isRecord(item) && typeof item['code'] === 'string' && typeof item['label'] === 'string');
-const isLobby = (value: unknown): value is LobbyRow => isRecord(value)
-  && typeof value['name'] === 'string' && typeof value['players'] === 'number'
-  && typeof value['cap'] === 'number' && typeof value['mode'] === 'number'
-  && typeof value['has_password'] === 'boolean' && typeof value['racing'] === 'boolean'
-  && typeof value['host'] === 'string';
+  && value.every(isOption);
+const isLobby = (value: unknown): value is LobbyRow => hasFields(value, {
+  name: isString, host: isString, has_password: isBoolean,
+  players: isNumber, cap: isNumber, mode: isNumber, racing: isBoolean,
+} satisfies FieldChecks<LobbyInfoOutput>);
 const isPending = (value: unknown): value is PendingLaunch => isRecord(value)
   && typeof value['ws'] === 'string' && typeof value['lobby'] === 'string';
 function sendBridge(method: 'cmd_json', value: UiCommand): void;
