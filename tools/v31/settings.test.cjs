@@ -1,21 +1,26 @@
-/* Pure settings/startup regression checks; no browser, DOM input or GPU.
- * Run: node --experimental-vm-modules tools/v31/settings.test.cjs
+/* Emitted settings/startup regression checks; no browser, DOM input or GPU.
+ * Run after the TypeScript gate: node --experimental-vm-modules tools/v31/settings.test.cjs
  */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const started = performance.now();
 const pageRoot = path.resolve(__dirname, '../../web/games/arena/v31');
 const html = fs.readFileSync(path.join(pageRoot, 'index.html'), 'utf8');
-const settings = require(path.join(pageRoot, 'settings.js'));
+const emittedRoot = path.resolve(__dirname, '../../target/web-generated/js/games/arena/v31');
+const mainCode = fs.readFileSync(path.join(emittedRoot, 'main.js'), 'utf8');
 const previousSettings = require(path.resolve(pageRoot, '../v30/settings.js'));
 if (!vm.SourceTextModule) {
   throw new Error('Run with node --experimental-vm-modules tools/v31/settings.test.cjs');
 }
 
+async function run() {
+const generated = await import(pathToFileURL(path.join(emittedRoot, 'settings.js')).href);
+const settings = { ...generated.settings, ...generated.hud };
 let checks = 0;
 const check = fn => { fn(); checks++; };
 const base = settings.defaults();
@@ -166,8 +171,15 @@ for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
   }
 }
 check(() => {
-  const settingsScript = html.match(/<script src="\.\/settings\.js\?v=[^"\s]+"><\/script>/);
-  assert(settingsScript && settingsScript.index < html.indexOf('<script type="module">'));
+  assert.match(html, /<script type="module">import '\.\/main\.js\?v=1';<\/script>/);
+  assert.equal((html.match(/<script\b/g) || []).length, 1);
+  assert.match(mainCode, /settings\.js\?v=1/);
+  assert.match(mainCode, /rumble\.js\?v=1/);
+  assert.match(mainCode, /settingsLoad\s*=.*import\(settingsSpecifier\)/);
+  assert.match(mainCode, /loaderLoad\s*=.*import\(loaderSpecifier\)/);
+  assert.match(mainCode, /await Promise\.allSettled\(\[settingsLoad, loaderLoad\]\)/);
+  assert(mainCode.indexOf('await Promise.allSettled') < mainCode.indexOf('await emberLoad('),
+    'settings import must settle before wasm starts');
 });
 check(() => assert(!/3 HP|[♥❤]/.test(html)));
 check(() => assert.match(html, /<title>Killshot · Ember<\/title>/));
@@ -183,12 +195,13 @@ check(() => assert(!/<option value="9">/.test(html)));
 // Execute the actual page's storage/account functions, not an implementation
 // copied into the fixture. The DOM rendering and network phases are excluded.
 function sourceBetween(start, end) {
-  const first = html.indexOf(start);
-  const last = html.indexOf(end, first + start.length);
+  const first = mainCode.indexOf(start);
+  const last = mainCode.indexOf(end, first + start.length);
   assert(first >= 0 && last > first, `page fixture boundaries missing: ${start}`);
-  return html.slice(first, last);
+  return mainCode.slice(first, last);
 }
-const accountCode = sourceBetween('    const ACCT_KEY', '    function renderAccount')
+const accountCode = sourceBetween('const isRecord', 'const lobbyFrom')
+  + sourceBetween('const ACCT_KEY', 'function renderAccount')
   + '\nglobalThis.test = { getAccount, readStorage, writeStorage };';
 function fresh(storage, getterThrows = false) {
   const context = { crypto: { randomUUID: () => 'visit-id' } };
@@ -237,13 +250,13 @@ ctx = fresh({ getItem() { return '{bad-json'; }, setItem(key, value) { writes.pu
 check(() => assert.equal(ctx.test.getAccount().id, 'visit-id'));
 check(() => assert.deepEqual(writes.map(([key]) => key), ['ember-account'], 'no new storage keys'));
 
-const overrideCode = sourceBetween('    const overridden', '    let chosen')
+const overrideCode = sourceBetween('const overridden', 'const ember = await emberLoad')
   + '\nglobalThis.overrideResult = overridden;';
 ctx = fresh(null, true);
 vm.runInContext(overrideCode, ctx);
 check(() => assert.equal(ctx.overrideResult, ''));
 
-const pendingCode = sourceBetween('    let pending = null;', '    if (pending && pending.lobby && pending.ws)');
+const pendingCode = sourceBetween('let pending = null;', 'if (pending && pending.lobby && pending.ws)');
 check(() => assert.doesNotThrow(() => vm.runInNewContext(pendingCode, {
   sessionStorage: { getItem() { throw Error('denied'); }, removeItem() { throw Error('denied'); } },
 })));
@@ -254,3 +267,5 @@ console.log(JSON.stringify({
   elapsed_ms: Math.round((performance.now() - started) * 1000) / 1000,
   scope: 'Pure config/migration, HUD renderer with DOM stand-in, inline syntax, denied/quota storage account and host/pending startup; no real browser/GPU execution',
 }));
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

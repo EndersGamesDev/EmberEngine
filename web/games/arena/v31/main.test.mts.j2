@@ -1,0 +1,182 @@
+// Boot the emitted Arena page with its browser and network edges replaced by
+// small doubles. This exercises the actual main module after TypeScript emission.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { OnlineConfigInput } from '../../../../ts/arena.js';
+
+type Listener = (event: Record<string, unknown>) => void;
+
+class FakeElement {
+  readonly children: FakeElement[] = [];
+  readonly listeners = new Map<string, Listener[]>();
+  textContent = '';
+  innerHTML = '';
+  title = '';
+  className = '';
+  value = '';
+  hidden = false;
+  disabled = false;
+  id = '';
+  append(...children: FakeElement[]): void { this.children.push(...children); }
+  replaceChildren(...children: FakeElement[]): void { this.children.splice(0, this.children.length, ...children); }
+  addEventListener(name: string, listener: Listener): void {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  querySelector(selector: string): FakeElement | null { return selector === 'b' ? new FakeElement() : null; }
+  removeAttribute(): void {}
+}
+class FakeInput extends FakeElement {}
+class FakeSelect extends FakeElement {}
+class FakeProgress extends FakeElement {}
+
+function installBrowser(): { elements: Map<string, FakeElement>; events: Map<string, Listener[]>; order: string[]; restore(): void } {
+  const elements = new Map<string, FakeElement>();
+  const ids = [
+    'loading', 'status', 'host-chip', 'lobby-loadout', 'lobby-starting-weapon',
+    'loadout-help', 'account', 'load-line', 'load-bar', 'load-row', 'release-version',
+    'release-update', 'menu', 'game', 'menu-note', 'lobby-rows', 'btn-create',
+    'btn-refresh', 'lobby-name', 'lobby-pw', 'lobby-map', 'lobby-mode',
+  ];
+  ids.forEach((id) => {
+    const element = id === 'load-bar' ? new FakeProgress()
+      : ['lobby-loadout', 'lobby-starting-weapon', 'lobby-map', 'lobby-mode'].includes(id) ? new FakeSelect()
+      : ['lobby-name', 'lobby-pw'].includes(id) ? new FakeInput() : new FakeElement();
+    element.id = id;
+    elements.set(id, element);
+  });
+  const events = new Map<string, Listener[]>();
+  const order: string[] = [];
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  const assign = (name: string, value: unknown): void => {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  };
+  assign('window', globalThis);
+  assign('document', {
+    title: '',
+    getElementById: (id: string) => elements.get(id) ?? null,
+    createElement: () => new FakeElement(),
+  });
+  assign('location', { href: 'https://example.test/games/arena/v31/index.html' });
+  assign('HTMLElement', FakeElement);
+  assign('HTMLInputElement', FakeInput);
+  assign('HTMLSelectElement', FakeSelect);
+  assign('HTMLProgressElement', FakeProgress);
+  assign('localStorage', {
+    getItem: (key: string) => key === 'ember-account' ? '{"handle":"Tester","id":"account-1"}' : null,
+    setItem: () => undefined,
+  });
+  assign('sessionStorage', { getItem: () => null, removeItem: () => undefined });
+  assign('crypto', { randomUUID: () => 'arena-visit' });
+  assign('setInterval', () => 1);
+  assign('clearInterval', () => undefined);
+  assign('addEventListener', (name: string, listener: Listener) => {
+    events.set(name, [...(events.get(name) ?? []), listener]);
+  });
+  assign('__arenaBootOrder', order);
+  assign('__arenaStartConfig', undefined);
+  return {
+    elements, events, order,
+    restore(): void {
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+      Reflect.deleteProperty(globalThis, 'emberArenaSettingsUI');
+      Reflect.deleteProperty(globalThis, 'emberKillshotWeapons');
+      Reflect.deleteProperty(globalThis, '__arenaOnEvent');
+    },
+  };
+}
+
+async function boot(settingsFails: boolean, create = false): Promise<void> {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const main = join(generated, 'js/games/arena/v31/main.js');
+  const source = await readFile(main, 'utf8');
+  assert.match(source, /settings\.js\?v=1/);
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-arena-page-'));
+  const page = join(scratch, 'games/arena/v31');
+  await mkdir(page, { recursive: true });
+  await writeFile(join(scratch, 'package.json'), '{"type":"module"}\n');
+  await writeFile(join(page, 'main.js'), source);
+  await writeFile(join(page, 'rumble.js'), "globalThis.__arenaBootOrder.push('rumble');\n");
+  await writeFile(join(page, 'settings.js'), settingsFails
+    ? "globalThis.__arenaBootOrder.push('settings'); throw Error('controls unavailable');\n"
+    : "globalThis.__arenaBootOrder.push('settings'); globalThis.emberArenaSettingsUI = { setPlaying() {} }; globalThis.emberKillshotWeapons = [];\n");
+  await writeFile(join(scratch, 'hosts.js'), [
+    'export const renderChip = () => {};',
+    'export const chooseHost = async () => ({ chosen: null, candidates: [], wrongProto: [] });',
+    'export const probeHost = async () => ({ ok: true });',
+    'export const rankHosts = () => ({ chosen: null, candidates: [], wrongProto: [] });',
+    "export const listLobbies = async () => [{ name: 'table one', host: 'host', players: 1, cap: 4, has_password: false }];",
+    '',
+  ].join('\n'));
+  await writeFile(join(scratch, 'loader.js'), [
+    'export async function emberLoad(options) {',
+    "  globalThis.__arenaBootOrder.push('wasm');",
+    '  globalThis.__arenaOnEvent = options.onEvent;',
+    "  const host = { name: 'host', url: 'wss://arena.test/ws' };",
+    "  return { version: '31.0.1', proto: 24, host, candidates: [host], wrongProto: [],",
+    "    exports: { package_version: () => '31.0.1', proto_version: () => 24, start_online(json) { globalThis.__arenaStartConfig = JSON.parse(json); } } };",
+    '}',
+    '',
+  ].join('\n'));
+  const browser = installBrowser();
+  const errors: unknown[][] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]): void => { errors.push(args); };
+  try {
+    await import(pathToFileURL(join(page, 'main.js')).href);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(browser.order, ['rumble', 'settings', 'wasm']);
+    if (settingsFails) {
+      assert.equal(errors[0]?.[0], 'Arena settings failed to load:');
+      const reason = errors[0]?.[1];
+      assert(reason instanceof Error);
+      assert.equal(reason.message, 'controls unavailable');
+    }
+    assert.equal(browser.elements.get('lobby-rows')?.children.length, 1);
+    assert.equal(browser.elements.get('release-version')?.textContent, 'Version 31');
+    if (create) {
+      const values: Record<string, string> = {
+        'lobby-name': 'new room', 'lobby-pw': 'secret', 'lobby-map': 'harbor',
+        'lobby-mode': 'tdm', 'lobby-loadout': 'custom', 'lobby-starting-weapon': '8',
+      };
+      for (const [id, value] of Object.entries(values)) {
+        const element = browser.elements.get(id);
+        assert(element);
+        element.value = value;
+      }
+      const createClick = browser.elements.get('btn-create')?.listeners.get('click')?.[0];
+      assert(createClick);
+      createClick({});
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const expected: OnlineConfigInput = {
+        url: 'wss://arena.test/ws', action: 'create', lobby: 'new room',
+        password: 'secret', handle: 'Tester', map: 'harbor', mode: 'tdm',
+        loadout: 'custom', starting_weapon: 8,
+      };
+      assert.deepEqual((globalThis as { __arenaStartConfig?: unknown }).__arenaStartConfig, expected);
+    }
+    browser.elements.delete('loading');
+    const event = (globalThis as { __arenaOnEvent?: Listener }).__arenaOnEvent;
+    assert(event);
+    assert.doesNotThrow(() => event({ phase: 'ready', status: 'done', text: 'ready' }));
+    const onError = browser.events.get('error')?.[0];
+    assert(onError);
+    onError({ message: 'broke' });
+    assert.equal(browser.elements.get('status')?.textContent, 'failed to start: broke');
+  } finally {
+    console.error = originalError;
+    browser.restore();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+test('emitted Arena main boots, lists lobbies, and paints late errors', async () => boot(false));
+test('emitted Arena main keeps the lobby browser when settings fails', async () => boot(true));
+test('emitted Arena main sends the generated start configuration on Create', async () => boot(false, true));

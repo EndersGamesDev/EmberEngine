@@ -7,6 +7,8 @@ import re
 
 
 LOADER_TOKEN = re.compile(rb"(loader\.js)\?v=1(?![0-9])")
+SETTINGS_TOKEN = re.compile(rb"(settings\.js)\?v=1(?![0-9])")
+RUMBLE_TOKEN = re.compile(rb"(rumble\.js)\?v=1(?![0-9])")
 
 
 def expected_bytes(path: pathlib.Path, stamp: bytes, stamped: bool) -> bytes:
@@ -18,6 +20,17 @@ def expected_bytes(path: pathlib.Path, stamp: bytes, stamped: bool) -> bytes:
         raise SystemExit(
             f"FAILED: stamped emitted module must contain exactly one loader cache token: {path}"
         )
+    if path.as_posix().endswith("games/arena/v31/main.js"):
+        expected, count = SETTINGS_TOKEN.subn(rb"\1?v=" + stamp, expected)
+        if count != 1:
+            raise SystemExit(
+                f"FAILED: Arena main must contain exactly one settings cache token: {path}"
+            )
+        expected, count = RUMBLE_TOKEN.subn(rb"\1?v=" + stamp, expected)
+        if count != 1:
+            raise SystemExit(
+                f"FAILED: Arena main must contain exactly one rumble cache token: {path}"
+            )
     return expected
 
 

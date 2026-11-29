@@ -1,14 +1,35 @@
 /* Arena v31 controls. Install before WASM so menu input is intercepted first.
- * Pure config helpers also export in Node for tests; no browser is launched.
+ * Pure config helpers export for the rendered Node tests.
  * Rust settings.rs consumes the same 22 actions, code arrays and revision.
  */
-(function (root) {
+type Bindings = Record<string, readonly string[]>;
+interface Config { sensitivity: number; bindings: Bindings }
+interface Action { id: string; label: string; codes: readonly string[] }
+// Rust settings.rs reads this window snapshot key by key through Reflect;
+// it has no Rust struct whose boundary derive could supply this shape.
+interface ArenaSettings { revision: number; paused: boolean; sensitivity: number; bindings: Bindings }
+interface ArenaSettingsUI { open(): void; setPlaying(value: boolean): void }
+interface Weapon { name: string; short: string }
+type HudState = Omit<SnapshotOutput, 'slots'> & { slots: number[]; reload_progress: number };
+interface ArenaWindow extends Window {
+  __emberInputPaused?: boolean;
+  __emberArenaSettings?: ArenaSettings;
+  emberArenaSettingsUI?: ArenaSettingsUI;
+  emberKillshotWeapons?: readonly Weapon[];
+  emberUpdateKillshotHud?: (raw: unknown) => boolean;
+}
+const arenaWindow: ArenaWindow | null = typeof window === 'undefined' ? null : window;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const property = (value: unknown, name: string): unknown => isRecord(value) ? value[name] : undefined;
+
+export const settings = (function (root: ArenaWindow | null) {
   'use strict';
   // v31 keeps v30's identical 22-action schema and storage key. Existing
   // sensitivity, slot8 and all other remaps therefore load without resetting.
   const STORAGE_KEY = 'ember-killshot-settings-v1';
   const LEGACY_STORAGE_KEY = 'ember-arena-settings-v1';
-  const ACTIONS = [
+  const actionEntries: readonly (readonly [string, string, readonly string[]])[] = [
     ['forward', 'Move forward', ['KeyW']], ['backward', 'Move backward', ['KeyS']],
     ['left', 'Strafe left', ['KeyA']], ['right', 'Strafe right', ['KeyD']],
     ['jump', 'Jump', ['Space']], ['sprint', 'Sprint', ['ShiftLeft', 'ShiftRight']],
@@ -16,84 +37,90 @@
     ['ads', 'Aim down sights', ['Mouse2']], ['reload', 'Reload', ['KeyR']],
     ['melee', 'Melee', ['KeyE']], ['shield', 'Shield', ['KeyQ']],
     ['scoreboard', 'Scoreboard', ['Tab']],
-    ...Array.from({ length: 9 }, (_, index) => [`slot${index + 1}`, `Weapon slot ${index + 1}`, [`Digit${index + 1}`]]),
-  ].map(([id, label, codes]) => Object.freeze({ id, label, codes: Object.freeze(codes) }));
-  const allowedCode = code => typeof code === 'string' && (
+    ...Array.from({ length: 9 }, (_, index): readonly [string, string, readonly string[]] => [`slot${index + 1}`, `Weapon slot ${index + 1}`, [`Digit${index + 1}`]]),
+  ];
+  const ACTIONS: readonly Action[] = actionEntries.map(([id, label, codes]) => Object.freeze({ id, label, codes: Object.freeze([...codes]) }));
+  const allowedCode = (code: unknown): code is string => typeof code === 'string' && (
     /^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code) || /^Mouse[012]$/.test(code)
     || ['Space', 'Tab', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code));
-  const defaults = () => ({ sensitivity: 1, bindings: Object.fromEntries(ACTIONS.map(action => [action.id, [...action.codes]])) });
-  function validateConfig(value) {
-    if (!value || typeof value !== 'object' || !Number.isFinite(value.sensitivity)
-      || value.sensitivity < 0.1 || value.sensitivity > 3 || !value.bindings || typeof value.bindings !== 'object') {
+  const defaults = (): Config => ({ sensitivity: 1, bindings: Object.fromEntries(ACTIONS.map(action => [action.id, [...action.codes]])) });
+  function validateConfig(value: unknown): Config {
+    const sensitivity = property(value, 'sensitivity');
+    const candidate = property(value, 'bindings');
+    if (typeof sensitivity !== 'number' || !Number.isFinite(sensitivity)
+      || sensitivity < 0.1 || sensitivity > 3 || !isRecord(candidate)) {
       throw new Error('Saved settings are invalid. Defaults have been restored.');
     }
-    if (Object.keys(value.bindings).some(id => !ACTIONS.some(action => action.id === id))) throw new Error('Unknown game action.');
-    const used = new Set(), bindings = {};
+    if (Object.keys(candidate).some(id => !ACTIONS.some(action => action.id === id))) throw new Error('Unknown game action.');
+    const used = new Set<string>(), bindings: Bindings = {};
     for (const action of ACTIONS) {
-      const codes = value.bindings[action.id];
+      const codes = candidate[action.id];
       if (!Array.isArray(codes) || codes.length < 1 || codes.length > 2 || codes.some(code => !allowedCode(code))) {
         throw new Error(`Invalid binding for ${action.label}.`);
       }
       for (const code of codes) {
+        if (typeof code !== 'string') throw new Error(`Invalid binding for ${action.label}.`);
         if (used.has(code)) throw new Error(`${keyLabel(code)} is assigned more than once.`);
         used.add(code);
       }
-      bindings[action.id] = [...codes];
+      bindings[action.id] = codes.filter(allowedCode);
     }
-    return { sensitivity: value.sensitivity, bindings };
+    return { sensitivity, bindings };
   }
-  function keyLabel(code) {
-    const names = { Mouse0: 'Left mouse', Mouse1: 'Middle mouse', Mouse2: 'Right mouse',
+  function keyLabel(code: string): string {
+    const names: Record<string, string> = { Mouse0: 'Left mouse', Mouse1: 'Middle mouse', Mouse2: 'Right mouse',
       Space: 'Space', Tab: 'Tab', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift',
       ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', ArrowLeft: 'Left arrow', ArrowRight: 'Right arrow' };
     return names[code] || code.replace(/^Key|^Digit/, '');
   }
-  function rebind(config, actionId, code) {
+  function rebind(config: Config, actionId: string, code: unknown): Config {
     const action = ACTIONS.find(item => item.id === actionId);
     if (!action) throw new Error('Unknown game action.');
     if (!allowedCode(code)) throw new Error('That key is reserved or unsupported. Use a letter, number, arrow, Space, Tab, Shift or a mouse button.');
-    const other = ACTIONS.find(item => item.id !== actionId && config.bindings[item.id].includes(code));
+    const other = ACTIONS.find(item => item.id !== actionId && config.bindings[item.id]?.includes(code));
     if (other) throw new Error(`${keyLabel(code)} is already used for ${other.label}. Change that binding first.`);
     return validateConfig({ sensitivity: config.sensitivity, bindings: { ...config.bindings, [actionId]: [code] } });
   }
-  function migrateLegacy(value) {
+  function migrateLegacy(value: unknown): { config: Config; adjusted: boolean } {
     // The archived pages still expect exactly thirteen actions. Never write
     // the enlarged table to their key or silently discard customized controls.
     const oldActions = ACTIONS.filter(action => !action.id.startsWith('slot'));
-    if (!value || value.version !== 1 || !value.bindings
-      || Object.keys(value.bindings).length !== oldActions.length) throw new Error('Invalid legacy controls.');
-    const bindings = {}, used = new Set();
+    const candidate = property(value, 'bindings');
+    if (property(value, 'version') !== 1 || !isRecord(candidate)
+      || Object.keys(candidate).length !== oldActions.length) throw new Error('Invalid legacy controls.');
+    const bindings: Bindings = {}, used = new Set<string>();
     for (const action of oldActions) {
-      const codes = value.bindings[action.id];
+      const codes = candidate[action.id];
       if (!Array.isArray(codes) || codes.length < 1 || codes.length > 2) throw new Error('Invalid legacy binding.');
       for (const code of codes) {
         if (!allowedCode(code) || used.has(code)) throw new Error('Invalid legacy binding.');
         used.add(code);
       }
-      bindings[action.id] = [...codes];
+      bindings[action.id] = codes.filter(allowedCode);
     }
     const fallback = ['Digit0', ...'ZXVBNMFGHJKLPOIUYTREWQASDC'.split('').map(letter => `Key${letter}`), ...'123456789'.split('').map(n => `Digit${n}`)];
     let adjusted = false;
     for (const action of ACTIONS.filter(action => action.id.startsWith('slot'))) {
       const preferred = action.codes[0];
+      if (!preferred) throw new Error('No default weapon-slot key.');
       const code = used.has(preferred) ? fallback.find(candidate => !used.has(candidate)) : preferred;
       if (!code) throw new Error('No unused weapon-slot key remains.');
       adjusted ||= code !== preferred;
       bindings[action.id] = [code]; used.add(code);
     }
-    return { config: validateConfig({ sensitivity: value.sensitivity, bindings }), adjusted };
+    return { config: validateConfig({ sensitivity: property(value, 'sensitivity'), bindings }), adjusted };
   }
   const helpers = { STORAGE_KEY, LEGACY_STORAGE_KEY, ACTIONS, allowedCode, defaults, validateConfig, keyLabel, rebind, migrateLegacy };
-  if (typeof module === 'object' && module.exports) module.exports = helpers;
-  if (!root?.document) return;
+  if (!root?.document) return helpers;
 
-  const document = root.document;
+  const browser = root;
+  const document = browser.document;
   let config = defaults(), initialNote = '', storageUnavailable = false;
   try {
     const saved = root.localStorage.getItem(STORAGE_KEY);
     if (saved !== null) {
       const data = JSON.parse(saved);
-      if (data.version !== 1) throw new Error('Saved settings use another version.');
+      if (property(data, 'version') !== 1) throw new Error('Saved settings use another version.');
       config = validateConfig(data);
     } else {
       const legacy = root.localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -108,17 +135,18 @@
   } catch {
     initialNote = 'Saved controls could not be loaded. Defaults are active.';
   }
-  let revision = 0, paused = true, playing = false, capturing = null, previousFocus = null;
-  let pendingLock = false, closeGuard = false, ignoredMouseGesture = null;
-  const held = new Set(), blockedUntilRelease = new Set();
+  let revision = 0, paused = true, playing = false, capturing: string | null = null;
+  let previousFocus: Element | null = null;
+  let pendingLock = false, closeGuard = false, ignoredMouseGesture: number | null = null;
+  const held = new Set<string>(), blockedUntilRelease = new Set<string>();
   function publish(nextPaused = paused) {
     // The platform gate must change first: a slider/key event must never become
     // a game action while the Rust settings snapshot catches up next frame.
-    root.__emberInputPaused = Boolean(nextPaused);
+    browser.__emberInputPaused = Boolean(nextPaused);
     paused = Boolean(nextPaused);
     revision++;
-    const bindings = Object.fromEntries(ACTIONS.map(action => [action.id, Object.freeze([...config.bindings[action.id]])]));
-    root.__emberArenaSettings = Object.freeze({ revision, paused, sensitivity: config.sensitivity, bindings: Object.freeze(bindings) });
+    const bindings = Object.fromEntries(ACTIONS.map(action => [action.id, Object.freeze([...(config.bindings[action.id] ?? [])])]));
+    browser.__emberArenaSettings = Object.freeze({ revision, paused, sensitivity: config.sensitivity, bindings: Object.freeze(bindings) });
   }
   publish(true);
 
@@ -159,13 +187,27 @@
     <p class="save-caption">Mouse buttons: left, middle or right. Controller bindings are unchanged.</p>
   </div><div class="settings-actions"><button type="button" id="settings-reset">Restore defaults</button><button type="button" id="settings-resume" class="resume-button">Done</button></div>`;
   document.body.append(dialog);
-  const $ = id => document.getElementById(id);
-  const slider = $('arena-sensitivity'), sensitivityValue = $('arena-sensitivity-value');
-  const feedback = $('settings-feedback'), resumeButton = $('settings-resume');
-  const fullscreenButton = $('settings-fullscreen'), fullscreenState = $('settings-fullscreen-state');
+  const $ = (id: string): HTMLElement => {
+    const found = document.getElementById(id);
+    if (!(found instanceof HTMLElement)) throw new Error(`missing Arena settings element ${id}`);
+    return found;
+  };
+  const button = (id: string): HTMLButtonElement => {
+    const found = $(id);
+    if (!(found instanceof HTMLButtonElement)) throw new Error(`Arena settings element ${id} is not a button`);
+    return found;
+  };
+  const input = (id: string): HTMLInputElement => {
+    const found = $(id);
+    if (!(found instanceof HTMLInputElement)) throw new Error(`Arena settings element ${id} is not an input`);
+    return found;
+  };
+  const slider = input('arena-sensitivity'), sensitivityValue = $('arena-sensitivity-value');
+  const feedback = $('settings-feedback'), resumeButton = button('settings-resume');
+  const fullscreenButton = button('settings-fullscreen'), fullscreenState = $('settings-fullscreen-state');
   const fullscreenHelp = $('settings-fullscreen-help');
   let fullscreenPending = false, fullscreenError = '';
-  const browserFullscreen = root.matchMedia?.('(display-mode: fullscreen)');
+  const browserFullscreen = browser.matchMedia?.('(display-mode: fullscreen)');
   function refreshFullscreen() {
     const active = Boolean(document.fullscreenElement);
     const browserMode = !active && Boolean(browserFullscreen?.matches);
@@ -179,7 +221,7 @@
       : !supported && !active ? 'Fullscreen is unavailable here. Try your browser’s fullscreen option on desktop.'
       : 'Fill your screen with the game. F11 is the separate browser shortcut on desktop.');
     const quickButton = $('btn-fullscreen');
-    if (quickButton) {
+    if (quickButton instanceof HTMLButtonElement) {
       quickButton.textContent = active ? '⛶ Exit fullscreen' : browserMode ? 'F11 to exit fullscreen' : '⛶ Fullscreen';
       quickButton.disabled = fullscreenButton.disabled;
       quickButton.setAttribute('aria-pressed', String(active || browserMode));
@@ -205,26 +247,27 @@
     // Keep the modal above a newly fullscreen element in the top layer.
     if (dialog.open) {
       const focused = document.activeElement;
-      dialog.close(); dialog.showModal(); focused?.focus?.({ preventScroll: true });
+      dialog.close(); dialog.showModal(); if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
     }
   });
   browserFullscreen?.addEventListener?.('change', refreshFullscreen);
-  const buttons = new Map();
-  function announce(message) { feedback.textContent = message; }
-  function save(message) {
+  const buttons = new Map<string, HTMLButtonElement>();
+  function announce(message: string): void { feedback.textContent = message; }
+  function save(message: string): void {
     try {
-      root.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, sensitivity: config.sensitivity, bindings: config.bindings }));
+      browser.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, sensitivity: config.sensitivity, bindings: config.bindings }));
       storageUnavailable = false;
     } catch { storageUnavailable = true; }
     announce(storageUnavailable ? `${message} Active for this visit; browser storage is unavailable.` : `${message} Saved.`);
   }
-  function refresh() {
+  function refresh(): void {
     slider.value = String(config.sensitivity);
     sensitivityValue.textContent = `${config.sensitivity.toFixed(2)}×`;
     slider.setAttribute('aria-valuetext', `${config.sensitivity.toFixed(2)} times default`);
     for (const action of ACTIONS) {
       const button = buttons.get(action.id);
-      const labels = config.bindings[action.id].map(keyLabel).join(' / ');
+      if (!button) continue;
+      const labels = (config.bindings[action.id] ?? []).map(keyLabel).join(' / ');
       button.textContent = capturing === action.id ? 'Press a key…' : labels;
       button.setAttribute('aria-pressed', String(capturing === action.id));
       button.setAttribute('aria-label', `Change ${action.label}: ${labels}`);
@@ -248,7 +291,7 @@
     });
     buttons.set(action.id, button); row.append(label, button); $('binding-grid').append(row);
   }
-  function openMenu(message = '') {
+  function openMenu(message = ''): void {
     publish(true); pendingLock = false; capturing = null;
     if (!dialog.open) {
       previousFocus = document.activeElement;
@@ -258,21 +301,21 @@
     refresh(); refreshFullscreen(); announce(message || initialNote || (playing ? 'Changes apply immediately. Choose Resume game when ready.' : 'Changes apply immediately. Choose Done when ready.'));
     initialNote = '';
   }
-  function closeMenu() {
+  function closeMenu(): void {
     capturing = null;
     for (const code of held) blockedUntilRelease.add(code);
     closeGuard = true;
-    root.requestAnimationFrame(() => { closeGuard = false; });
+    browser.requestAnimationFrame(() => { closeGuard = false; });
     if (dialog.open) dialog.close();
   }
-  function resume() {
+  function resume(): void {
     // Only this explicit button requests pointer lock. No unlock, focus or
     // settings-change handler may silently recapture the pointer.
     if (!playing) {
-      publish(true); closeMenu(); previousFocus?.focus?.(); return;
+      publish(true); closeMenu(); if (previousFocus instanceof HTMLElement) previousFocus.focus(); return;
     }
     const canvas = document.querySelector('#ember-root canvas');
-    if (!canvas) { announce('The game is still preparing. Try Resume when it is ready.'); return; }
+    if (!(canvas instanceof HTMLCanvasElement)) { announce('The game is still preparing. Try Resume when it is ready.'); return; }
     if (!canvas.requestPointerLock) { announce('This browser cannot capture the mouse. Use a browser with Pointer Lock support.'); return; }
     publish(false); pendingLock = true; closeMenu();
     canvas.focus();
@@ -281,16 +324,16 @@
       request?.catch?.(() => openMenu('Mouse capture was refused. Click Resume game to try again.'));
     } catch { openMenu('Mouse capture was refused. Click Resume game to try again.'); }
   }
-  function acceptBinding(code) {
+  function acceptBinding(code: string): void {
     try {
       const action = ACTIONS.find(item => item.id === capturing);
-      config = rebind(config, capturing, code); capturing = null;
-      publish(true); refresh(); save(`${action.label}: ${keyLabel(code)}.`);
-    } catch (error) { announce(error.message); }
+      config = rebind(config, capturing ?? '', code); capturing = null;
+      publish(true); refresh(); save(`${action?.label ?? 'Binding'}: ${keyLabel(code)}.`);
+    } catch (error) { announce(error instanceof Error ? error.message : String(error)); }
   }
-  const stop = (event, prevent = true) => { event.stopImmediatePropagation(); if (prevent) event.preventDefault(); };
-  const physicalCode = event => event.type.startsWith('key') ? event.code : `Mouse${event.button}`;
-  function inputEvent(event) {
+  const stop = (event: Event, prevent = true): void => { event.stopImmediatePropagation(); if (prevent) event.preventDefault(); };
+  const physicalCode = (event: KeyboardEvent | PointerEvent): string => event instanceof KeyboardEvent ? event.code : `Mouse${event.button}`;
+  function inputEvent(event: KeyboardEvent | PointerEvent): void {
     const code = physicalCode(event), down = event.type === 'keydown' || event.type === 'pointerdown';
     const up = event.type === 'keyup' || event.type === 'pointerup' || event.type === 'pointercancel';
     if (down) held.add(code);
@@ -299,12 +342,12 @@
       if (up) blockedUntilRelease.delete(code);
       stop(event); return;
     }
-    if (up && ignoredMouseGesture === event.button) {
+    if (up && event instanceof PointerEvent && ignoredMouseGesture === event.button) {
       const button = event.button;
-      root.setTimeout(() => { if (ignoredMouseGesture === button) ignoredMouseGesture = null; }, 0);
+      browser.setTimeout(() => { if (ignoredMouseGesture === button) ignoredMouseGesture = null; }, 0);
     }
     if (closeGuard) { stop(event); return; }
-    if (event.type === 'keydown' && event.code === 'Escape') {
+    if (event instanceof KeyboardEvent && event.type === 'keydown' && event.code === 'Escape') {
       if (dialog.open) {
         if (capturing) { capturing = null; refresh(); announce('Binding unchanged.'); }
         else announce(playing ? 'Choose Resume game to continue.' : 'Choose Done to close settings.');
@@ -313,30 +356,32 @@
       if (playing) { openMenu(); stop(event); return; }
     }
     if (dialog.open) {
-      const menuAction = event.target?.closest?.('#binding-cancel, #settings-resume, #settings-reset, #settings-fullscreen');
-      if (capturing && down && !event.repeat && !menuAction) {
+      const menuAction = event.target instanceof Element ? event.target.closest('#binding-cancel, #settings-resume, #settings-reset, #settings-fullscreen') : null;
+      if (capturing && down && !(event instanceof KeyboardEvent && event.repeat) && !menuAction) {
         if (event.altKey || event.ctrlKey || event.metaKey) announce('Browser shortcut combinations cannot be assigned.');
         else acceptBinding(code);
-        if (event.type === 'pointerdown') ignoredMouseGesture = event.button;
+        if (event instanceof PointerEvent && event.type === 'pointerdown') ignoredMouseGesture = event.button;
         stop(event); return;
       }
       // Stop winit's global listeners, but preserve native Tab navigation,
       // range-key editing and primary pointer behavior inside the modal.
-      const within = dialog.contains(event.target);
-      stop(event, !within || (event.type === 'pointerdown' && event.button !== 0));
+      const within = event.target instanceof Node && dialog.contains(event.target);
+      stop(event, !within || (event instanceof PointerEvent && event.type === 'pointerdown' && event.button !== 0));
       return;
     }
-    if (playing && !paused && event.type === 'keydown'
+    if (playing && !paused && event instanceof KeyboardEvent && event.type === 'keydown'
       && Object.values(config.bindings).some(codes => codes.includes(event.code))) event.preventDefault();
   }
-  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'pointercancel']) root.addEventListener(type, inputEvent, true);
-  for (const type of ['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel']) root.addEventListener(type, event => {
-    if (dialog.open || closeGuard) stop(event, closeGuard || !dialog.contains(event.target));
-  }, { capture: true, passive: false });
-  for (const type of ['click', 'auxclick']) root.addEventListener(type, event => {
-    if (ignoredMouseGesture === event.button || closeGuard) stop(event);
+  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'pointercancel']) browser.addEventListener(type, event => {
+    if (event instanceof KeyboardEvent || event instanceof PointerEvent) inputEvent(event);
   }, true);
-  root.addEventListener('contextmenu', event => {
+  for (const type of ['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel']) browser.addEventListener(type, event => {
+    if (dialog.open || closeGuard) stop(event, closeGuard || !(event.target instanceof Node && dialog.contains(event.target)));
+  }, { capture: true, passive: false });
+  for (const type of ['click', 'auxclick']) browser.addEventListener(type, event => {
+    if ((event instanceof MouseEvent && ignoredMouseGesture === event.button) || closeGuard) stop(event);
+  }, true);
+  browser.addEventListener('contextmenu', event => {
     if (dialog.open || document.pointerLockElement) stop(event);
   }, true);
   dialog.addEventListener('cancel', event => { event.preventDefault(); capturing = null; refresh(); });
@@ -360,12 +405,12 @@
   document.addEventListener('pointerlockerror', () => {
     if (playing) openMenu('Mouse capture was refused. Click Resume game to try again.');
   });
-  root.addEventListener('blur', () => { held.clear(); if (playing) openMenu('Game controls are paused while this window is inactive.'); });
+  browser.addEventListener('blur', () => { held.clear(); if (playing) openMenu('Game controls are paused while this window is inactive.'); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && playing) openMenu('Game controls are paused while this page is hidden.'); });
-  new root.MutationObserver(() => { if (dialog.open) refresh(); }).observe($('ember-root'), { childList: true });
-  root.emberArenaSettingsUI = Object.freeze({
+  new MutationObserver(() => { if (dialog.open) refresh(); }).observe($('ember-root'), { childList: true });
+  browser.emberArenaSettingsUI = Object.freeze({
     open: () => openMenu(),
-    setPlaying(value) {
+    setPlaying(value: boolean) {
       playing = Boolean(value);
       document.documentElement.classList.toggle('arena-playing', playing);
       if (playing) openMenu('Choose Resume game to capture your mouse.');
@@ -374,13 +419,14 @@
     },
   });
   refresh(); refreshFullscreen();
-})(typeof window === 'undefined' ? null : window);
+  return helpers;
+})(arenaWindow);
 
 /* Killshot's presentation-only HUD. Rust sends one authoritative snapshot at
  * most twenty times per second; no ammo/health/reload gameplay is predicted in
- * JavaScript. Keeping this in settings.js preserves the four-file web release.
+ * JavaScript. The emitted module keeps the presentation boundary local.
  */
-(function (root) {
+export const hud = (function (root: ArenaWindow | null) {
   'use strict';
   const WEAPONS = Object.freeze([
     { name: 'Empty', short: '—' }, { name: 'Sidearm', short: 'Sidearm' },
@@ -389,78 +435,85 @@
     { name: 'Sniper', short: 'Sniper' }, { name: 'RPG-7', short: 'RPG-7' },
     { name: 'Breach-12', short: 'Breach-12' },
   ].map(weapon => Object.freeze(weapon)));
-  const bounded = (value, max, fallback = 0) => typeof value === 'number' && Number.isFinite(value)
+  const bounded = (value: unknown, max: number, fallback = 0): number => typeof value === 'number' && Number.isFinite(value)
     ? Math.min(max, Math.max(0, value)) : fallback;
-  const count = value => Math.floor(bounded(value, 9999));
-  const weaponId = value => Number.isInteger(value) && value >= 1 && value <= 8 ? value : 0;
-  function normalizeHud(raw) {
+  const count = (value: unknown): number => Math.floor(bounded(value, 9999));
+  const weaponId = (value: unknown): number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 8 ? value : 0;
+  function normalizeHud(raw: unknown): HudState | null {
     try { if (typeof raw === 'string') raw = JSON.parse(raw); } catch { return null; }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const maxHp = Math.max(1, count(raw.max_hp) || 5);
-    const alive = raw.alive === true;
-    const duration = bounded(raw.reload_duration, 30);
-    const remaining = alive && duration > 0 ? bounded(raw.reload_remaining, duration) : 0;
-    const slots = Array.from({ length: 9 }, (_, index) => weaponId(raw.slots?.[index]));
-    const selected = Number.isInteger(raw.selected_slot) && raw.selected_slot >= 1 && raw.selected_slot <= 9
-      ? raw.selected_slot : 0;
+    if (!isRecord(raw)) return null;
+    const record = raw;
+    const field = (key: keyof SnapshotOutput): unknown => record[key];
+    const maxHp = Math.max(1, count(field('max_hp')) || 5);
+    const alive = field('alive') === true;
+    const duration = bounded(field('reload_duration'), 30);
+    const remaining = alive && duration > 0 ? bounded(field('reload_remaining'), duration) : 0;
+    const rawSlots = field('slots');
+    const slots = Array.from({ length: 9 }, (_, index) => weaponId(Array.isArray(rawSlots) ? rawSlots[index] : undefined));
+    const rawSelected = field('selected_slot');
+    const selected = typeof rawSelected === 'number' && Number.isInteger(rawSelected) && rawSelected >= 1 && rawSelected <= 9
+      ? rawSelected : 0;
     return {
-      visible: raw.visible === true, alive, hp: alive ? Math.min(maxHp, count(raw.hp)) : 0,
-      max_hp: maxHp, weapon: weaponId(raw.weapon), magazine: count(raw.magazine),
-      reserve: raw.reserve === null ? null : count(raw.reserve), slots,
+      visible: field('visible') === true, alive, hp: alive ? Math.min(maxHp, count(field('hp'))) : 0,
+      max_hp: maxHp, weapon: weaponId(field('weapon')), magazine: count(field('magazine')),
+      reserve: field('reserve') === null ? null : count(field('reserve')), slots,
       selected_slot: selected && slots[selected - 1] ? selected : 0,
       reload_remaining: remaining, reload_duration: duration,
       reload_progress: remaining > 0 ? Math.min(100, Math.max(0, (1 - remaining / duration) * 100)) : 100,
     };
   }
-  function createHudRenderer(document, getBindings = () => ({})) {
-    const $ = id => document.getElementById(id);
+  function createHudRenderer(document: Document, getBindings: () => Bindings = () => ({})): (raw: unknown) => boolean {
+    const $ = (id: string): HTMLElement | null => document.getElementById(id);
     const hud = $('killshot-hud');
     if (!hud) return () => false;
-    const slots = [];
+    const slots: Array<{ item: HTMLDivElement; key: HTMLSpanElement; name: HTMLSpanElement; number: number }> = [];
     for (let number = 1; number <= 9; number++) {
       const item = document.createElement('div'); item.className = 'ks-slot';
       const key = document.createElement('span'); key.className = 'ks-slot-key';
       const name = document.createElement('span'); name.className = 'ks-slot-name';
-      item.append(key, name); $('killshot-slots').append(item);
+      item.append(key, name); $('killshot-slots')?.append(item);
       slots.push({ item, key, name, number });
     }
-    const text = (node, value) => { if (node.textContent !== String(value)) node.textContent = String(value); };
-    const attr = (node, name, value) => { if (node.getAttribute(name) !== String(value)) node.setAttribute(name, String(value)); };
-    const nodes = Object.fromEntries(['life', 'life-max', 'life-state', 'weapon', 'ammo', 'reserve', 'reload-time', 'reload-ring'].map(name => [name, $(`ks-${name}`)]));
+    const text = (node: HTMLElement | null | undefined, value: unknown): void => { if (node && node.textContent !== String(value)) node.textContent = String(value); };
+    const attr = (node: HTMLElement | null | undefined, name: string, value: unknown): void => { if (node && node.getAttribute(name) !== String(value)) node.setAttribute(name, String(value)); };
+    const nodes: Record<string, HTMLElement | null> = Object.fromEntries(['life', 'life-max', 'life-state', 'weapon', 'ammo', 'reserve', 'reload-time', 'reload-ring'].map(name => [name, $(`ks-${name}`)]));
     const reload = $('killshot-reload');
     return raw => {
       const state = normalizeHud(raw);
       hud.hidden = !state?.visible;
-      if (!state?.visible) { reload.hidden = true; return Boolean(state); }
-      text(nodes.life, state.hp); text(nodes['life-max'], state.max_hp);
+      if (!state?.visible) { if (reload) reload.hidden = true; return Boolean(state); }
+      text(nodes['life'], state.hp); text(nodes['life-max'], state.max_hp);
       text(nodes['life-state'], state.alive ? 'ALIVE' : 'RESPAWNING');
-      text(nodes.weapon, WEAPONS[state.weapon].name.toUpperCase());
-      text(nodes.ammo, state.magazine); text(nodes.reserve, state.reserve === null ? '∞' : state.reserve);
+      text(nodes['weapon'], (WEAPONS[state.weapon] ?? WEAPONS[0])?.name.toUpperCase() ?? 'EMPTY');
+      text(nodes['ammo'], state.magazine); text(nodes['reserve'], state.reserve === null ? '∞' : state.reserve);
       attr(hud, 'data-low-life', state.alive && state.hp <= 2);
       attr(hud, 'data-empty', state.magazine === 0);
       const reloading = state.reload_remaining > 0;
-      reload.hidden = !reloading;
+      if (reload) reload.hidden = !reloading;
       if (reloading) {
         const remaining = state.reload_remaining.toFixed(1);
         text(nodes['reload-time'], remaining);
         attr(reload, 'aria-valuenow', Math.round(state.reload_progress));
         attr(reload, 'aria-valuetext', `Reloading: ${remaining} seconds remaining`);
-        nodes['reload-ring'].style.strokeDashoffset = String(100 - state.reload_progress);
+        const ring = nodes['reload-ring'];
+        if (ring) ring.style.strokeDashoffset = String(100 - state.reload_progress);
       }
       const bindings = getBindings();
       for (const { item, key, name, number } of slots) {
-        const weapon = state.slots[number - 1];
-        const code = bindings?.[`slot${number}`]?.[0] || `Digit${number}`;
-        const keyName = ({ Mouse0: 'M1', Mouse1: 'M3', Mouse2: 'M2', Space: 'SPACE', ShiftLeft: 'LSHFT', ShiftRight: 'RSHFT', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' })[code] || code.replace(/^Key|^Digit/, '');
-        text(key, keyName); text(name, WEAPONS[weapon].short);
+        const weapon = state.slots[number - 1] ?? 0;
+        const code = bindings[`slot${number}`]?.[0] || `Digit${number}`;
+        const labels: Record<string, string> = { Mouse0: 'M1', Mouse1: 'M3', Mouse2: 'M2', Space: 'SPACE', ShiftLeft: 'LSHFT', ShiftRight: 'RSHFT', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+        const keyName = labels[code] || code.replace(/^Key|^Digit/, '');
+        text(key, keyName); text(name, (WEAPONS[weapon] ?? WEAPONS[0])?.short ?? '—');
         attr(item, 'data-owned', weapon !== 0); attr(item, 'data-selected', state.selected_slot === number);
-        attr(item, 'aria-label', `Slot ${number}, ${WEAPONS[weapon].name}, key ${keyName}${state.selected_slot === number ? ', selected' : ''}`);
+        attr(item, 'aria-label', `Slot ${number}, ${(WEAPONS[weapon] ?? WEAPONS[0])?.name ?? 'Empty'}, key ${keyName}${state.selected_slot === number ? ', selected' : ''}`);
       }
       return true;
     };
   }
-  if (typeof module === 'object' && module.exports) Object.assign(module.exports, { WEAPONS, normalizeHud, createHudRenderer });
-  if (!root?.document) return;
+  const helpers = { WEAPONS, normalizeHud, createHudRenderer };
+  if (!root?.document) return helpers;
   root.emberKillshotWeapons = WEAPONS;
-  root.emberUpdateKillshotHud = createHudRenderer(root.document, () => root.__emberArenaSettings?.bindings);
-})(typeof window === 'undefined' ? null : window);
+  root.emberUpdateKillshotHud = createHudRenderer(root.document, () => root.__emberArenaSettings?.bindings ?? {});
+  return helpers;
+})(arenaWindow);

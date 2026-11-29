@@ -12,6 +12,7 @@ name = "arena-app"
 path = "src/main.rs"
 
 [dependencies]
+arena-bridge = { path = "../arena-bridge" }
 ember-engine = { path = "../ember-engine" }
 arena-core = { path = "../arena-core" }
 glam.workspace = true

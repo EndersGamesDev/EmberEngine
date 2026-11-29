@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "cd36a193fbf3ec1388cbb4c5172880058e7090c010884f0afb368d3a9654b49f";
+const TEMPLATE_HASH: &str = "832b71341f4dba31e5480d41c8808f31b807acfbd835dbf77414d54027177f74";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -184,7 +184,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 83);
+    assert_eq!(manifest.files.len(), 92);
     assert!(
         manifest
             .files
@@ -340,6 +340,26 @@ const BEHAVIOUR_TEMPLATES: &[(&str, &str, &str)] = &[
         "node-ts/games/league/v4/ui.test.mts",
         "web/games/league/v4/ui.test.mts.j2",
         "// Generated from web/games/league/v4/ui.test.mts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/arena/v31/settings.ts",
+        "web/games/arena/v31/settings.ts.j2",
+        "// Generated from web/games/arena/v31/settings.ts.j2 at golden. Do not edit.\nimport type { SnapshotOutput } from '../../../arena.js';\n\n",
+    ),
+    (
+        "ts/games/arena/v31/rumble.ts",
+        "web/games/arena/v31/rumble.ts.j2",
+        "// Generated from web/games/arena/v31/rumble.ts.j2 at golden. Do not edit.\n\n",
+    ),
+    (
+        "ts/games/arena/v31/main.ts",
+        "web/games/arena/v31/main.ts.j2",
+        "// Generated from web/games/arena/v31/main.ts.j2 at golden. Do not edit.\nimport type { OnlineConfigInput } from '../../../arena.js';\nimport type { C2SOutput, LobbyInfoInput, S2CInput } from '../../../arena-core.js';\nimport type { EventOutput } from '../../../ember-loader.js';\nimport type { HostBook } from '../../../ember-boundary.js';\n\n",
+    ),
+    (
+        "node-ts/games/arena/v31/main.test.mts",
+        "web/games/arena/v31/main.test.mts.j2",
+        "// Generated from web/games/arena/v31/main.test.mts.j2 at golden. Do not edit.\n\n",
     ),
     (
         "node-ts/hosts.test.mts",

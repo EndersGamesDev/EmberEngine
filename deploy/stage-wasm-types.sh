@@ -21,6 +21,7 @@ SOURCE_SHA="${1:-${EMBER_SOURCE_SHA:-}}"
 # package:wasm output stem:wasm-bindgen output directory
 # Later page lanes append one entry here per converted game.
 WASM_TYPE_CRATES=(
+    "arena:arena:web/pkg"
     "fire:fire:web/pkg"
     "kings:kings:web/pkg"
     "league:league:web/pkg"
