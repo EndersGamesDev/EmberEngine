@@ -49,6 +49,7 @@ Builds run at minimum priority on the workstation. Measure and report wall time.
 
 ## Branch and PR shape
 
+- [Collaboration policy](docs/collaboration.md) gives the repository-wide roles and path from a candidate to publication; [branching](docs/branching.md) and [pull requests](docs/pull-requests.md) own the mechanics.
 - Work lands on a branch, never directly on `main`. One topic per commit.
 - The PR is the coordination surface: what is verified and what is not, what blocked, the next concrete step, what was deliberately not done.
 - LF line endings, UTF-8 without BOM, one paragraph per line in markdown.

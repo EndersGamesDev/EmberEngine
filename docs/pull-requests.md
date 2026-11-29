@@ -8,7 +8,9 @@ A candidate lives on a `feature/**` or `lane/**` branch. Those patterns are the 
 
 Each commit contains one topic and follows [`commit-messages.md`](commit-messages.md). A focused history makes every change independently reviewable and lets a rebased candidate repeat its evidence commit by commit.
 
-The candidate branch is pushed early, while it is still in progress, so its existence and current source are visible before integration begins. Candidate branches are temporary integration inputs rather than permanent history, so amended or rebased commits are pushed with force-with-lease when their identities change.
+The candidate branch is pushed early, while it is still in progress, so its existence and current source are visible before integration begins. Candidate branches are temporary integration inputs rather than permanent history, so amended or rebased commits are pushed with force-with-lease and an explicit expected remote commit (`--force-with-lease=refs/heads/BRANCH:EXPECTED_OID`) when their identities change.
+
+When candidates overlap, the pull requests state their landing order in **What changed and why** before either is integrated; the second candidate is rebased and checked against the first one's landed tree.
 
 Every authored commit passes the shell suites named for its changed surfaces before the pull request opens. Documentation and integration-process changes normally include `bash deploy/tests/test-readmes.sh`, `bash deploy/tests/test-done-lists.sh`, `bash deploy/tests/test-changelog.sh`, `bash deploy/tests/test-commit-messages.sh`, `bash deploy/tests/test-rulesets.sh`, `bash deploy/tests/test-workflows.sh` and `bash deploy/tests/run.sh syntax`; another changed surface adds its own applicable suites.
 
@@ -16,7 +18,7 @@ Code changes also pass the workspace formatting, lint and test suites represente
 
 Every gate record names the command, the tested commit, its pass and fail counts, and its wall time. An unavailable or omitted gate remains explicitly unverified rather than being inferred from inspection or from a different suite.
 
-Adversarial review happens after the initial gates and before the pull request opens, because mechanical checks and hostile reading cover different failure classes. Every finding is resolved on the candidate branch, and any gate affected by a resolution runs again before the branch becomes the proposed integration tree.
+Adversarial review happens after the initial gates and before the pull request opens, because mechanical checks and hostile reading cover different failure classes. A reader who did not write the series reviews it; a series written by an automated agent is read by a reviewer using a different model from its author. Every finding is resolved on the candidate branch, and any gate affected by a resolution runs again before the branch becomes the proposed integration tree.
 
 ## Open the pull request
 
@@ -58,7 +60,7 @@ SOURCE_COMMIT_CITED_BY_THE_PENDING_PARAGRAPH
 
 “What changed and why” describes the observable or contractual result and the reason for its shape. “What was verified” lists each suite with its pass and fail counts and wall time, while “What was not verified” separately names every omitted suite or environment and the reason it remains unverified.
 
-“Adversarial review record” lists each finding and the branch change or evidence that resolved it. A completed review with no findings states `NO FINDINGS` as the reviewer's outcome, preserving an explicit non-mechanical review record for every candidate.
+“Adversarial review record” names the reader, states how the reader is independent of the author, and lists each finding with the branch change or evidence that resolved it. For agent-written work it names the author and reader models and records that they differ. A completed review with no findings states `NO FINDINGS` as the reader's outcome, preserving an explicit non-mechanical review record for every candidate.
 
 “What was deliberately not done” fixes the boundary between the proposed change and adjacent work. “Pending changelog source commit” names the authored commit cited by the pending changelog paragraph, because that source exists before the eventual integration merge commit.
 
@@ -66,13 +68,15 @@ SOURCE_COMMIT_CITED_BY_THE_PENDING_PARAGRAPH
 
 The live `develop` ruleset requires the four strict GitHub Actions contexts `cores + servers`, `deploy scripts`, `typed web` and `workspace`, all bound to integration id `15368`. No bypass actor exists, so a candidate reaches integration only through the same recorded checks as every other pull request. Its tracked payload records the same contexts.
 
+Every CI check job is a required context or has its exclusion and release effect explained before it is added; the current tracked payload requires every job in `ci.yml`.
+
 `cores + servers` tests the four shared game cores and four server packages, then builds the host probe examples. `deploy scripts` runs the deployment syntax, workflow, ruleset, host, Pages, SSH-deploy and watchdog contract suites and, on pull requests, the repository README, done-list, changelog and commit-message policy suites.
 
 `typed web` generates and compiles the web declarations, then runs the TypeScript fixtures. `workspace` checks formatting, runs locked all-target workspace Clippy, and tests the workspace with `linter` excluded. Its complete runner setup and gate have a roughly twenty-minute budget, so a pending result is expected evidence in progress rather than a reason to bypass the check.
 
-Strict up-to-date checking means a green result belongs only to a candidate based on the current `develop`. When `develop` moves, the candidate is rebased onto its new tip, force-pushed with force-with-lease to its own feature or lane branch, and gated again commit by commit; GitHub then runs all four required contexts on the new proposed merge tree.
+Strict up-to-date checking means a green result belongs only to a candidate based on the current `develop`. When `develop` moves, the candidate is rebased onto its new tip, force-pushed with force-with-lease and an explicit expected remote commit to its own feature or lane branch, and gated again commit by commit; GitHub then runs all four required contexts on the new proposed merge tree.
 
-The pending changelog paragraph lives in its own later commit because a rebase changes every rewritten source identity. After every rebase, that later commit replaces the cited id with the rebased source commit's id, an open pull-request body receives the same correction through `gh pr edit NUMBER --body-file BODY_FILE`, the affected gates run again, and the corrected stack is force-pushed with force-with-lease; the cited source commit remains untouched by the citation repair.
+The pending changelog paragraph lives in its own later commit because a rebase changes every rewritten source identity. After every rebase, that later commit replaces the cited id with the rebased source commit's id, an open pull-request body receives the same correction through `gh pr edit NUMBER --body-file BODY_FILE`, the affected gates run again, and the corrected stack is force-pushed with force-with-lease and an explicit expected remote commit; the cited source commit remains untouched by the citation repair.
 
 A reconciliation merge from `develop` into the candidate branch is not part of this process. Rebasing preserves the authored topic commits, while the GitHub-created merge commit remains the single record that integrates the candidate with `develop`.
 
@@ -140,7 +144,7 @@ Review comments, findings, resolutions and hand-offs live on the pull request be
 
 - [ ] The candidate uses a `feature/**` or `lane/**` branch, contains one topic per conforming commit, and was pushed early.
 - [ ] Every applicable per-commit shell suite passed with counts and wall times, and code changes also passed the workspace suites.
-- [ ] Adversarial review completed before the pull request, and its record lists every resolved finding or states `NO FINDINGS` as the reviewer's outcome.
+- [ ] Adversarial review completed before the pull request; its record names an independent reader, names different author and reader models for agent-written work, and lists every resolved finding or states `NO FINDINGS` as the reader's outcome.
 - [ ] The pull request targets `develop`, its title is a valid merge subject, and its body contains all six contract sections in order.
 - [ ] The branch is based on the current `develop`, with no reconciliation merge; any rebase repaired the later changelog citation and pull-request body before the affected gates ran again.
 - [ ] `cores + servers`, `deploy scripts`, `typed web` and `workspace` are green on the current tree, and `REVIEWED_HEAD` equals GitHub's `headRefOid` after the final push.

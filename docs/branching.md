@@ -6,8 +6,8 @@ Ember integrates changes on `develop` through pull requests and reserves `main` 
 
 | Branch | Meaning | Writers | Update path |
 |---|---|---|---|
-| `feature/**` | A bounded human-authored change | The branch author | Pushes may be rebased, amended or replaced with force-with-lease. |
-| `lane/**` | A bounded loop-authored change | The lane | Pushes may be rebased, amended or replaced with force-with-lease. |
+| `feature/**` | A bounded human-authored change | The branch author | Pushes may be rebased, amended or replaced with force-with-lease and an explicit expected remote commit. |
+| `lane/**` | A bounded loop-authored change | The lane | Pushes may be rebased, amended or replaced with force-with-lease and an explicit expected remote commit. |
 | `hosts/**` | Host address-book mirrors: runtime state, never integrated | Host schedulers and credentialed workstations | Written whenever a quick tunnel rotates; never merged, tagged or released. |
 | `develop` | The default integration line; every integrated change passed the required checks in a pull request | GitHub pull-request merges | Merge commits only; direct pushes and force pushes are blocked. |
 | `main` | The live line; after its one-time migration anchor, it advances only to commits selected by valid release tags | The release workflow through its deploy key | Plain fast-forward pushes of tag target commits only. |
@@ -74,8 +74,8 @@ Only deliberate major and minor versions receive release tags; patch grades reco
 
 | Actor | Feature or lane branches (no signature requirement) | `develop` (no signature requirement) | `main` (no signature requirement) | Release tags (workflow signature required) |
 |---|---|---|---|---|
-| Repository owner | Push and force-with-lease | Pull-request merge only | No direct update | Create matching annotated, allowed-key-signed tags |
-| Loop account | Push and force-with-lease on `lane/*` | Pull-request merge only | No direct update | Create matching annotated, allowed-key-signed tags |
+| Repository owner | Push; revisions use force-with-lease and an explicit expected remote commit | Pull-request merge only | No direct update | Create matching annotated, allowed-key-signed tags |
+| Loop account | Push; revisions use force-with-lease and an explicit expected remote commit on `lane/*` | Pull-request merge only | No direct update | Create matching annotated, allowed-key-signed tags |
 | Release workflow deploy key | No update | No update | Plain fast-forward push of the validated tag commit | No creation or update |
 | Every other actor | No policy-granted update | No policy-granted update | No policy-granted update | No policy-granted creation or update |
 
