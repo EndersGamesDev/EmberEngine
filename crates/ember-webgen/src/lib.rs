@@ -151,6 +151,11 @@ const TRAILER_PROBE_TEMPLATE: &str = include_str!("../../../tools/trailer/probe-
 const TRAILER_PROBE_BROWSER_TEMPLATE: &str =
     include_str!("../../../tools/trailer/probe-look.browser.ts.j2");
 const TRAILER_PROBE_TEST_TEMPLATE: &str = include_str!("../../../tools/trailer/probe-look.test.mts.j2");
+const TRAILER_CAPTURE_TEMPLATE: &str = include_str!("../../../tools/trailer/capture-gameplay.cts.j2");
+const TRAILER_CAPTURE_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/capture-gameplay.browser.ts.j2");
+const TRAILER_CAPTURE_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/capture-gameplay.test.mts.j2");
 const V24_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v24/network-smoke.cts.j2");
 const V24_NETWORK_TEST_TEMPLATE: &str =
     include_str!("../../../tools/v24/network-tools.test.mts.j2");
@@ -191,7 +196,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 106] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 109] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1352,6 +1357,35 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 106] = [
         source_path: "tools/v25/browser-harbor.test.mts.j2",
         output_path: "node-ts/tools/v25/browser-harbor.test.mts",
         source: V25_HARBOR_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay",
+        source_path: "tools/trailer/capture-gameplay.cts.j2",
+        output_path: "node-ts/tools/trailer/capture-gameplay.cts",
+        source: TRAILER_CAPTURE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBookInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay-browser",
+        source_path: "tools/trailer/capture-gameplay.browser.ts.j2",
+        output_path: "ts/tools/trailer/capture-gameplay.browser.ts",
+        source: TRAILER_CAPTURE_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../arena-core.js",
+            names: &["C2SInput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay-test",
+        source_path: "tools/trailer/capture-gameplay.test.mts.j2",
+        output_path: "node-ts/tools/trailer/capture-gameplay.test.mts",
+        source: TRAILER_CAPTURE_TEST_TEMPLATE,
         imports: &[],
     },
 ];

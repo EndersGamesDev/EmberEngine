@@ -6,7 +6,7 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 ## The pieces
 
-[`capture-gameplay.cjs`](capture-gameplay.cjs) records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
+[`capture-gameplay.cts.j2`](capture-gameplay.cts.j2) emits the tool that records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
 
 [`contact-sheet.cts.j2`](contact-sheet.cts.j2) composes evenly spaced frames of a take into one picture after emission. Its image-completion predicate is checked in the browser project; the montage is drawn in the same headless browser.
 
@@ -26,7 +26,7 @@ wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknow
 cargo build --release -p arena-server
 
 EMBER_QA_PLAYWRIGHT=<absolute path to a playwright module> \
-  node tools/trailer/capture-gameplay.cjs --shot breach-12
+  node target/web-generated/node-js/tools/trailer/capture-gameplay.cjs --shot breach-12
 ```
 
 `--shot` names one of the takes defined at the top of the capture script; `--map` instead assembles an ad-hoc scouting take from flags. `--out` chooses the frame directory, `--chrome visible` keeps the page's own navigation in frame, and `--width`/`--height` set the capture size.

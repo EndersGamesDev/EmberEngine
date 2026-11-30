@@ -6,7 +6,7 @@
 #   ssh falke64 'bash ~/killshot-trailer/build-trailer.sh'
 #
 # Inputs, all expected in ~/killshot-trailer:
-#   clips/*.mp4     real gameplay, captured by tools/trailer/capture-gameplay.cjs
+#   clips/*.mp4     real gameplay, captured by target/web-generated/node-js/tools/trailer/capture-gameplay.cjs after EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh
 #   wan/*.mp4       generated cinematic shots, pulled from the local Wan worker
 #   ks-[1-6].wav    the voice-over lines (Kokoro on adler40)
 #   music-[ab].wav  two 20 s music beds (MMAudio)

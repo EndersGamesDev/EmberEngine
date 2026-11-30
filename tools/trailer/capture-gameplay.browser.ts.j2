@@ -1,0 +1,132 @@
+type Input = Pick<Extract<C2SInput, {t: 'input'}>, 't' | 'ax' | 'az'>;
+type Welcome = Pick<Extract<S2CInput, {t: 'welcome'}>, 't' | 'proto'>;
+type Joined = Pick<Extract<S2CInput, {t: 'game_joined'}>, 't'>;
+type ServerError = Pick<Extract<S2CInput, {t: 'error'}>, 't' | 'message'>;
+interface CaptureState {joined: Joined | null; welcome: Welcome | null; draws: number;
+  errors: string[]; aim: number[]; last?: Input; gl?: unknown}
+type CaptureWindow = Window & {__cap?: CaptureState; __emberArenaSettings?: {paused: boolean}};
+export function instrument({ gameUrl: url, proto: expected }: {gameUrl: string; proto: number}): void {
+  localStorage.setItem('ember-server-url-manual', '1');
+  localStorage.setItem('ember-server-url', url);
+  localStorage.setItem('ember-account', JSON.stringify({ handle: 'trailer', id: 'private-trailer' }));
+  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
+  (window as CaptureWindow).__cap = { joined: null, welcome: null, draws: 0, errors: [], aim: [] };
+  let locked: Element | null = null;
+  let fullscreen: Element | null = null;
+  Object.defineProperty(document, 'pointerLockElement', { get: () => locked, configurable: true });
+  Object.defineProperty(document, 'fullscreenElement', { get: () => fullscreen, configurable: true });
+  Object.defineProperty(document, 'fullscreenEnabled', { get: () => true, configurable: true });
+  Reflect.set(HTMLElement.prototype, 'focus', function focusStub(this: HTMLElement) {
+    this.dispatchEvent(new FocusEvent('focus'));
+    this.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  });
+  Reflect.set(window, 'focus', () => {});
+  Reflect.set(Element.prototype, 'setPointerCapture', () => {});
+  Reflect.set(Element.prototype, 'releasePointerCapture', () => {});
+  Reflect.set(Element.prototype, 'hasPointerCapture', () => false);
+  Reflect.set(Element.prototype, 'requestPointerLock', function lockStub(this: Element) {
+    locked = this;
+    queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
+    return Promise.resolve();
+  });
+  Reflect.set(document, 'exitPointerLock', () => {
+    locked = null;
+    queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
+  });
+  Reflect.set(Element.prototype, 'requestFullscreen', function fullscreenStub(this: Element) {
+    fullscreen = this;
+    queueMicrotask(() => document.dispatchEvent(new Event('fullscreenchange')));
+    return Promise.resolve();
+  });
+  Reflect.set(document, 'exitFullscreen', () => {
+    fullscreen = null;
+    queueMicrotask(() => document.dispatchEvent(new Event('fullscreenchange')));
+    return Promise.resolve();
+  });
+  const NativeWebSocket = window.WebSocket;
+  Reflect.set(window, 'WebSocket', class PrivateOnlyWebSocket extends NativeWebSocket {
+    constructor(target: string | URL, protocols?: string | string[]) {
+      if (String(target) !== url) throw new Error(`Non-private socket blocked: ${target}`);
+      super(target, ...(protocols === undefined ? [] : [protocols]));
+      const send = this.send.bind(this);
+      // Record the client's own aim so a take with a dead camera is a reported
+      // failure rather than something someone has to notice in the picture.
+      Reflect.set(this, 'send', (data: string) => {
+        try {
+          const message: unknown = JSON.parse(data);
+          if (message && typeof message === 'object' && 't' in message && message.t === 'input') {
+            const input = message as Input;
+            (window as CaptureWindow).__cap!.aim.push(Math.atan2(input.az, input.ax)); (window as CaptureWindow).__cap!.last = input;
+          }
+        } catch { /* not ours */ }
+        return send(data);
+      });
+      this.addEventListener('message', (event) => {
+        const value: unknown = JSON.parse(String(event.data));
+        if (!value || typeof value !== 'object' || !('t' in value)) return;
+        if (value.t === 'welcome') {
+          const message = value as Welcome;
+          (window as CaptureWindow).__cap!.welcome = message;
+          if (message.proto !== expected) (window as CaptureWindow).__cap!.errors.push(`Server protocol ${message.proto}, expected ${expected}`);
+        }
+        if (value.t === 'game_joined') (window as CaptureWindow).__cap!.joined = value as Joined;
+        if (value.t === 'error') (window as CaptureWindow).__cap!.errors.push((value as ServerError).message);
+      });
+    }
+  });
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const original: unknown = Reflect.get(WebGL2RenderingContext.prototype, method);
+    if (typeof original !== 'function') throw new Error(`Missing WebGL method ${method}`);
+    Reflect.set(WebGL2RenderingContext.prototype, method, function counted(this: WebGL2RenderingContext, ...args: unknown[]) {
+      (window as CaptureWindow).__cap!.draws++;
+      return Reflect.apply(original, this, args);
+    });
+  }
+}
+export function click(target: string): void {
+  const element = document.querySelector(target);
+  if (!element || Reflect.get(element, 'disabled')) throw new Error(`Missing/disabled ${target}`);
+  element.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+}
+export function key({code, down}: {code: string; down: boolean}): void {
+  document.querySelector('#ember-root canvas')!.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
+    {code, bubbles: true, cancelable: true}));
+}
+export function pointer({button, down}: {button: number; down: boolean}): void {
+  document.querySelector('#ember-root canvas')!.dispatchEvent(new PointerEvent(down ? 'pointerdown' : 'pointerup',
+    {button, buttons: down ? (button === 0 ? 1 : 2) : 0, bubbles: true, cancelable: true, pointerId: 1, isPrimary: true}));
+}
+export function motion({dx, dy}: {dx: number; dy: number}): void {
+  const event = new PointerEvent('pointermove', {bubbles: true, cancelable: true,
+    pointerType: 'mouse', pointerId: 1, isPrimary: true, button: -1, buttons: 0, clientX: 410, clientY: 300});
+  Object.defineProperties(event, {movementX: {value: dx}, movementY: {value: dy},
+    getCoalescedEvents: {value: () => [event]}});
+  document.querySelector('#ember-root canvas')!.dispatchEvent(event);
+}
+export function hasWelcome(): boolean {return (window as CaptureWindow).__cap!.welcome !== null;}
+export function configureLobby({lobby, password, map, mode, loadout, weapon}:
+  {lobby: string; password: string; map: string; mode: string; loadout: string; weapon: string}): void {
+  for (const [id, value] of [['lobby-name', lobby], ['lobby-pw', password], ['lobby-map', map],
+    ['lobby-mode', mode], ['lobby-loadout', loadout], ['lobby-starting-weapon', weapon]] as const) {
+    const element = document.querySelector(`#${id}`);
+    if (!element) continue;
+    Reflect.set(element, 'value', value);
+    element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+  }
+}
+export function joinedAndDrawing(): boolean {return (window as CaptureWindow).__cap!.joined !== null && (window as CaptureWindow).__cap!.draws > 400;}
+export function isPaused(): boolean {return Boolean((window as CaptureWindow).__emberArenaSettings?.paused);}
+export function isResumed(): boolean {
+  return !(document.querySelector('#arena-settings') as HTMLDialogElement).open
+    && !(window as CaptureWindow).__emberArenaSettings!.paused;
+}
+export function hasPointerLock(): boolean {return document.pointerLockElement !== null;}
+export function resize(): void {window.dispatchEvent(new Event('resize'));}
+export function joinedInfo(): {welcome: Welcome | null; gl?: unknown} {
+  return {welcome: (window as CaptureWindow).__cap!.welcome, gl: (window as CaptureWindow).__cap!.gl};
+}
+export function clearAim(): void {(window as CaptureWindow).__cap!.aim.length = 0;}
+export function aim(): number[] {return (window as CaptureWindow).__cap!.aim;}
+export function lastInput(): Input | undefined {return (window as CaptureWindow).__cap!.last;}
+export function errors(): string[] {return (window as CaptureWindow).__cap!.errors;}
