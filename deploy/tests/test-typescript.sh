@@ -243,6 +243,12 @@ converted_javascript=(
     tools/v31/shotgun-events.test.cjs
     tools/v31/network-shotgun.cjs
     assets/end-game/v10/voice-lines.js
+    tools/v31/release-book.cjs
+    tools/v31/release-book.test.cjs
+    tools/v31/release-scope.cjs
+    tools/v31/release-scope.test.cjs
+    tools/v31/publish-arena.cjs
+    tools/v31/public-release.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1573,6 +1579,8 @@ node_suites=(
     target/web-generated/node-js/tools/trailer/capture-gameplay.test.mjs
     target/web-generated/node-js/tools/v24/browser-ads.test.mjs
     target/web-generated/node-js/tools/v31/shotgun-events.test.cjs
+    target/web-generated/node-js/tools/v31/release-book.test.cjs
+    target/web-generated/node-js/tools/v31/release-scope.test.cjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
