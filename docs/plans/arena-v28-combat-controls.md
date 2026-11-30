@@ -119,9 +119,9 @@ The full publisher initially overwrote a separately published Fire V2 release fr
    ```
 
 4. Follow `tools/v28/README.md` to render and compile from the intended prebuilt bundle, then run `target/web-generated/node-js/tools/v28/browser-controls.cjs` against the actual v28 page/WASM/private protocol21 server. The historical harness was syntax-checked but **UNEXECUTED** at this checkpoint; fix any failures, do not treat its existence as proof. It owns/refuses occupied ports 7788/8088, instruments actual packets, uses only synthetic DOM events, stubs OS-facing pointer lock/focus/fullscreen/gamepad and blocks external URLs. Checks pre/in-match menu, W→I remap, middle-button fire, 10px mouse delta at 1×/2×, paused neutral packets/edges, continuing snapshots/render, safe Resume, persistence/reset and 390px/1600px layout. Set `EMBER_QA_PLAYWRIGHT` to `C:/Users/end/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright`. Edge channel is the default. `web/version.json` is generated/ignored; `bash deploy/stamp-version.sh` creates it if missing.
-5. Run real rendering smoke with `tools/v25/browser-harbor.cjs` (updated to
-   protocol21/HP5) and `tools/v22/browser-environment-smoke.cjs` for old maps.
-   Optional close body proof: `tools/v23/browser-grips.cjs` with one weapon and
+5. Render and compile from the repository root with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh`, then run real rendering smoke with emitted `target/web-generated/node-js/tools/v25/browser-harbor.cjs` (updated to
+   protocol21/HP5) and `target/web-generated/node-js/tools/v22/browser-environment-smoke.cjs` for old maps.
+   Optional close body proof: emitted `target/web-generated/node-js/tools/v23/browser-grips.cjs` with one weapon and
    front/crouch views; its fixture mirrors client protocol (old fixture HP3 is
    cosmetic). Inspect screenshots to verify removed pips and no graphics regression.
 6. Record final checks, commit/push branch and normal fast-forward main only
