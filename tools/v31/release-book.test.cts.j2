@@ -1,17 +1,20 @@
 'use strict';
-const os = require('node:os');
+import os = require('node:os');
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { readyHost, arenaBook } = require('./release-book.cjs');
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import releaseBook = require('./release-book.cjs');
+type TestBook = HostBook & { hosts: Array<HostEntry & { extra?: string }>; mirrors: Mirror[]; kings_ws: string; unknown: { keep: boolean } };
+type Options = NonNullable<Parameters<typeof releaseBook.readyHost>[2]>;
+const { readyHost, arenaBook } = releaseBook;
 const fullCommit = 'a'.repeat(40), expected = { fullCommit, version: 'r1490' };
-const book = () => ({ proto: 23, ws: 'wss://old.example', v: 'old', fire_proto: 2,
+const book = (): TestBook => ({ proto: 23, ws: 'wss://old.example', v: 'old', fire_proto: 2,
   fire_ws: 'wss://fire.example', kings_ws: 'wss://kings.example', unknown: { keep: true },
   hosts: [{ name: 'dusky-osprey', ws: 'wss://old.example', proto: 23, fire_ws: 'wss://fire.example', fire_proto: 2 }],
   mirrors: [{ name: 'knecht24', url: 'https://mirror.example/host.json' }] });
 const mirror = { name: 'knecht24', ws: 'wss://new.example', proto: 24, version: 'r1490', commit: 'aaaaaaa',
   fire_ws: 'wss://mirror-fire.example', kings_ws: 'wss://mirror-kings.example' };
-const options = (overrides = {}) => ({ fetchEntry: async () => mirror,
+const options = (overrides: Options = {}): Options => ({ fetchEntry: async () => mirror,
   probe: async url => url === mirror.ws ? { ok: true, welcome: { host: mirror.name, proto: 24, commit: 'aaaaaaa', version: 'r1490' } } : { ok: false },
   resolveCommit: sha => { assert.match(sha, /^[a-f0-9]{7,40}$/); return fullCommit; }, ...overrides });
 

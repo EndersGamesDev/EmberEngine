@@ -1,6 +1,6 @@
 # Breach-12 presentation asset
 
-`node tools/v31/build_shotgun.cjs` builds only the new `shotgun.glb` and `shotgun-rig.json` in `crates/arena/assets`. The CPU-only Node generator lowers itself to Idle priority; it does not require Blender, GPU services, downloads or third-party assets. `node tools/v31/build_shotgun.cjs --check` compares the checked-in bytes against a fresh in-memory export and validates the serialized GLB. Both commands record a local report in ignored `target/shotgun-asset/results.json`.
+Render and compile with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` before running the emitted tool. `node target/web-generated/node-js/tools/v31/build_shotgun.cjs` builds only the new `shotgun.glb` and `shotgun-rig.json` in `crates/arena/assets`. The CPU-only Node generator lowers itself to Idle priority; it does not require Blender, GPU services, downloads or third-party assets. `node target/web-generated/node-js/tools/v31/build_shotgun.cjs --check` compares the checked-in bytes against a fresh in-memory export and validates the serialized GLB. Both commands record a local report in ignored `target/shotgun-asset/results.json`.
 
 ## Runtime contract
 

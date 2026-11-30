@@ -91,6 +91,8 @@ expected_node = {
         "target/web-generated/node-ts/tools/league/combat-gallery.cts",
         "target/web-generated/node-ts/tools/league/browser.cts",
         "target/web-generated/node-ts/tools/league/browser-types.cts",
+        "target/web-generated/node-ts/tools/v31/browser-grips.cts",
+        "target/web-generated/node-ts/tools/v31/browser-killshot.cts",
     ],
 }
 expected_node_browser = {
@@ -111,6 +113,8 @@ expected_node_browser = {
         "target/web-generated/node-ts/tools/league/combat-gallery.cts",
         "target/web-generated/node-ts/tools/league/browser.cts",
         "target/web-generated/node-ts/tools/league/browser-types.cts",
+        "target/web-generated/node-ts/tools/v31/browser-grips.cts",
+        "target/web-generated/node-ts/tools/v31/browser-killshot.cts",
     ],
     "exclude": [],
 }
@@ -239,6 +243,20 @@ converted_javascript=(
     tools/v25/browser-harbor.cjs
     tools/trailer/capture-gameplay.cjs
     tools/v24/browser-ads.cjs
+    tools/v31/shotgun-events.cjs
+    tools/v31/shotgun-events.test.cjs
+    tools/v31/network-shotgun.cjs
+    assets/end-game/v10/voice-lines.js
+    tools/v31/release-book.cjs
+    tools/v31/release-book.test.cjs
+    tools/v31/release-scope.cjs
+    tools/v31/release-scope.test.cjs
+    tools/v31/publish-arena.cjs
+    tools/v31/public-release.cjs
+    tools/v31/settings.test.cjs
+    tools/v31/build_shotgun.cjs
+    tools/v31/browser-grips.cjs
+    tools/v31/browser-killshot.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -331,7 +349,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 
-const files = process.argv.slice(2);
+const onlyLiteralRequires = process.argv[2] === '--literal-requires-only';
+const files = process.argv.slice(onlyLiteralRequires ? 3 : 2);
 const failures = [];
 const checkedDeclarations = new Set();
 const isBrowserTool = file => /(^|[/\\])tools[/\\].*\.browser\.ts$/.test(file);
@@ -778,6 +797,18 @@ function scan(file) {
     ? browserProgram.getSourceFile(file)
     : ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
   if (!source) throw new Error(`browser callback source is missing from the TypeScript program: ${file}`);
+  if (onlyLiteralRequires) {
+    function visitLiteralRequires(node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+        && node.expression.text === 'require' && node.arguments.length === 1
+        && ts.isStringLiteralLike(node.arguments[0])) {
+        reject(source, node, 'literal require must use typed import assignment');
+      }
+      ts.forEachChild(node, visitLiteralRequires);
+    }
+    visitLiteralRequires(source);
+    return;
+  }
   if (isBrowserTool(file)) checkBrowserCallbacks(source);
   const pickIsShadowed = shadowsPick(source);
   const typeAliases = new Map();
@@ -918,6 +949,11 @@ function scan(file) {
       checkSpecifier(source, node.moduleSpecifier, node.moduleSpecifier.text, namedImports(node));
     }
     if (ts.isImportEqualsDeclaration(node)) checkImportEqualsTarget(source, node);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+      && node.expression.text === 'require' && node.arguments.length === 1
+      && ts.isStringLiteralLike(node.arguments[0])) {
+      reject(source, node, 'literal require must use typed import assignment');
+    }
     if (ts.isExportDeclaration(node)
       && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
       checkSpecifier(source, node.moduleSpecifier, node.moduleSpecifier.text);
@@ -980,6 +1016,18 @@ elif source_ast_gate "${production_sources[@]}"; then
     ok "every rendered production source passes the compiler-API policy"
 else
     bad "a rendered production source violates the compiler-API policy"
+fi
+mapfile -d '' test_sources < <(
+    find target/web-generated/ts target/web-generated/worker-ts target/web-generated/node-ts \
+        -type f \( -name '*.test.ts' -o -name '*.test.mts' -o -name '*.test.cts' \) \
+        -print0 2>/dev/null | LC_ALL=C sort -z
+)
+if [ "${#test_sources[@]}" -eq 0 ]; then
+    bad "the generator rendered no TypeScript test sources"
+elif source_ast_gate --literal-requires-only "${test_sources[@]}"; then
+    ok "rendered test sources use typed literal imports"
+else
+    bad "a rendered test source uses an untyped literal require"
 fi
 
 echo "== compiler-API policy rejection fixtures =="
@@ -1058,6 +1106,25 @@ if source_ast_gate "$TMP/ast/tools/ambient-renamed.browser.ts"; then
     ok "ambient page globals and renamed local destructuring are accepted"
 else
     bad "ambient page globals or a renamed local property were mistaken for module values"
+fi
+for specifier in node builtin relative; do
+    cp "deploy/tests/fixtures/typescript-require-$specifier.cts.j2" "$TMP/ast/typescript-require-$specifier.cts"
+    if source_ast_gate "$TMP/ast/typescript-require-$specifier.cts" > "$TMP/typescript-require-$specifier.log" 2>&1; then
+        bad "literal $specifier require was accepted"
+    else
+        contains "$(cat "$TMP/typescript-require-$specifier.log")" \
+            "literal require must use typed import assignment" \
+            "literal $specifier require is rejected"
+    fi
+done
+cp deploy/tests/fixtures/typescript-require-relative.cts.j2 "$TMP/ast/typescript-require-relative.test.cts"
+if source_ast_gate --literal-requires-only "$TMP/ast/typescript-require-relative.test.cts" \
+    > "$TMP/typescript-require-test.log" 2>&1; then
+    bad "a literal relative require in a test source was accepted"
+else
+    contains "$(cat "$TMP/typescript-require-test.log")" \
+        "literal require must use typed import assignment" \
+        "literal relative require in a test source is rejected"
 fi
 cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.ts"
 cp deploy/tests/fixtures/typescript-wasm-any.d.ts.j2 "$TMP/ast/wasm/fake.d.cts"
@@ -1314,6 +1381,26 @@ mapped_tsc -p tsconfig.web.json
 mapped_tsc -p tsconfig.worker.json
 mapped_tsc -p tsconfig.node.json
 mapped_tsc -p tsconfig.node-browser.json
+if "$PY" - <<'PY'
+import json
+from pathlib import Path
+
+manifest = json.loads(Path('assets/end-game/v10/voice-manifest.json').read_text(encoding='utf-8'))
+expected = {row['id']: {key: row[key] for key in ('file', 'text', 'duration', 'speaker')}
+            for row in manifest['files']}
+def table(path, marker):
+    text = Path(path).read_text(encoding='utf-8')
+    return json.loads(text.split(marker, 1)[1].split(';', 1)[0])
+asset = table('assets/end-game/v10/voice-lines.ts.j2', 'export const CASTLE_LINES: VoiceLines = ')
+live = table('web/games/end-game/v12/voice-lines.ts.j2', 'export const CASTLE_LINES: VoiceLines = ')
+emitted = table('target/web-generated/js/assets/end-game/v10/voice-lines.js', 'export const CASTLE_LINES = ')
+assert asset == live == emitted == expected
+PY
+then
+    ok "asset voice template, emitted data, live page and PCM manifest agree"
+else
+    bad "asset voice data diverged from its generated or live contract"
+fi
 emitted_legacy_tools=(
     target/web-generated/node-js/tools/v28/browser-controls.cjs
     target/web-generated/node-js/tools/v28/public-release.cjs
@@ -1499,6 +1586,9 @@ node_suites=(
     target/web-generated/node-js/tools/v25/browser-harbor.test.mjs
     target/web-generated/node-js/tools/trailer/capture-gameplay.test.mjs
     target/web-generated/node-js/tools/v24/browser-ads.test.mjs
+    target/web-generated/node-js/tools/v31/shotgun-events.test.cjs
+    target/web-generated/node-js/tools/v31/release-book.test.cjs
+    target/web-generated/node-js/tools/v31/release-scope.test.cjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
@@ -1509,14 +1599,16 @@ vm_node_suites=(
     target/web-generated/node-js/tools/v28/settings.test.cjs
     target/web-generated/node-js/tools/v29/settings.test.cjs
     target/web-generated/node-js/tools/v30/settings.test.cjs
+    target/web-generated/node-js/tools/v31/settings.test.cjs
 )
 for suite in "${vm_node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
 node --experimental-vm-modules --test "${vm_node_suites[@]}"
-ok "all three emitted Arena settings suites pass"
-node --experimental-vm-modules tools/v31/settings.test.cjs
-ok "emitted Arena settings and startup regression checks pass"
+ok "all four emitted Arena settings suites pass"
+
+node target/web-generated/node-js/tools/v31/build_shotgun.cjs --check > "$TMP/shotgun-asset-check.json"
+ok "emitted shotgun generator reproduces the checked-in GLB and rig sidecar"
 
 echo "== unavailable optional toolchains skip for distinct reasons =="
 mkdir -p "$TMP/node-free-path" "$TMP/mismatch-path"

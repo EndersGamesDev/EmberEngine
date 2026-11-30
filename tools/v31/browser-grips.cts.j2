@@ -2,40 +2,90 @@
 // No OS input, foreground activation or real game-server connections. ADS uses
 // authored DOM PointerEvents only, with focus/capture/fullscreen APIs stubbed.
 // After wasm-bindgen has populated web/pkg, run from the repository root:
-// EMBER_QA_PLAYWRIGHT=<module path> node tools/v31/browser-grips.cjs
+// EMBER_QA_PLAYWRIGHT=<module path> node target/web-generated/node-js/tools/v31/browser-grips.cjs
 // Optional: EMBER_QA_WEB_ROOT=<other checkout/web>, EMBER_QA_OUTPUT=<directory>,
 // EMBER_QA_BROWSER=<Chromium executable>, EMBER_QA_WEAPONS=1,3,7,
 // EMBER_QA_VIEWS=first-person,front,side,crouch,aim-up,aim-down,shield.
 // Shotgun-only additions: first-person-ads, first-person-reload-32,
 // first-person-reload-53, first-person-reload-72, third-person-reload-53.
 // Reported states are deterministic visual fixtures, not gameplay/network proof.
-const fs = require('node:fs');
-const os = require('node:os');
+export {};
+import type { JsonNumberView } from '../arena-wire-number-view.cjs';
+// The synthetic socket supplies a subset of crates/arena-core/src/proto.rs
+// S2C::State (line 607) and PState (line 298): the browser client accepts
+// omitted defaulted fields. Tie each supplied field to generated Rust types.
+type StateMessage = Extract<S2COutput, { t: 'state' }>;
+type FixturePlayer = Pick<PStateOutput, 'id' | 'x' | 'z' | 'y' | 'vy' | 'ax' | 'az' | 'pitch' | 'hp' | 'score' | 'alive' | 'crouch' | 'shield' | 'weapon' | 'ammo' | 'reserve' | 'reloading' | 'reload_remaining' | 'ads_fraction' | 'deaths' | 'ack' | 'ack_age_ticks' | 'team'>;
+type FixtureState = Omit<Pick<StateMessage, 't' | 'tick' | 'players' | 'bullets' | 'pads' | 'loot' | 'team_score' | 'hill' | 'round_pause'>, 'tick' | 'players'> & { tick: number; players: FixturePlayer[] };
+type FixtureWelcome = Pick<Extract<S2COutput, {t:'welcome'}>, 't'|'proto'|'motd'|'host'|'version'|'commit'>;
+type FixtureJoined = Omit<Pick<Extract<S2COutput, {t:'game_joined'}>, 't'|'id'|'seed'|'arena_half'|'map'|'mode'|'players'>, 'seed'> & {seed:number};
+type WireC2S = JsonNumberView<C2SInput>;
+type FixtureInput = Extract<WireC2S,{t:'input'}>;
+type Hud = SnapshotOutput;
+type ApiCalls = { focus:number; capture:number; fullscreen:number };
+type DomElement = { textContent:string|null; dispatchEvent(event:unknown):boolean };
+type DrawMethod = 'drawArrays'|'drawElements'|'drawArraysInstanced'|'drawElementsInstanced';
+type WindowLike = { __fixtureApiCalls:ApiCalls; __gripHud?:unknown; __drawCalls:number;
+  __gpu?:{version:unknown;renderer:unknown}; emberUpdateKillshotHud(value:string|Hud):void; focus():void };
+declare global {
+  interface Window extends WindowLike {}
+}
+type RouteSocket = {send(data:string):void; onMessage(fn:(data:unknown)=>void):void; onClose(fn:()=>void):void};
+type PageConsole = {type():string;text():string};
+type Page = {on(event:'pageerror',fn:(error:Error)=>void):void; on(event:'console',fn:(message:PageConsole)=>void):void;
+  routeWebSocket(path:string,fn:(ws:RouteSocket)=>void):Promise<void>; addInitScript(fn:()=>void):Promise<void>;
+  goto(url:string):Promise<unknown>; evaluate<R>(fn:()=>R):Promise<Awaited<R>>;
+  evaluate<A,R>(fn:(arg:A)=>R,arg:A):Promise<Awaited<R>>;
+  waitForFunction<A>(fn:(arg:A)=>unknown,arg:A,options?:{timeout:number}):Promise<void>;
+  waitForFunction(fn:()=>unknown,arg:null,options?:{timeout:number}):Promise<void>;
+  waitForTimeout(ms:number):Promise<void>; locator(selector:string):{screenshot(options:{path:string}):Promise<Buffer>};
+  screenshot(options:{path:string;fullPage?:boolean}):Promise<Buffer>;
+  setContent(html:string):Promise<void> };
+type Browser = {newContext(options:{viewport:{width:number;height:number};deviceScaleFactor:number}):Promise<{newPage():Promise<Page>}>;close():Promise<void>};
+type Capture = {weapon:number;name:string;view:string;file:string;sha256:string;state:FixtureState;
+  requestedReloadProgress:number|null;observedFirstPersonReloadProgress:number|null;authoredAdsIntent:boolean;
+  lastClientInput:FixtureInput|null;status:string|null;drawCalls:number;gpu:WindowLike['__gpu'];hud:unknown;stubbedApiCalls:ApiCalls};
+type Result = {purpose:string;webRoot:string;output:string;captures:Capture[];errors:string[];warnings:string[];
+  dimensions:{width:number;height:number};fixture:{map:string;observer:number[];remoteDistance:number};limits:string[];
+  wasm?:{path:string;sha256:string;bytes:number};bindingsSha256?:string;protocol?:number;passed?:boolean;
+  failureState?:unknown;elapsedSeconds?:number};
+import fs = require('node:fs');
+import os = require('node:os');
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
-const path = require('node:path');
-const http = require('node:http');
-const crypto = require('node:crypto');
-const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+import path = require('node:path');
+import http = require('node:http');
+import crypto = require('node:crypto');
+const { chromium } = require(process.env["EMBER_QA_PLAYWRIGHT"] || 'playwright') as { chromium:{launch(options:unknown):Promise<Browser>} };
+
+function incomingInput(value: unknown): WireC2S | null {
+  if (value === null) throw new TypeError('Cannot read properties of null');
+  if (typeof value !== 'object' || !('t' in value) || typeof value.t !== 'string') return null;
+  if (!['hello', 'create_lobby', 'input', 'ping'].includes(value.t)) return null;
+  return value as WireC2S;
+}
+function hudForRead(value: unknown): Hud | null {
+  return value && typeof value === 'object' ? value as Hud : null;
+}
 
 const root = process.cwd();
-const webRoot = path.resolve(process.env.EMBER_QA_WEB_ROOT || path.join(root, 'web'));
-const output = path.resolve(process.env.EMBER_QA_OUTPUT || path.join(root, 'target', 'shotgun-grip-captures'));
+const webRoot = path.resolve(process.env["EMBER_QA_WEB_ROOT"] || path.join(root, 'web'));
+const output = path.resolve(process.env["EMBER_QA_OUTPUT"] || path.join(root, 'target', 'shotgun-grip-captures'));
 const names = ['Sidearm', 'Vityaz', 'AK-47', 'M4', 'Revolver', 'Sniper', 'RPG-7', 'Breach-12'];
-const weapons = process.env.EMBER_QA_WEAPONS
-  ? process.env.EMBER_QA_WEAPONS.split(',').map(Number) : [8];
+const weapons = process.env["EMBER_QA_WEAPONS"]
+  ? process.env["EMBER_QA_WEAPONS"].split(',').map(Number) : [8];
 if (weapons.some(id => !Number.isInteger(id) || id < 1 || id > 8)) throw new Error('Weapon IDs must be in 1..8');
 const defaultViews = ['first-person', 'front', 'side', 'crouch', 'aim-up'];
 const shotgunViews = ['first-person-ads', 'first-person-reload-32', 'first-person-reload-53', 'first-person-reload-72', 'third-person-reload-53'];
-const reloadProgress = Object.freeze({ 'first-person-reload-32': 0.32, 'first-person-reload-53': 0.53,
+const reloadProgress:Readonly<Record<string,number>> = Object.freeze({ 'first-person-reload-32': 0.32, 'first-person-reload-53': 0.53,
   'first-person-reload-72': 0.72, 'third-person-reload-53': 0.53 });
 const shotgunReloadSeconds = 2.8;
 const allViews = [...defaultViews, 'aim-down', 'shield', ...shotgunViews];
-const views = process.env.EMBER_QA_VIEWS ? process.env.EMBER_QA_VIEWS.split(',') : defaultViews;
+const views = process.env["EMBER_QA_VIEWS"] ? process.env["EMBER_QA_VIEWS"].split(',') : defaultViews;
 if (views.includes('first-person-shield')) throw new Error('First-person shield is local input state, not a protocol fixture; use the native EMBER_SCRIPT capture workflow');
 if (views.some(view => !allViews.includes(view))) throw new Error('Unknown fixture view');
 if (views.some(view => shotgunViews.includes(view)) && !weapons.includes(8)) throw new Error('Shotgun ADS/reload views require weapon8');
 const started = Date.now();
-const result = {
+const result:Result = {
   purpose: 'Rendering-only protocol fixtures; not gameplay or live networking verification',
   webRoot, output, captures: [], errors: [], warnings: [],
   dimensions: { width: 1600, height: 900 },
@@ -44,32 +94,32 @@ const result = {
     'Requested reload progress is frozen in each packet; real client presentation subtracts at most50ms age (at most1.79 percentage points for Breach-12).',
     'First-person ADS is authored right-button DOM intent; OS-facing input/focus/capture methods are stubbed, not tested.'],
 };
-let webServer;
-let browser;
-let capturePage;
-let stream;
-let socket;
+let webServer: import('node:http').Server | undefined;
+let browser: Browser | undefined;
+let capturePage: Page | undefined;
+let stream: ReturnType<typeof setInterval> | undefined;
+let socket: RouteSocket | null = null;
 let ack = 0;
 let tick = 0;
-let current = { weapon: weapons[0], view: 'first-person' };
-let lastInput = null;
+let current = { weapon: weapons[0]!, view: 'first-person' };
+let lastInput: FixtureInput | null = null;
 
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const sha = (bytes:Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
 const html = `<!doctype html><meta charset="utf-8"><title>Grip rendering fixture</title>
 <style>html,body{margin:0;background:#171b20;color:white}#ember-root{width:1600px;height:900px}canvas{width:1600px!important;height:900px!important}#status,#scoreboard{display:none}</style>
 <div id="ember-root"><span id="loading">Loading real game assets</span></div><div id="status"></div><div id="scoreboard"></div>`;
 
-function player(id, weapon, overrides = {}) {
+function player(id:number, weapon:number, overrides:Partial<FixturePlayer> = {}):FixturePlayer {
   // Beyond the radius-44 backdrop ring, on the far ground, so a facade
   // cannot enclose the camera or shadow the contact points being reviewed.
   return { id, x: 60, z: 0, y: 0, vy: 0, ax: 1, az: 0, pitch: 0,
     hp: 5, score: 0, alive: true, crouch: false, shield: false, weapon,
-    ammo: [6, 30, 30, 30, 6, 5, 1, 6][weapon - 1], reserve: weapon === 8 ? 24 : 60,
+    ammo: [6, 30, 30, 30, 6, 5, 1, 6][weapon - 1]!, reserve: weapon === 8 ? 24 : 60,
     reloading: false, reload_remaining: 0, ads_fraction: 0, deaths: 0,
     ack, ack_age_ticks: 0, team: 0, ...overrides };
 }
 
-function fixture() {
+function fixture():FixtureState {
   const ownView = current.view.startsWith('first-person');
   const shield = current.weapon === 1 && current.view.includes('shield');
   const progress = reloadProgress[current.view];
@@ -93,7 +143,7 @@ function sendState() {
   if (socket) socket.send(JSON.stringify(fixture()));
 }
 
-async function setAdsIntent(page, held) {
+async function setAdsIntent(page:Page, held:boolean) {
   // Same synthetic PointerEvent path as the actual-client controls harness.
   // This is not a Playwright mouse device action and never requests OS input.
   await page.evaluate(held => {
@@ -113,8 +163,8 @@ async function main() {
   if (!fs.existsSync(wasm) || !fs.existsSync(bindings)) throw new Error('Build arena WASM and run wasm-bindgen before capturing');
   result.wasm = { path: wasm, sha256: sha(fs.readFileSync(wasm)), bytes: fs.statSync(wasm).size };
   result.bindingsSha256 = sha(fs.readFileSync(bindings));
-  webServer = http.createServer((request, response) => {
-    const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+  const server = http.createServer((request, response) => {
+    const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
     if (pathname === '/fixture') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(html); return; }
     if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     const file = path.resolve(webRoot, `.${pathname}`);
@@ -124,10 +174,13 @@ async function main() {
     response.writeHead(200, { 'Content-Type': file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'Cache-Control': 'no-store' });
     fs.createReadStream(file).pipe(response);
   });
-  await new Promise((resolve, reject) => { webServer.once('error', reject); webServer.listen(0, '127.0.0.1', resolve); });
-  const origin = `http://127.0.0.1:${webServer.address().port}`;
+  webServer = server;
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve()); });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+  const origin = `http://127.0.0.1:${address.port}`;
   browser = await chromium.launch({
-    ...(process.env.EMBER_QA_BROWSER ? { executablePath: process.env.EMBER_QA_BROWSER } : { channel: 'msedge' }),
+    ...(process.env["EMBER_QA_BROWSER"] ? { executablePath: process.env["EMBER_QA_BROWSER"] } : { channel: 'msedge' }),
     headless: true,
     args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'],
   });
@@ -144,21 +197,25 @@ async function main() {
   await page.routeWebSocket('**/grip-fixture', ws => {
     socket = ws;
     ws.onMessage(data => {
-      const message = JSON.parse(String(data));
+      const parsed: unknown = JSON.parse(String(data));
+      const message = incomingInput(parsed);
+      if (!message) return;
       if (message.t === 'hello') {
         result.protocol = message.proto;
-        ws.send(JSON.stringify({ t: 'welcome', proto: message.proto, motd: 'Rendering fixture', host: 'grip-render-fixture', version: 'fixture', commit: 'fixture' }));
+        const welcome = { t: 'welcome', proto: message.proto, motd: 'Rendering fixture', host: 'grip-render-fixture', version: 'fixture', commit: 'fixture' } satisfies FixtureWelcome;
+        ws.send(JSON.stringify(welcome));
       } else if (message.t === 'create_lobby') {
-        ws.send(JSON.stringify({ t: 'game_joined', id: 0, seed: 12, arena_half: 80,
+        const joined = { t: 'game_joined', id: 0, seed: 12, arena_half: 80,
           map: 'freight-yard', mode: 'ffa', players: [
             { id: 0, handle: 'fixture-observer', color: [0.4, 0.5, 0.65] },
             { id: 1, handle: 'grip-subject', color: [0.7, 0.7, 0.7] },
-          ] }));
+          ] } satisfies FixtureJoined;
+        ws.send(JSON.stringify(joined));
         sendState();
         console.log(`Fixture connected on protocol ${result.protocol}`);
         stream = setInterval(sendState, 1000 / 30);
       } else if (message.t === 'input') {
-        ack = message.seq;
+        ack = message.seq!;
         lastInput = message;
       } else if (message.t === 'ping') {
         ws.send(JSON.stringify({ t: 'pong', nonce: message.nonce }));
@@ -170,7 +227,7 @@ async function main() {
     Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
     // The harness never queries the operator's real gamepad or produces input.
     Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
-    let locked = null;
+    let locked: DomElement | null = null;
     window.__fixtureApiCalls = { focus: 0, capture: 0, fullscreen: 0 };
     Object.defineProperty(document, 'pointerLockElement', { get: () => locked, configurable: true });
     HTMLElement.prototype.focus = function() {
@@ -196,33 +253,36 @@ async function main() {
     };
     document.exitFullscreen = () => Promise.resolve();
     document.addEventListener('contextmenu', event => event.preventDefault());
-    window.emberUpdateKillshotHud = value => { window.__gripHud = typeof value === 'string' ? JSON.parse(value) : value; };
+    window.emberUpdateKillshotHud = value => { window.__gripHud = typeof value === 'string' ? JSON.parse(value) as unknown : value; };
     window.__drawCalls = 0;
     const getContext = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
-      const gl = getContext.call(this, type, ...args);
+    HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+      const gl = Reflect.apply(getContext, this, [type, ...args]) as RenderingContext | null;
       if (type === 'webgl2' && gl) {
-        const extension = gl.getExtension('WEBGL_debug_renderer_info');
-        window.__gpu = { version: gl.getParameter(gl.VERSION), renderer: gl.getParameter(extension ? extension.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
+        const webgl = gl as WebGL2RenderingContext;
+        const extension = webgl.getExtension('WEBGL_debug_renderer_info');
+        window.__gpu = { version: webgl.getParameter(webgl.VERSION), renderer: webgl.getParameter(extension ? extension.UNMASKED_RENDERER_WEBGL : webgl.RENDERER) };
       }
       return gl;
-    };
-    for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
-      const original = WebGL2RenderingContext.prototype[method];
-      WebGL2RenderingContext.prototype[method] = function(...args) {
+    } as typeof getContext;
+    for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as DrawMethod[]) {
+      const original = Reflect.get(WebGL2RenderingContext.prototype, method) as Function;
+      Reflect.set(WebGL2RenderingContext.prototype, method, function(this: WebGL2RenderingContext, ...args: number[]) {
         window.__drawCalls++;
-        return original.apply(this, args);
-      };
+        return Reflect.apply(original, this, args);
+      });
     }
   });
   await page.goto(`${origin}/fixture`);
   await page.evaluate(async origin => {
-    const arena = await import('/pkg/arena.js');
+    const arenaPath = '/pkg/arena.js';
+    const arenaModule: unknown = await import(arenaPath);
+    const arena = arenaModule as {default():Promise<void>;start_online(config:string):void};
     await arena.default();
     arena.start_online(JSON.stringify({ url: origin.replace('http:', 'ws:') + '/grip-fixture',
       action: 'create', lobby: 'grip-fixture', handle: 'fixture-observer', map: 'freight-yard', mode: 'ffa' }));
   }, origin);
-  await page.waitForFunction(() => window.__drawCalls > 100 && /Sidearm|Vityaz|AK-47|M4|Revolver|Sniper|RPG-7|Breach-12/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
+  await page.waitForFunction(() => window.__drawCalls > 100 && /Sidearm|Vityaz|AK-47|M4|Revolver|Sniper|RPG-7|Breach-12/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: 90000 });
   if (result.protocol !== 24) throw new Error(`Expected the v31/protocol24 build, got protocol${result.protocol}`);
   // The first-person frames precede the remote views, so the observer's
   // standing eye is initialized before its dead/non-viewmodel fixture state.
@@ -241,23 +301,24 @@ async function main() {
       await page.waitForFunction(previous => window.__drawCalls > previous + 100, before, { timeout: 30000 });
       if (view === 'first-person-ads' && !lastInput?.ads) throw new Error('Authored ADS intent did not reach the actual browser client');
       if (view !== 'first-person-ads' && lastInput?.ads) throw new Error('ADS intent leaked into a non-ADS fixture');
-      const file = path.join(output, `${weapon}-${names[weapon - 1].toLowerCase()}-${view}.png`);
+      const file = path.join(output, `${weapon}-${names[weapon - 1]!.toLowerCase()}-${view}.png`);
       const bytes = await page.locator('canvas').screenshot({ path: file });
-      const detail = await page.evaluate(() => ({ status: document.querySelector('#status').textContent, drawCalls: window.__drawCalls, gpu: window.__gpu,
+      const detail = await page.evaluate(() => ({ status: document.querySelector('#status')?.textContent ?? null, drawCalls: window.__drawCalls, gpu: window.__gpu,
         hud: window.__gripHud, stubbedApiCalls: window.__fixtureApiCalls }));
       const progress = reloadProgress[view];
+      const hud = hudForRead(detail.hud);
       if (view.startsWith('first-person-reload')) {
-        const expectedRemaining = shotgunReloadSeconds * (1 - progress);
-        if (detail.hud?.weapon !== 8 || detail.hud.reserve !== 24 || detail.hud.magazine !== 5
-          || Math.abs(detail.hud.reload_duration - shotgunReloadSeconds) > 0.0001
-          || detail.hud.reload_remaining > expectedRemaining + 0.001 || detail.hud.reload_remaining < expectedRemaining - 0.051) {
+        const expectedRemaining = shotgunReloadSeconds * (1 - progress!);
+        if (hud?.weapon !== 8 || hud.reserve !== 24 || hud.magazine !== 5
+          || Math.abs(hud.reload_duration - shotgunReloadSeconds) > 0.0001
+          || hud.reload_remaining > expectedRemaining + 0.001 || hud.reload_remaining < expectedRemaining - 0.051) {
           throw new Error(`Actual reload telemetry differs from frozen phase${progress}: ${JSON.stringify(detail.hud)}`);
         }
       }
-      const item = { weapon, name: names[weapon - 1], view, file, sha256: sha(bytes), state: fixture(),
+      const item = { weapon, name: names[weapon - 1]!, view, file, sha256: sha(bytes), state: fixture(),
         requestedReloadProgress: progress ?? null,
-        observedFirstPersonReloadProgress: detail.hud?.reload_duration > 0 && detail.hud?.reload_remaining > 0
-          ? 1 - detail.hud.reload_remaining / detail.hud.reload_duration : null,
+        observedFirstPersonReloadProgress: hud && hud.reload_duration > 0 && hud.reload_remaining > 0
+          ? 1 - hud.reload_remaining / hud.reload_duration : null,
         authoredAdsIntent: view === 'first-person-ads', lastClientInput: lastInput, ...detail };
       result.captures.push(item);
       console.log(JSON.stringify({ weapon, view, file, status: detail.status }));
@@ -286,7 +347,7 @@ main().catch(async error => {
 }).finally(async () => {
   clearInterval(stream);
   if (browser) await browser.close();
-  if (webServer) await new Promise(resolve => webServer.close(resolve));
+  if (webServer) await new Promise<void>(resolve => webServer!.close(() => resolve()));
   result.elapsedSeconds = (Date.now() - started) / 1000;
   fs.mkdirSync(output, { recursive: true });
   fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(result, null, 2));

@@ -14,6 +14,7 @@ import league_publish_landing = require('./publish-landing.cjs');
 const { patchHub, landingPath, landingFiles, proveLandingScope, parseArgs, main, ANCHOR, MARKER, HUB_LINK, HUB_MODULE_TAG } = league_publish_landing;
 import league_publish = require('./publish.cjs');
 const { hash } = league_publish;
+import league_prove_landing = require('./prove-landing.cjs');
 os.setPriority(0, os.constants.priority.PRIORITY_LOW);
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', '-C', cwd, ...args], {
   windowsHide: true, stdio: 'pipe', env: { ...process.env, GIT_ALLOW_PROTOCOL: 'file' },
@@ -195,7 +196,7 @@ test('V4 landing scope also freezes the newly published game version', t => {
 });
 
 test('V4 public landing proof refuses stale V3 Play destinations', () => {
-  const proof: unknown = require('./prove-landing.cjs');
+  const proof: unknown = league_prove_landing;
   assert(proof !== null && typeof proof === 'object' && 'verifyLinks' in proof && typeof proof.verifyLinks === 'function', 'landing proof exports verifyLinks');
   const { verifyLinks } = proof as typeof import('./prove-landing.cjs');
   const html = '<a href="./v4/">Play now</a><video id="trailer-video"><source src="./media/trailer.mp4"></video>';

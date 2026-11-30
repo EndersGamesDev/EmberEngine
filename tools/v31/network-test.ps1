@@ -24,7 +24,7 @@ try {
     }
     if (!$ready) { throw 'Owned QA server did not listen on127.0.0.1:7788 before timeout' }
     Push-Location $root
-    try { node tools/v31/network-shotgun.cjs ws://127.0.0.1:7788; $result = $LASTEXITCODE } finally { Pop-Location }
+    try { node target/web-generated/node-js/tools/v31/network-shotgun.cjs ws://127.0.0.1:7788; $result = $LASTEXITCODE } finally { Pop-Location }
 } finally {
     if ($null -ne $child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Write-Output ('Network gate wall time: ' + $watch.Elapsed.TotalSeconds + 's')

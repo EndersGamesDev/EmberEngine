@@ -1,14 +1,35 @@
 // Pure, fail-closed limits for this ONE Arena -> Killshot release.
 'use strict';
-const assert = require('node:assert/strict');
+import assert = require('node:assert/strict');
+import crypto = require('node:crypto');
+type ReleaseRecord = Pick<GameRelease, 'v' | 'path' | 'live'> & Partial<GameRelease>;
+type GameRecord = Pick<GameCatalog['games'][number], 'id'> & Partial<Pick<GameCatalog['games'][number], 'title'>> & { versions: ReleaseRecord[] };
+type CatalogRecord = { games: GameRecord[] };
 const ENTRY = 'games/arena/v31';
 const PREVIOUS = 'games/arena/v30';
 const VERSION = '31.0.0';
 const PROTO = 24;
 const allowed = Object.freeze(['index.html', 'games.json', 'version.json', 'server.json',
-  `${ENTRY}/index.html`, `${ENTRY}/settings.js`, `${ENTRY}/pkg/arena.js`, `${ENTRY}/pkg/arena_bg.wasm`]);
+  `${ENTRY}/index.html`, `${ENTRY}/main.js`, `${ENTRY}/settings.js`, `${ENTRY}/rumble.js`,
+  `${ENTRY}/pkg/arena.js`, `${ENTRY}/pkg/arena_bg.wasm`]);
 
-function replaceLauncherFragment(value, from, to, label) {
+// The historical v31 Pages publication shipped an inline page, settings.js,
+// and its wasm package. It did not ship main.js or rumble.js.
+function historicalFiles(report: { settingsSha256: string; wasmSha256: string }, released: (file: string) => Buffer) {
+  const html = String(released(`${ENTRY}/index.html`));
+  const settings = released(`${ENTRY}/settings.js`);
+  const engine = released(`${ENTRY}/pkg/arena.js`);
+  const wasm = released(`${ENTRY}/pkg/arena_bg.wasm`);
+  const sha = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
+  assert.equal(sha(settings), report.settingsSha256, 'Released settings differ from tested publication');
+  assert.equal(sha(wasm), report.wasmSha256, 'Released WASM differs from tested publication');
+  assert.equal(html.split(`./settings.js?v=${sha(settings).slice(0, 12)}`).length, 2, 'v31 page/settings cache token');
+  assert(/Killshot/i.test(html) && /killshot-hud/.test(html) && /killshot-reload/.test(html)
+    && /Breach-12/.test(html), 'Killshot HUD/reload/shotgun shell missing');
+  return { html, settings, engine, wasm };
+}
+
+function replaceLauncherFragment(value: string, from: string, to: string, label: string) {
   const replacements = value.split(to).length - 1;
   if (replacements > 0) {
     assert.equal(replacements, 1, `${label}: duplicate new launcher fragments`);
@@ -19,7 +40,7 @@ function replaceLauncherFragment(value, from, to, label) {
   return value.replace(from, to);
 }
 
-function launcher(previous) {
+function launcher(previous: string) {
   const from = `let arenaLivePath = '${PREVIOUS}/';`;
   const to = `let arenaLivePath = '${ENTRY}/';`;
   assert.equal(previous.split(from).length, 2, 'Expected exactly one v30 launcher fallback; review concurrent launcher changes');
@@ -43,33 +64,34 @@ function launcher(previous) {
   return next;
 }
 
-function oneArena(catalog, label) {
+function oneArena(catalog: CatalogRecord, label: string): GameRecord {
   assert(catalog && Array.isArray(catalog.games), `${label}: games array required`);
   const games = catalog.games.filter(game => game.id === 'arena');
   assert.equal(games.length, 1, `${label}: exactly one Arena identity required`);
-  assert(Array.isArray(games[0].versions), `${label}: version array required`);
-  return games[0];
+  assert(Array.isArray(games[0]!.versions), `${label}: version array required`);
+  return games[0]!;
 }
 
-function assertLive(book, value) {
+function assertLive(book: Pick<HostBook, 'proto'>, value: CatalogRecord): ReleaseRecord {
   assert.equal(book?.proto, PROTO, 'Public address book must use the current release protocol');
   const arena = oneArena(value, 'public');
   assert.equal(arena.title, 'Killshot', 'Public game title differs');
   const live = arena.versions.filter(version => version.live);
   assert.equal(live.length, 1, 'Public Arena must have exactly one live version');
-  assert.equal(live[0].v, ENTRY.split('/').at(-1), 'Public live version differs');
-  assert.equal(live[0].version, VERSION, 'Public live release version differs');
-  assert.equal(live[0].path, `${ENTRY}/`, 'Public live path differs');
-  assert.equal(live[0].proto, PROTO, 'Public live client protocol differs');
-  return live[0];
+  assert.equal(live[0]!.v, ENTRY.split('/').at(-1), 'Public live version differs');
+  assert.equal(live[0]!.version, VERSION, 'Public live release version differs');
+  assert.equal(live[0]!.path, `${ENTRY}/`, 'Public live path differs');
+  assert.equal(live[0]!.proto, PROTO, 'Public live client protocol differs');
+  return live[0]!;
 }
 
-function catalogVersions(previousGame, sourceGame, label) {
-  assert(sourceGame, `${label}: source game required`);
+function catalogVersions(previousGame: GameRecord, sourceGame: GameRecord | undefined, label: string): Array<ReleaseRecord & { version: string }> {
+  assert(sourceGame !== undefined, `${label}: source game required`);
   return previousGame.versions.map(oldRelease => {
     const matches = sourceGame.versions.filter(release => release.v === oldRelease.v && release.path === oldRelease.path);
     assert.equal(matches.length, 1, `${label} ${oldRelease.v}: source release required`);
-    const version = matches[0].version;
+    const version = matches[0]!.version;
+    assert(typeof version === 'string', `${label} ${oldRelease.v}: release version required`);
     assert.match(version, /^[0-9]+\.[0-9]+\.[0-9]+$/, `${label} ${oldRelease.v}: three-grade version required`);
     if (oldRelease.version !== undefined) {
       assert.equal(version, oldRelease.version, `${label} ${oldRelease.v}: published release version changed`);
@@ -78,7 +100,7 @@ function catalogVersions(previousGame, sourceGame, label) {
   });
 }
 
-function catalog(previous, source) {
+function catalog<T extends CatalogRecord>(previous: T, source: CatalogRecord): T {
   const oldArena = oneArena(previous, 'published');
   const newArena = oneArena(source, 'source');
   assert.equal(source.games.length, previous.games.length, 'Source and published game identities differ');
@@ -87,16 +109,16 @@ function catalog(previous, source) {
   for (const game of previous.games) assert(sourceGames.has(game.id), `Source is missing ${game.id}`);
   const before = oldArena.versions.filter(version => version.live);
   assert.equal(before.length, 1, 'Published Arena must have one live version');
-  assert.equal(before[0].path, `${PREVIOUS}/`, 'Expected v30 currently live');
-  if (before[0].version !== undefined) assert.equal(before[0].version, '30.0.0', 'Expected three-grade v30 release version');
-  assert.equal(before[0].proto, 23, 'Expected v30 protocol23');
+  assert.equal(before[0]!.path, `${PREVIOUS}/`, 'Expected v30 currently live');
+  if (before[0]!.version !== undefined) assert.equal(before[0]!.version, '30.0.0', 'Expected three-grade v30 release version');
+  assert.equal(before[0]!.proto, 23, 'Expected v30 protocol23');
   assert.equal(newArena.title, 'Killshot', 'New display name must be Killshot; internal game identity stays arena');
   const after = newArena.versions.filter(version => version.live);
   assert.equal(after.length, 1, 'Source Arena must have one live version');
-  assert.equal(after[0].v, 'v31');
-  assert.equal(after[0].version, VERSION);
-  assert.equal(after[0].path, `${ENTRY}/`);
-  assert.equal(after[0].proto, PROTO);
+  assert.equal(after[0]!.v, 'v31');
+  assert.equal(after[0]!.version, VERSION);
+  assert.equal(after[0]!.path, `${ENTRY}/`);
+  assert.equal(after[0]!.proto, PROTO);
   assert(!oldArena.versions.some(version => version.path === `${ENTRY}/`), 'v31 already exists; never overwrite an archived release');
   assert.equal(newArena.versions.filter(version => version.path === `${ENTRY}/`).length, 1, 'Duplicate v31 entry');
   const versionedArena = catalogVersions(oldArena, newArena, 'Arena');
@@ -111,7 +133,7 @@ function catalog(previous, source) {
     return { ...game, versions: catalogVersions(game, sourceGames.get(game.id), game.id) };
   });
   const next = { ...previous, games };
-  return next;
+  return next as T;
 }
 
-module.exports = { ENTRY, PREVIOUS, VERSION, PROTO, allowed, launcher, catalog, assertLive };
+export = { ENTRY, PREVIOUS, VERSION, PROTO, allowed, launcher, catalog, assertLive, historicalFiles };

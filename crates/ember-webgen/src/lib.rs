@@ -76,6 +76,26 @@ const END_GAME_QUALITY_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/quality.test.mts.j2");
 const END_GAME_MAIN_BOOT_TEST_TEMPLATE: &str =
     include_str!("../../../tools/end-game/main-boot.test.mts.j2");
+const V31_SHOTGUN_EVENTS_TEMPLATE: &str = include_str!("../../../tools/v31/shotgun-events.cts.j2");
+const V31_SHOTGUN_EVENTS_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v31/shotgun-events.test.cts.j2");
+const V31_NETWORK_SHOTGUN_TEMPLATE: &str =
+    include_str!("../../../tools/v31/network-shotgun.cts.j2");
+const END_GAME_V10_ASSET_VOICE_TEMPLATE: &str =
+    include_str!("../../../assets/end-game/v10/voice-lines.ts.j2");
+const V31_RELEASE_BOOK_TEMPLATE: &str = include_str!("../../../tools/v31/release-book.cts.j2");
+const V31_RELEASE_BOOK_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v31/release-book.test.cts.j2");
+const V31_RELEASE_SCOPE_TEMPLATE: &str = include_str!("../../../tools/v31/release-scope.cts.j2");
+const V31_RELEASE_SCOPE_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v31/release-scope.test.cts.j2");
+const V31_PUBLISH_ARENA_TEMPLATE: &str = include_str!("../../../tools/v31/publish-arena.cts.j2");
+const V31_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v31/public-release.cts.j2");
+const V31_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v31/settings.test.cts.j2");
+const V31_BUILD_SHOTGUN_TEMPLATE: &str = include_str!("../../../tools/v31/build_shotgun.cts.j2");
+const V31_BROWSER_GRIPS_TEMPLATE: &str = include_str!("../../../tools/v31/browser-grips.cts.j2");
+const V31_BROWSER_KILLSHOT_TEMPLATE: &str =
+    include_str!("../../../tools/v31/browser-killshot.cts.j2");
 const V30_BROWSER_KILLSHOT_TEMPLATE: &str =
     include_str!("../../../tools/v30/browser-killshot.cts.j2");
 const V30_BROWSER_SUPPLIES_TEMPLATE: &str =
@@ -202,7 +222,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 112] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 126] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1418,6 +1438,173 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 112] = [
         output_path: "node-ts/tools/v24/browser-ads.test.mts",
         source: V24_ADS_TEST_TEMPLATE,
         imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v31-shotgun-events",
+        source_path: "tools/v31/shotgun-events.cts.j2",
+        output_path: "node-ts/tools/v31/shotgun-events.cts",
+        source: V31_SHOTGUN_EVENTS_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-shotgun-events-test",
+        source_path: "tools/v31/shotgun-events.test.cts.j2",
+        output_path: "node-ts/tools/v31/shotgun-events.test.cts",
+        source: V31_SHOTGUN_EVENTS_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-network-shotgun",
+        source_path: "tools/v31/network-shotgun.cts.j2",
+        output_path: "node-ts/tools/v31/network-shotgun.cts",
+        source: V31_NETWORK_SHOTGUN_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../../ts/arena-core.js",
+            names: &["C2SInput", "PStateOutput", "S2COutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "end-game-v10-asset-voice-lines",
+        source_path: "assets/end-game/v10/voice-lines.ts.j2",
+        output_path: "ts/assets/end-game/v10/voice-lines.ts",
+        source: END_GAME_V10_ASSET_VOICE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v31-release-book",
+        source_path: "tools/v31/release-book.cts.j2",
+        output_path: "node-ts/tools/v31/release-book.cts",
+        source: V31_RELEASE_BOOK_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook", "HostEntry", "Mirror"],
+            },
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["S2CInput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v31-release-book-test",
+        source_path: "tools/v31/release-book.test.cts.j2",
+        output_path: "node-ts/tools/v31/release-book.test.cts",
+        source: V31_RELEASE_BOOK_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBook", "HostEntry", "Mirror"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-release-scope",
+        source_path: "tools/v31/release-scope.cts.j2",
+        output_path: "node-ts/tools/v31/release-scope.cts",
+        source: V31_RELEASE_SCOPE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "GameRelease", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-release-scope-test",
+        source_path: "tools/v31/release-scope.test.cts.j2",
+        output_path: "node-ts/tools/v31/release-scope.test.cts",
+        source: V31_RELEASE_SCOPE_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "GameRelease", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-publish-arena",
+        source_path: "tools/v31/publish-arena.cts.j2",
+        output_path: "node-ts/tools/v31/publish-arena.cts",
+        source: V31_PUBLISH_ARENA_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-public-release",
+        source_path: "tools/v31/public-release.cts.j2",
+        output_path: "node-ts/tools/v31/public-release.cts",
+        source: V31_PUBLIC_RELEASE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["GameCatalog", "HostBook"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-settings-test",
+        source_path: "tools/v31/settings.test.cts.j2",
+        output_path: "node-ts/tools/v31/settings.test.cts",
+        source: V31_SETTINGS_TEST_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../../ts/arena.js",
+            names: &["SnapshotOutput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v31-build-shotgun",
+        source_path: "tools/v31/build_shotgun.cts.j2",
+        output_path: "node-ts/tools/v31/build_shotgun.cts",
+        source: V31_BUILD_SHOTGUN_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v31-browser-grips",
+        source_path: "tools/v31/browser-grips.cts.j2",
+        output_path: "node-ts/tools/v31/browser-grips.cts",
+        source: V31_BROWSER_GRIPS_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "PStateOutput", "S2COutput"],
+            },
+            BoundaryImport {
+                module: "arena",
+                specifier: "../../../ts/arena.js",
+                names: &["SnapshotOutput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v31-browser-killshot",
+        source_path: "tools/v31/browser-killshot.cts.j2",
+        output_path: "node-ts/tools/v31/browser-killshot.cts",
+        source: V31_BROWSER_KILLSHOT_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "PStateOutput", "S2COutput"],
+            },
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook"],
+            },
+        ],
     },
 ];
 

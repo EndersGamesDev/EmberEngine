@@ -1,0 +1,102 @@
+// Release-only discovery reuses the actual browser's bound-mirror merge rule.
+// Never copy a mirror entry into hosts[]: that would mask future mirror updates.
+'use strict';
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import path = require('node:path');
+import url = require('node:url');
+import childProcess = require('node:child_process');
+const { existsSync } = fs;
+const { pathToFileURL } = url;
+const { execFileSync } = childProcess;
+type Welcome = Pick<Extract<S2CInput, { t: 'welcome' }>, 'proto' | 'host' | 'version' | 'commit'>;
+type ProbeResult = { ok: boolean; welcome?: Welcome | null };
+type ReadyHost = { host: HostEntry & { ws: string }; welcome: Welcome };
+type BoundMirror = { name: string; entry: HostEntry };
+type HostsRuntime = {
+  mergeBook(book: HostBook, mirrors: BoundMirror[]): HostEntry[];
+  probeHost(url: string, options: { proto: number; timeoutMs: number; handle: string }): Promise<ProbeResult>;
+};
+type Options = {
+  fetchEntry?: (url: string) => Promise<unknown>;
+  probe?: (url: string) => Promise<ProbeResult>;
+  resolveCommit?: (value: string) => string;
+};
+const namePattern = /^[a-z0-9-]{3,32}$/;
+const maxBytes = 512 * 1024;
+const hostsModulePath = path.resolve(__dirname, '../../../js/hosts.js');
+
+async function fetchEntry(url: string): Promise<unknown> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000), cache: 'no-store' });
+  assert(response.ok, `Mirror HTTP ${response.status}`);
+  assert(Number(response.headers.get('content-length') || 0) <= maxBytes, 'Mirror too large');
+  const body = response.body;
+  assert(body, 'Mirror body missing');
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      assert(size <= maxBytes, 'Mirror exceeded byte limit');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+const resolveCommit = (value: string) => String(execFileSync('git', ['rev-parse', '--verify', `${value}^{commit}`],
+  { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })).trim();
+
+async function readyHost(book: HostBook, expected: { version: string; fullCommit: string }, options: Options = {}): Promise<ReadyHost> {
+  if (!existsSync(hostsModulePath)) {
+    throw new Error(`Missing emitted hosts module at ${hostsModulePath}; run the ember-webgen generator and npx --no-install tsc -p tsconfig.web.json`);
+  }
+  const imported: unknown = await import(pathToFileURL(hostsModulePath).href);
+  assert(imported && typeof imported === 'object' && 'mergeBook' in imported && 'probeHost' in imported,
+    'Emitted hosts module has no release discovery exports');
+  const { mergeBook, probeHost } = imported as HostsRuntime;
+  const read = options.fetchEntry || fetchEntry;
+  const probe = options.probe || (url => probeHost(url, { proto: 0, timeoutMs: 12000, handle: 'v31-release-readonly' }));
+  const resolve = options.resolveCommit || resolveCommit;
+  const refs: Mirror[] = (Array.isArray(book.mirrors) ? book.mirrors : []).slice(0, 32)
+    .filter(ref => ref && namePattern.test(ref.name) && typeof ref.url === 'string' && /^https:\/\//.test(ref.url));
+  const mirrors: Array<BoundMirror | null> = await Promise.all(refs.map(async ref => {
+    try {
+      const url = new URL(ref.url); url.searchParams.set('ts', String(Date.now()));
+      const entry = await read(url.href);
+      // A bound mirror can serve one named row, never a whole book.
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+          ('hosts' in entry && Array.isArray(entry.hosts)) || !('name' in entry) || entry.name !== ref.name) return null;
+      return { name: ref.name, entry: entry as HostEntry };
+    } catch { return null; }
+  }));
+  const candidates = mergeBook(book, mirrors.filter((value): value is BoundMirror => value !== null))
+    .filter((host): host is HostEntry & { ws: string } => namePattern.test(host.name) && typeof host.ws === 'string' && /^wss:\/\//.test(host.ws));
+  const results = await Promise.all(candidates.map(async host => {
+    try {
+      // A live Welcome outranks potentially stale published protocol metadata.
+      const result = await probe(host.ws);
+      const welcome = result.welcome;
+      assert(result.ok && welcome && welcome.proto === 24, 'Host does not serve protocol24');
+      assert.equal(welcome.host, host.name, 'Welcome is not the bound host');
+      assert.equal(welcome.version, expected.version, 'Host build version differs');
+      assert(typeof welcome.commit === 'string' && /^[a-f0-9]{7,40}$/.test(welcome.commit), 'Invalid server commit');
+      assert.equal(resolve(welcome.commit), expected.fullCommit, 'Host source commit differs or is ambiguous');
+      return { host, welcome };
+    } catch { return null; }
+  }));
+  const selected = results.find((result): result is ReadyHost => result !== null);
+  assert(selected !== undefined, 'No reachable protocol24 host built from the exact release revision; publish/verify the approved server first');
+  return selected;
+}
+
+function arenaBook<T extends HostBook>(book: T, selected: { host: { ws: string } }, cacheVersion = String(Math.floor(Date.now() / 1000))): T {
+  const next = { ...book, ws: selected.host.ws, proto: 24, v: cacheVersion };
+  // In particular hosts[] and mirrors[] remain untouched. The host's own
+  // publisher retains ownership, including its independently running games.
+  assert.deepEqual(Object.fromEntries(Object.entries(next).filter(([key]) => !['ws', 'proto', 'v'].includes(key))),
+    Object.fromEntries(Object.entries(book).filter(([key]) => !['ws', 'proto', 'v'].includes(key))));
+  return next as T;
+}
+export = { readyHost, arenaBook };

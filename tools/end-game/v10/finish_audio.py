@@ -36,6 +36,6 @@ def main():
  assert ambient['boundary_jump']<.01
  manifest=dict(schema_version=1,files=rows,ambience=ambient,total_bytes=sum(r['bytes'] for r in rows)+ambient['bytes'],provenance=source,processing=dict(boss_pitch_rate=.95,boss_saturation_drive=2.3,inscription_breath_mix=.24,voice_peak_dbfs=-3,clue_peak_dbfs=-5),verification='Decoded PCM waveform, finite samples, durations, hashes and clipping checked. No listening, browser playback or physical-device check.',wall_seconds=round(time.perf_counter()-start,3))
  (OUT/'voice-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8',newline='\n')
- lines={r['id']:{k:r[k] for k in ['file','text','duration','speaker']} for r in rows};(OUT/'voice-lines.js').write_text('// Generated V10 audio contract; durations measured from PCM WAV.\nexport const CASTLE_LINES = '+json.dumps(lines,indent=2)+';\n',encoding='utf-8',newline='\n')
+ lines={r['id']:{k:r[k] for k in ['file','text','duration','speaker']} for r in rows};(OUT/'voice-lines.ts.j2').write_text('// Generated V10 audio contract; durations measured from PCM WAV.\nimport type { VoiceLines } from \'../../../games/end-game/v12/dialogue.js\';\nexport const CASTLE_LINES: VoiceLines = '+json.dumps(lines,indent=2)+';\n',encoding='utf-8',newline='\n')
  print(json.dumps({k:manifest[k] for k in ['files','ambience','total_bytes','wall_seconds']},indent=2))
 if __name__=='__main__':main()

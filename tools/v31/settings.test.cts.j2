@@ -1,5 +1,5 @@
-/* Emitted settings/startup regression checks; no browser, DOM input or GPU.
- * Run after the TypeScript gate: node --experimental-vm-modules tools/v31/settings.test.cjs
+/* Pure settings/startup regression checks; no browser, DOM input or GPU.
+ * Run after render and compile: node --experimental-vm-modules target/web-generated/node-js/tools/v31/settings.test.cjs
  * The doubles deliberately keep one stateful handler sequence, explicit
  * Promise turns, a controllable monotonic clock with manual timers, and stopped
  * events on one target. PointerEvent
@@ -10,31 +10,49 @@
  */
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
+import fs = require('node:fs');
+import path = require('node:path');
+import url = require('node:url');
+const { pathToFileURL } = url;
+import vm = require('node:vm');
+import assert = require('node:assert/strict');
+// web/games/arena/v31/settings.ts.j2 writes config through the loose JSON path
+// in crates/arena/src/settings.rs::apply_browser_config and receives the
+// Rust-owned crates/arena-bridge/src/hud.rs::Snapshot through normalizeHud.
+type Config = { sensitivity: number; bindings: Record<string, string[]>; version?: number };
+type Hud = SnapshotOutput & { reload_progress: number };
+type SettingsApi = {
+  ACTIONS: Array<{ id: string }>;
+  WEAPONS: Array<{ name: string }>;
+  STORAGE_KEY: string; LEGACY_STORAGE_KEY: string;
+  defaults(): Config;
+  validateConfig(value: unknown): Config;
+  allowedCode(code: string): boolean;
+  rebind(config: Config, action: string, code: string): Config;
+  migrateLegacy(value: unknown): { adjusted: boolean; config: Config };
+  normalizeHud(value: unknown): Hud | null;
+  createHudRenderer(document: unknown, bindings?: () => Record<string, string[]>): (value: unknown) => boolean;
+};
 const started = performance.now();
-const pageRoot = path.resolve(__dirname, '../../web/games/arena/v31');
+const pageRoot = path.resolve(__dirname, '../../../../../web/games/arena/v31');
 const html = fs.readFileSync(path.join(pageRoot, 'index.html'), 'utf8');
-const emittedRoot = path.resolve(__dirname, '../../target/web-generated/js/games/arena/v31');
+const emittedRoot = path.resolve(__dirname, '../../../js/games/arena/v31');
 const mainCode = fs.readFileSync(path.join(emittedRoot, 'main.js'), 'utf8');
-const previousSettings = require(path.resolve(pageRoot, '../v30/settings.js'));
+const previousSettings = require(path.resolve(pageRoot, '../v30/settings.js')) as SettingsApi;
 if (!vm.SourceTextModule) {
-  throw new Error('Run with node --experimental-vm-modules tools/v31/settings.test.cjs');
+  throw new Error('Run with node --experimental-vm-modules target/web-generated/node-js/tools/v31/settings.test.cjs');
 }
 
-async function run() {
+async function run(): Promise<void> {
 const generated = await import(pathToFileURL(path.join(emittedRoot, 'settings.js')).href);
-const settings = { ...generated.settings, ...generated.hud };
+const settings = { ...generated.settings, ...generated.hud } as SettingsApi;
 let checks = 0;
-const check = fn => { fn(); checks++; };
+const check = (fn: () => void) => { fn(); checks++; };
 const base = settings.defaults();
 check(() => assert.equal(settings.ACTIONS.length, 22));
 check(() => assert.deepEqual(settings.validateConfig(base), base));
-check(() => assert.deepEqual(base.bindings.sprint, ['ShiftLeft', 'ShiftRight']));
-check(() => assert.deepEqual(base.bindings.melee, ['KeyE']));
+check(() => assert.deepEqual(base.bindings['sprint'], ['ShiftLeft', 'ShiftRight']));
+check(() => assert.deepEqual(base.bindings['melee'], ['KeyE']));
 for (const key of ['KeyZ', 'Digit0', 'Space', 'Tab', 'ShiftRight', 'ArrowUp', 'Mouse0', 'Mouse1', 'Mouse2']) {
   check(() => assert(settings.allowedCode(key)));
 }
@@ -54,7 +72,7 @@ for (const action of settings.ACTIONS) {
 check(() => assert.throws(() => settings.rebind(base, 'fire', 'KeyW'), /already used/));
 check(() => assert.throws(() => settings.rebind(base, 'unknown', 'KeyZ'), /Unknown/));
 check(() => assert.throws(() => settings.rebind(base, 'fire', 'Escape'), /reserved/));
-check(() => assert.deepEqual(settings.rebind(base, 'fire', 'Mouse1').bindings.fire, ['Mouse1']));
+check(() => assert.deepEqual(settings.rebind(base, 'fire', 'Mouse1').bindings['fire'], ['Mouse1']));
 for (const codes of [[], ['KeyZ', 'KeyZ'], ['KeyZ', 'KeyX', 'KeyV'], ['Escape']]) {
   check(() => assert.throws(() => settings.validateConfig({ ...base, bindings: { ...base.bindings, fire: codes } })));
 }
@@ -78,14 +96,14 @@ check(() => {
 });
 check(() => {
   const original = JSON.parse(JSON.stringify(legacy));
-  original.bindings.fire = ['Digit1']; original.bindings.ads = ['Digit0'];
+  original.bindings['fire'] = ['Digit1']; original.bindings['ads'] = ['Digit0'];
   const before = JSON.stringify(original);
   const migrated = settings.migrateLegacy(original);
   assert.equal(migrated.adjusted, true);
-  assert.deepEqual(migrated.config.bindings.fire, ['Digit1']);
-  assert.deepEqual(migrated.config.bindings.ads, ['Digit0']);
-  assert.deepEqual(migrated.config.bindings.slot2, ['Digit2']);
-  assert.notEqual(migrated.config.bindings.slot1[0], 'Digit1');
+  assert.deepEqual(migrated.config.bindings['fire'], ['Digit1']);
+  assert.deepEqual(migrated.config.bindings['ads'], ['Digit0']);
+  assert.deepEqual(migrated.config.bindings['slot2'], ['Digit2']);
+  assert.notEqual(migrated.config.bindings['slot1']![0], 'Digit1');
   assert.equal(JSON.stringify(original), before, 'legacy data is never mutated');
   assert.deepEqual(settings.validateConfig(migrated.config), migrated.config);
 });
@@ -94,87 +112,92 @@ for (const invalid of [null, {}, { ...legacy, version: 2 }, { ...legacy, sensiti
 }
 
 // HUD math is pure and authority driven, including malformed telemetry.
-const snapshot = {
+const snapshot: SnapshotOutput = {
   visible: true, alive: true, hp: 5, max_hp: 5, weapon: 3,
   magazine: 17, reserve: 60, reload_remaining: 1.2, reload_duration: 2.4,
   slots: [1, 2, 3, 4, 5, 6, 7, 8, 0], selected_slot: 3,
 };
-check(() => assert.equal(settings.normalizeHud(snapshot).reload_progress, 50));
+check(() => assert.equal(settings.normalizeHud(snapshot)!.reload_progress, 50));
 check(() => assert.deepEqual(settings.normalizeHud(JSON.stringify(snapshot)), settings.normalizeHud(snapshot)));
 for (const invalid of ['{', null, [], 1, undefined]) check(() => assert.equal(settings.normalizeHud(invalid), null));
 check(() => {
   const sanitized = settings.normalizeHud({ ...snapshot, hp: 99, magazine: -5, reserve: Infinity, reload_remaining: NaN, selected_slot: 9 });
-  assert.equal(sanitized.hp, 5); assert.equal(sanitized.magazine, 0); assert.equal(sanitized.reserve, 0);
-  assert.equal(sanitized.reload_remaining, 0); assert.equal(sanitized.selected_slot, 0);
+  assert.equal(sanitized!.hp, 5); assert.equal(sanitized!.magazine, 0); assert.equal(sanitized!.reserve, 0);
+  assert.equal(sanitized!.reload_remaining, 0); assert.equal(sanitized!.selected_slot, 0);
 });
 check(() => {
   const dead = settings.normalizeHud({ ...snapshot, alive: false });
-  assert.equal(dead.hp, 0); assert.equal(dead.reload_remaining, 0);
+  assert.equal(dead!.hp, 0); assert.equal(dead!.reload_remaining, 0);
 });
-check(() => assert.equal(settings.normalizeHud({ ...snapshot, reserve: null }).reserve, null));
-check(() => assert.equal(settings.normalizeHud({ ...snapshot, reload_duration: 0 }).reload_remaining, 0));
-check(() => assert.equal(settings.normalizeHud({ ...snapshot, reload_remaining: 900 }).reload_progress, 0));
+check(() => assert.equal(settings.normalizeHud({ ...snapshot, reserve: null })!.reserve, null));
+check(() => assert.equal(settings.normalizeHud({ ...snapshot, reload_duration: 0 })!.reload_remaining, 0));
+check(() => assert.equal(settings.normalizeHud({ ...snapshot, reload_remaining: 900 })!.reload_progress, 0));
 check(() => assert.deepEqual(settings.WEAPONS.map(weapon => weapon.name), ['Empty', 'Sidearm', 'Vityaz', 'AK-47', 'M4', 'Revolver', 'Sniper', 'RPG-7', 'Breach-12']));
 check(() => {
   const shotgun = settings.normalizeHud({ ...snapshot, weapon: 8, magazine: 5, reserve: 24, selected_slot: 8, reload_remaining: 1.4, reload_duration: 2.8 });
-  assert.equal(shotgun.weapon, 8); assert.equal(shotgun.selected_slot, 8);
-  assert.equal(shotgun.magazine, 5); assert.equal(shotgun.reserve, 24); assert.equal(shotgun.reload_progress, 50);
-  assert.equal(settings.normalizeHud({ ...snapshot, weapon: 9, slots: [1, 0, 0, 0, 0, 0, 0, 8, 9], selected_slot: 9 }).selected_slot, 0);
+  assert.equal(shotgun!.weapon, 8); assert.equal(shotgun!.selected_slot, 8);
+  assert.equal(shotgun!.magazine, 5); assert.equal(shotgun!.reserve, 24); assert.equal(shotgun!.reload_progress, 50);
+  assert.equal(settings.normalizeHud({ ...snapshot, weapon: 9, slots: [1, 0, 0, 0, 0, 0, 0, 8, 9], selected_slot: 9 })!.selected_slot, 0);
 });
 
 // Execute the actual DOM renderer against a small DOM stand-in. This does not
 // claim browser layout, input, GPU or real fullscreen verification.
 class Element {
-  constructor() { this.textContent = ''; this.hidden = false; this.attrs = new Map(); this.style = {}; this.children = []; }
-  append(...children) { this.children.push(...children); }
-  getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
-  setAttribute(name, value) { this.attrs.set(name, String(value)); }
+  textContent = '';
+  hidden = false;
+  attrs = new Map<string, string>();
+  style: Record<string, string> = {};
+  children: Element[] = [];
+  append(...children: Element[]) { this.children.push(...children); }
+  getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+  setAttribute(name: string, value: unknown) { this.attrs.set(name, String(value)); }
 }
 const ids = ['killshot-hud', 'killshot-slots', 'killshot-reload', ...['life', 'life-max', 'life-state', 'weapon', 'ammo', 'reserve', 'reload-time', 'reload-ring'].map(name => `ks-${name}`)];
-const nodes = new Map(ids.map(id => [id, new Element()]));
-const fakeDocument = { getElementById: id => nodes.get(id), createElement: () => new Element() };
+const nodes = new Map<string, Element>(ids.map(id => [id, new Element()]));
+const node = (id: string): Element => { const value = nodes.get(id); assert(value); return value; };
+const fakeDocument = { getElementById: (id: string) => nodes.get(id), createElement: () => new Element() };
 const renderHud = settings.createHudRenderer(fakeDocument, () => ({ slot3: ['KeyZ'] }));
-check(() => assert.equal(nodes.get('killshot-slots').children.length, 9));
+check(() => assert.equal(node('killshot-slots').children.length, 9));
 check(() => {
   assert.equal(renderHud(snapshot), true);
-  assert.equal(nodes.get('killshot-hud').hidden, false);
-  assert.equal(nodes.get('ks-ammo').textContent, '17');
-  assert.equal(nodes.get('ks-reserve').textContent, '60');
-  assert.equal(nodes.get('ks-life').textContent, '5');
-  assert.equal(nodes.get('ks-reload-time').textContent, '1.2');
-  assert.equal(nodes.get('ks-reload-ring').style.strokeDashoffset, '50');
-  assert.equal(nodes.get('killshot-reload').getAttribute('aria-valuenow'), '50');
-  const third = nodes.get('killshot-slots').children[2];
-  assert.equal(third.children[0].textContent, 'Z');
+  assert.equal(node('killshot-hud').hidden, false);
+  assert.equal(node('ks-ammo').textContent, '17');
+  assert.equal(node('ks-reserve').textContent, '60');
+  assert.equal(node('ks-life').textContent, '5');
+  assert.equal(node('ks-reload-time').textContent, '1.2');
+  assert.equal(node('ks-reload-ring').style['strokeDashoffset'], '50');
+  assert.equal(node('killshot-reload').getAttribute('aria-valuenow'), '50');
+  const third = node('killshot-slots').children[2]!;
+  assert.equal(third.children[0]!.textContent, 'Z');
   assert.equal(third.getAttribute('data-selected'), 'true');
-  assert.equal(third.children[1].textContent, 'AK-47');
+  assert.equal(third.children[1]!.textContent, 'AK-47');
 });
 for (let weapon = 1; weapon <= 8; weapon++) {
   check(() => {
     renderHud({ ...snapshot, weapon, selected_slot: weapon, reload_remaining: 0 });
-    assert.equal(nodes.get('ks-weapon').textContent, settings.WEAPONS[weapon].name.toUpperCase());
-    assert.equal(nodes.get('killshot-reload').hidden, true);
+    assert.equal(node('ks-weapon').textContent, settings.WEAPONS[weapon]!.name.toUpperCase());
+    assert.equal(node('killshot-reload').hidden, true);
   });
 }
 check(() => {
   renderHud({ ...snapshot, hp: 1, magazine: 0, reserve: null });
-  assert.equal(nodes.get('killshot-hud').getAttribute('data-low-life'), 'true');
-  assert.equal(nodes.get('killshot-hud').getAttribute('data-empty'), 'true');
-  assert.equal(nodes.get('ks-reserve').textContent, '∞');
+  assert.equal(node('killshot-hud').getAttribute('data-low-life'), 'true');
+  assert.equal(node('killshot-hud').getAttribute('data-empty'), 'true');
+  assert.equal(node('ks-reserve').textContent, '∞');
 });
 check(() => {
   renderHud({ ...snapshot, alive: false });
-  assert.equal(nodes.get('killshot-reload').hidden, true);
-  assert.equal(nodes.get('ks-life-state').textContent, 'RESPAWNING');
+  assert.equal(node('killshot-reload').hidden, true);
+  assert.equal(node('ks-life-state').textContent, 'RESPAWNING');
 });
-check(() => { renderHud({ ...snapshot, visible: false }); assert.equal(nodes.get('killshot-hud').hidden, true); });
-check(() => { assert.equal(renderHud('{'), false); assert.equal(nodes.get('killshot-hud').hidden, true); });
+check(() => { renderHud({ ...snapshot, visible: false }); assert.equal(node('killshot-hud').hidden, true); });
+check(() => { assert.equal(renderHud('{'), false); assert.equal(node('killshot-hud').hidden, true); });
 check(() => assert.equal(settings.createHudRenderer({ getElementById: () => null })(snapshot), false));
 
 // Parse the real page without executing imports, creating a DOM, or starting WASM.
 for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
-  if (!/\bsrc=/.test(match[1])) {
-    check(() => /type="module"/.test(match[1]) ? new vm.SourceTextModule(match[2]) : new vm.Script(match[2]));
+  if (!/\bsrc=/.test(match[1]!)) {
+    check(() => /type="module"/.test(match[1]!) ? new vm.SourceTextModule(match[2]!) : new vm.Script(match[2]!));
   }
 }
 check(() => {
@@ -201,7 +224,7 @@ check(() => assert(!/<option value="9">/.test(html)));
 
 // Execute the actual page's storage/account functions, not an implementation
 // copied into the fixture. The DOM rendering and network phases are excluded.
-function sourceBetween(start, end) {
+function sourceBetween(start: string, end: string) {
   const first = mainCode.indexOf(start);
   const last = mainCode.indexOf(end, first + start.length);
   assert(first >= 0 && last > first, `page fixture boundaries missing: ${start}`);
@@ -210,8 +233,13 @@ function sourceBetween(start, end) {
 const accountCode = sourceBetween('const isRecord', 'const lobbyFrom')
   + sourceBetween('const ACCT_KEY', 'function renderAccount')
   + '\nglobalThis.test = { getAccount, readStorage, writeStorage };';
-function fresh(storage, getterThrows = false) {
-  const context = { crypto: { randomUUID: () => 'visit-id' } };
+type StorageLike = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+type TestContext = { crypto: { randomUUID(): string }; localStorage?: StorageLike; test: {
+  getAccount(): { id: string; handle: string }; readStorage(key: string): string | null;
+  writeStorage(key: string, value: string): void;
+}; overrideResult?: string };
+function fresh(storage: StorageLike | null, getterThrows = false): TestContext {
+  const context: { crypto: { randomUUID(): string }; localStorage?: StorageLike | null } = { crypto: { randomUUID: () => 'visit-id' } };
   if (getterThrows) {
     Object.defineProperty(context, 'localStorage', { get() { throw Error('denied'); } });
   } else {
@@ -219,7 +247,7 @@ function fresh(storage, getterThrows = false) {
   }
   vm.createContext(context);
   vm.runInContext(accountCode, context);
-  return context;
+  return context as TestContext;
 }
 
 let ctx = fresh(null, true);
@@ -234,7 +262,7 @@ check(() => {
 
 ctx = fresh({ getItem() { throw Error('read denied'); }, setItem() { throw Error('write denied'); } });
 check(() => assert.equal(ctx.test.getAccount(), ctx.test.getAccount()));
-const writes = [];
+const writes: Array<[string, string]> = [];
 ctx = fresh({
   getItem() { return JSON.stringify({ handle: 'existing', id: 'saved-id' }); },
   setItem(key, value) { writes.push([key, value]); },
@@ -278,48 +306,63 @@ console.log(JSON.stringify({
   scope: 'Config/migration, HUD and live Arena ladder handlers with DOM doubles, inline syntax and storage/account startup; no real browser/GPU execution',
 }));
 }
-
-async function exerciseLadder(sourcePath, check) {
+async function exerciseLadder(sourcePath: string, check: (fn: () => void) => void): Promise<void> {
   const source = fs.readFileSync(sourcePath, 'utf8');
-  const actions = [];
-  const timers = [];
+  const actions: string[] = [];
+  const timers: Array<{ callback: () => void; delay: number; at: number }> = [];
   let clockMs = 10000;
-  const nodes = new Map();
+  const nodes = new Map<string, FakeElement>();
   class FakeNode {
-    constructor() { this.parent = null; this.children = []; this.listeners = new Map(); }
-    append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
-    addEventListener(type, listener) { this.listeners.set(type, [...(this.listeners.get(type) || []), listener]); }
-    dispatch(type, fields = {}) {
+    parent: FakeNode | null = null;
+    children: FakeElement[] = [];
+    listeners = new Map<string, Array<(event: FakeEvent) => void>>();
+    declare id?: string;
+    append(...children: FakeElement[]): void { for (const child of children) { child.parent = this; this.children.push(child); } }
+    addEventListener(type: string, listener: (event: FakeEvent) => void): void {
+      this.listeners.set(type, [...(this.listeners.get(type) || []), listener]);
+    }
+    dispatch(type: string, fields: Record<string, unknown> = {}): FakeEvent {
       const EventClass = type.startsWith('key') ? FakeKeyboardEvent
         : type.startsWith('pointer') ? FakePointerEvent : FakeMouseEvent;
       const event = new EventClass(type, this, fields);
       for (const listener of this.listeners.get(type) || []) { listener(event); if (event.stopped) break; }
       return event;
     }
-    contains(node) { for (let current = node; current; current = current.parent) if (current === this) return true; return false; }
-    closest(selector) { return selector.split(', ').some(part => part === `#${this.id}`) ? this : null; }
+    contains(node: FakeNode): boolean { for (let current: FakeNode | null = node; current; current = current.parent) if (current === this) return true; return false; }
+    closest(selector: string): FakeNode | null { return selector.split(', ').some(part => part === `#${this.id}`) ? this : null; }
   }
   class FakeElement extends FakeNode {
-    constructor() {
-      super(); this.id = ''; this.hidden = false; this.open = false; this.value = '1'; this.textContent = '';
-      this.attrs = new Map(); this.style = {}; this.classList = { toggle() {} };
-    }
-    setAttribute(name, value) { this.attrs.set(name, String(value)); }
-    getAttribute(name) { return this.attrs.get(name) ?? null; }
-    focus(options) { this.focusOptions = options; document.activeElement = this; }
-    showModal() { this.open = true; }
-    close() { this.open = false; }
-    set innerHTML(value) {
+    override id = '';
+    hidden = false;
+    open = false;
+    value = '1';
+    textContent = '';
+    attrs = new Map<string, string>();
+    style = {};
+    classList = { toggle() {} };
+    disabled = false;
+    focusOptions: { preventScroll?: boolean } | undefined;
+    markup?: string;
+    requestFullscreen?: () => Promise<void>;
+    setAttribute(name: string, value: unknown): void { this.attrs.set(name, String(value)); }
+    getAttribute(name: string): string | null { return this.attrs.get(name) ?? null; }
+    focus(options?: { preventScroll?: boolean }): void { this.focusOptions = options; document.activeElement = this; }
+    showModal(): void { this.open = true; }
+    close(): void { this.open = false; }
+    set innerHTML(value: string) {
       this.markup = value;
       for (const match of value.matchAll(/<([a-z][\w-]*)\b[^>]*\bid="([^"]+)"/g)) {
-        const element = createElement(match[1]); element.id = match[2]; element.parent = this; nodes.set(element.id, element);
+        const element = createElement(match[1]!); element.id = match[2]!; element.parent = this; nodes.set(element.id, element);
       }
     }
   }
   class FakeButton extends FakeElement {}
-  class FakeInput extends FakeElement { constructor() { super(); this.type = 'text'; } }
+  class FakeInput extends FakeElement { type = 'text'; }
   class FakeCanvas extends FakeElement {
-    requestPointerLock() {
+    refuse = false;
+    defer = false;
+    complete!: () => void;
+    requestPointerLock(): Promise<void> {
       actions.push('capture');
       if (this.refuse) return Promise.reject(Error('denied'));
       if (this.defer) {
@@ -331,23 +374,47 @@ async function exerciseLadder(sourcePath, check) {
     }
   }
   class FakeEvent {
-    constructor(type, target, fields) { Object.assign(this, { type, target, button: 0, pointerType: 'mouse', code: '', repeat: false, isComposing: false }, fields); this.stopped = false; this.prevented = false; }
-    stopImmediatePropagation() { this.stopped = true; }
-    preventDefault() { this.prevented = true; }
+    declare type: string;
+    declare target: FakeNode;
+    declare button: number;
+    declare pointerType: string;
+    declare code: string;
+    declare repeat: boolean;
+    declare isComposing: boolean;
+    stopped = false;
+    prevented = false;
+    constructor(type: string, target: FakeNode, fields: Record<string, unknown>) {
+      Object.assign(this, { type, target, button: 0, pointerType: 'mouse', code: '', repeat: false, isComposing: false }, fields);
+    }
+    stopImmediatePropagation(): void { this.stopped = true; }
+    preventDefault(): void { this.prevented = true; }
   }
   class FakeKeyboardEvent extends FakeEvent {}
   class FakePointerEvent extends FakeEvent {}
   class FakeMouseEvent extends FakeEvent {}
-  const createElement = tag => tag === 'button' ? new FakeButton()
+  const createElement = (tag: string): FakeElement => tag === 'button' ? new FakeButton()
     : tag === 'input' ? new FakeInput() : tag === 'canvas' ? new FakeCanvas() : new FakeElement();
-  const document = new FakeNode();
+  type FakeDocument = FakeNode & {
+    head: FakeElement; body: FakeElement; documentElement: FakeElement;
+    activeElement: FakeElement; hidden: boolean; fullscreenElement: FakeElement | null;
+    pointerLockElement: FakeElement | null; fullscreenEnabled: boolean; focused: boolean;
+    hasFocus: () => boolean; createElement: typeof createElement;
+    getElementById: (id: string) => FakeElement | null;
+    querySelector: (selector: string) => FakeElement | null;
+    exitPointerLock: () => void; exitFullscreen: () => Promise<void> | void;
+    deferRelease: boolean; finishRelease: () => void;
+    deferExit: boolean; finishExit: () => void;
+    refuseFullscreen: boolean; dropLockOnEnter: boolean;
+    deferFullscreen: boolean; finishEnter: () => void;
+  };
+  const document = new FakeNode() as FakeDocument;
   document.head = new FakeElement(); document.body = new FakeElement();
   document.documentElement = new FakeElement(); document.activeElement = document.body;
   document.hidden = false; document.fullscreenElement = null; document.pointerLockElement = null;
   document.fullscreenEnabled = true; document.focused = true; document.hasFocus = () => document.focused;
   document.createElement = createElement;
-  document.getElementById = id => nodes.get(id) || null;
-  document.querySelector = selector => selector === '#ember-root canvas' ? canvas : null;
+  document.getElementById = (id: string) => nodes.get(id) || null;
+  document.querySelector = (selector: string) => selector === '#ember-root canvas' ? canvas : null;
   document.exitPointerLock = () => {
     actions.push('release');
     if (document.deferRelease) {
@@ -384,12 +451,24 @@ async function exerciseLadder(sourcePath, check) {
     grant();
     return Promise.resolve();
   };
-  const media = new FakeNode(); media.matches = false;
-  const browser = new FakeNode();
+  const media = new FakeNode() as FakeNode & { matches: boolean }; media.matches = false;
+  type FakeBrowser = FakeNode & {
+    document: FakeDocument;
+    localStorage: { getItem: () => null; setItem: () => void };
+    matchMedia: () => typeof media;
+    requestAnimationFrame: (callback: () => void) => void;
+    performance: { now: () => number };
+    setTimeout: (callback: () => void, delay?: number) => number;
+    emberArenaSettingsUI: { setPlaying(value: boolean): void; open(): void };
+    __emberInputPaused: boolean;
+    __emberPointerLockOwned: boolean;
+    __emberCaptureClickHeld: boolean;
+  };
+  const browser = new FakeNode() as FakeBrowser;
   browser.document = document; browser.localStorage = { getItem: () => null, setItem() {} };
-  browser.matchMedia = () => media; browser.requestAnimationFrame = callback => callback();
+  browser.matchMedia = () => media; browser.requestAnimationFrame = (callback: () => void) => callback();
   browser.performance = { now: () => clockMs };
-  browser.setTimeout = (callback, delay = 0) => { timers.push({ callback, delay, at: clockMs + delay }); return timers.length; };
+  browser.setTimeout = (callback: () => void, delay = 0) => { timers.push({ callback, delay, at: clockMs + delay }); return timers.length; };
   const canvas = new FakeCanvas(); canvas.id = 'canvas';
   for (const id of ['ember-root', 'btn-settings', 'btn-game-settings', 'btn-fullscreen', 'pointer-prompt']) {
     const element = id.startsWith('btn-') ? new FakeButton() : new FakeElement();
@@ -403,36 +482,36 @@ async function exerciseLadder(sourcePath, check) {
   const module = new vm.SourceTextModule(source, { context });
   await module.link(() => { throw Error('Arena settings gained an unexpected module import'); });
   await module.evaluate();
-  const dialog = document.body.children.find(element => element.id === 'arena-settings');
-  const prompt = nodes.get('pointer-prompt');
-  const key = (type, fields = {}) => browser.dispatch(type, { code: 'Escape', ...fields });
+  const dialog = document.body.children.find(element => element.id === 'arena-settings')!;
+  const prompt = nodes.get('pointer-prompt')!;
+  const key = (type: string, fields: Record<string, unknown> = {}) => browser.dispatch(type, { code: 'Escape', ...fields });
   const press = () => { key('keydown'); key('keyup'); };
-  const flushTimers = (through = 0) => {
+  const flushTimers = (through = 0): void => {
     for (const timer of timers.splice(0)) {
       if (timer.delay <= through) timer.callback();
       else timers.push(timer);
     }
   };
-  const elapse = ms => {
+  const elapse = (ms: number): void => {
     const end = clockMs + ms;
     while (true) {
       const index = timers.findIndex(timer => timer.at <= end);
       if (index < 0) break;
       const [timer] = timers.splice(index, 1);
-      clockMs = Math.max(clockMs, timer.at);
-      timer.callback();
+      clockMs = Math.max(clockMs, timer!.at);
+      timer!.callback();
     }
     clockMs = end;
   };
 
   check(() => { browser.emberArenaSettingsUI.setPlaying(true); assert.equal(dialog.open, true); assert.equal(browser.__emberInputPaused, true); });
   check(() => {
-    nodes.get('settings-resume').dispatch('click');
+    nodes.get('settings-resume')!.dispatch('click');
     assert.equal(dialog.open, false); assert.equal(browser.__emberInputPaused, false);
     assert.equal(document.pointerLockElement, null); assert.match(prompt.textContent, /Mouse free/);
   });
   check(() => {
-    document.activeElement = nodes.get('btn-fullscreen');
+    document.activeElement = nodes.get('btn-fullscreen')!;
     browser.dispatch('pointerdown', { target: canvas }); browser.dispatch('pointerup', { target: canvas }); flushTimers();
     assert.equal(document.activeElement, canvas, 'capture focuses canvas even after a fullscreen button click');
     assert.equal(canvas.focusOptions?.preventScroll, true);
@@ -456,7 +535,7 @@ async function exerciseLadder(sourcePath, check) {
     assert.equal(dialog.open, false); assert.equal(document.fullscreenElement, document.documentElement);
     document.finishExit(); press(); assert.equal(dialog.open, true); press();
   });
-  nodes.get('btn-fullscreen').dispatch('click');
+  nodes.get('btn-fullscreen')!.dispatch('click');
   await Promise.resolve();
   flushTimers(1200);
   check(() => {
@@ -510,10 +589,10 @@ async function exerciseLadder(sourcePath, check) {
     assert.equal(browser.dispatch('pointerup', { target: canvas }).stopped, false);
   });
   check(() => {
-    nodes.get('btn-game-settings').dispatch('click');
+    nodes.get('btn-game-settings')!.dispatch('click');
     document.pointerLockElement = canvas; document.dispatch('pointerlockchange');
     assert.equal(document.pointerLockElement, null); assert.equal(dialog.open, true);
-    nodes.get('settings-resume').dispatch('click');
+    nodes.get('settings-resume')!.dispatch('click');
   });
   check(() => {
     canvas.refuse = true; browser.dispatch('pointerdown', { target: canvas });
@@ -549,8 +628,8 @@ async function exerciseLadder(sourcePath, check) {
     press(); assert.equal(dialog.open, true, 'Escape reaches the menu when browser fullscreen cannot be exited');
     press(); assert.equal(dialog.open, false, 'Escape closes that menu');
     assert.match(prompt.textContent, /browser controls/);
-    nodes.get('btn-game-settings').dispatch('click'); assert.equal(dialog.open, true);
-    nodes.get('settings-resume').dispatch('click'); media.matches = false; media.dispatch('change');
+    nodes.get('btn-game-settings')!.dispatch('click'); assert.equal(dialog.open, true);
+    nodes.get('settings-resume')!.dispatch('click'); media.matches = false; media.dispatch('change');
   });
   check(() => {
     canvas.defer = true;
@@ -597,7 +676,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitPointerLock();
   });
   check(() => {
-    nodes.get('btn-game-settings').dispatch('click');
+    nodes.get('btn-game-settings')!.dispatch('click');
     const field = new FakeInput(); document.activeElement = field;
     assert.equal(browser.dispatch('keydown', { code: 'Escape', target: field }).stopped, false,
       'text input keeps its Escape');
@@ -608,7 +687,7 @@ async function exerciseLadder(sourcePath, check) {
       'composition is not interrupted');
     key('keyup');
     browser.dispatch('keydown', { code: 'KeyW' });
-    nodes.get('settings-resume').dispatch('click');
+    nodes.get('settings-resume')!.dispatch('click');
     assert.equal(dialog.open, false);
     assert.equal(browser.dispatch('keydown', { code: 'KeyW', repeat: true }).stopped, true,
       'a held key cannot cross Resume');
@@ -625,7 +704,7 @@ async function exerciseLadder(sourcePath, check) {
   check(() => {
     browser.emberArenaSettingsUI.setPlaying(true);
     actions.length = 0;
-    nodes.get('settings-fullscreen').dispatch('click', { detail: 1 });
+    nodes.get('settings-fullscreen')!.dispatch('click', { detail: 1 });
     assert.deepEqual(actions, ['capture', 'enter-fullscreen']);
     assert.equal(dialog.open, false); assert.equal(document.activeElement, canvas);
     assert.equal(canvas.focusOptions?.preventScroll, true);
@@ -634,9 +713,11 @@ async function exerciseLadder(sourcePath, check) {
     assert.equal(browser.__emberCaptureClickHeld, false, 'the button click cannot be a game shot');
   });
   check(() => {
+    assert.equal(browser.__emberPointerLockOwned, true, 'the entry-window fixture starts after lock confirmation');
     clockMs += 499;
     const second = browser.dispatch('pointerdown', { target: canvas });
     assert.equal(second.stopped, true, 'a second primary press inside 500 ms cannot fire');
+    assert.equal(browser.__emberCaptureClickHeld, true, 'the page consumed the confirmed-lock second press');
     assert.equal(browser.dispatch('mousedown', { target: canvas }).stopped, true);
     assert.equal(browser.dispatch('pointerup', { target: canvas }).stopped, true);
     assert.equal(browser.dispatch('mouseup', { target: canvas }).stopped, true);
@@ -644,12 +725,13 @@ async function exerciseLadder(sourcePath, check) {
     flushTimers(); clockMs += 1;
     const later = browser.dispatch('pointerdown', { target: canvas });
     assert.equal(later.stopped, false, 'a held press begun at the 500 ms boundary acts');
+    assert.equal(browser.__emberCaptureClickHeld, false, 'the page does not consume a press after the window');
     assert.equal(browser.dispatch('pointerup', { target: canvas }).stopped, false);
   });
   await Promise.resolve(); flushTimers(1200);
   check(() => {
     actions.length = 0;
-    nodes.get('btn-fullscreen').dispatch('click');
+    nodes.get('btn-fullscreen')!.dispatch('click');
     assert.deepEqual(actions, ['exit-fullscreen'], 'button exit leaves the mouse rung for Escape');
     assert.equal(document.pointerLockElement, canvas); assert.equal(dialog.open, false);
     press(); assert.deepEqual(actions, ['exit-fullscreen', 'release']);
@@ -660,7 +742,7 @@ async function exerciseLadder(sourcePath, check) {
     browser.emberArenaSettingsUI.setPlaying(false); browser.emberArenaSettingsUI.setPlaying(true);
     document.deferFullscreen = true;
     actions.length = 0;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.deepEqual(actions, ['capture', 'enter-fullscreen']);
     assert.equal(document.pointerLockElement, canvas); assert.equal(document.fullscreenElement, null);
     document.finishEnter();
@@ -671,7 +753,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(document.pointerLockElement, null, 'fullscreen can acknowledge first');
     canvas.complete();
@@ -681,7 +763,7 @@ async function exerciseLadder(sourcePath, check) {
   check(() => {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true); canvas.refuse = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(dialog.open, false); assert.equal(document.fullscreenElement, document.documentElement);
   });
   await Promise.resolve();
@@ -695,7 +777,7 @@ async function exerciseLadder(sourcePath, check) {
   check(() => {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true); canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(document.fullscreenElement, document.documentElement);
     flushTimers(2000);
     assert.match(prompt.textContent, /capture was refused/);
@@ -709,22 +791,22 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     document.refuseFullscreen = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
   });
   await Promise.resolve(); await Promise.resolve();
   check(() => {
     assert.equal(document.fullscreenElement, null);
     assert.equal(document.pointerLockElement, null, 'fullscreen refusal releases the first lock');
     assert.equal(dialog.open, true, 'fullscreen refusal returns the menu');
-    assert.match(nodes.get('settings-feedback').textContent, /Fullscreen was refused/);
-    assert.equal(nodes.get('settings-fullscreen').disabled, false, 'fullscreen refusal permits a retry');
+    assert.match(nodes.get('settings-feedback')!.textContent, /Fullscreen was refused/);
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, false, 'fullscreen refusal permits a retry');
     document.refuseFullscreen = false;
   });
   check(() => {
     document.deferFullscreen = true; canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     const before = actions.length;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(actions.length, before, 'a second button press while pending does nothing');
     browser.dispatch('resize');
     browser.dispatch('blur');
@@ -740,7 +822,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     canvas.defer = true; document.deferFullscreen = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     press();
     assert.equal(dialog.open, true, 'Escape cancels a pending entry');
     assert.equal(browser.__emberPointerLockOwned, false);
@@ -753,7 +835,7 @@ async function exerciseLadder(sourcePath, check) {
     browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     canvas.defer = true; document.deferFullscreen = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     browser.emberArenaSettingsUI.setPlaying(false);
     canvas.complete(); document.finishEnter();
     assert.equal(document.pointerLockElement, null);
@@ -764,7 +846,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     canvas.defer = true; document.deferFullscreen = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     document.focused = false; browser.dispatch('blur');
     flushTimers(1200);
     canvas.complete(); document.finishEnter();
@@ -775,7 +857,7 @@ async function exerciseLadder(sourcePath, check) {
   await Promise.resolve();
   check(() => {
     browser.emberArenaSettingsUI.setPlaying(true);
-    nodes.get('settings-fullscreen').dispatch('click', { detail: 0 });
+    nodes.get('settings-fullscreen')!.dispatch('click', { detail: 0 });
     assert.equal(document.pointerLockElement, canvas, 'keyboard button activation requests capture');
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(canvas.focusOptions?.preventScroll, true);
@@ -785,9 +867,9 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     assert.equal(browser.dispatch('pointerdown', {
-      target: nodes.get('settings-fullscreen'), pointerType: 'touch',
+      target: nodes.get('settings-fullscreen')!, pointerType: 'touch',
     }).stopped, true, 'the dialog stops the touch before the button listener');
-    nodes.get('settings-fullscreen').dispatch('click', { detail: 1 });
+    nodes.get('settings-fullscreen')!.dispatch('click', { detail: 1 });
     assert.equal(dialog.open, false);
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(document.pointerLockElement, null, 'touch enters fullscreen without mouse capture');
@@ -799,10 +881,10 @@ async function exerciseLadder(sourcePath, check) {
     // entry cannot borrow the first entry's 1200 ms focus grace.
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     elapse(800);
-    nodes.get('btn-fullscreen').dispatch('click');
-    nodes.get('btn-fullscreen').dispatch('click');
+    nodes.get('btn-fullscreen')!.dispatch('click');
+    nodes.get('btn-fullscreen')!.dispatch('click');
     elapse(400);
     document.focused = false; browser.dispatch('blur');
     assert.equal(browser.__emberInputPaused, false, 'the second entry owns its grace');
@@ -823,12 +905,12 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     document.deferFullscreen = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     flushTimers(1200);
     assert.equal(dialog.open, false, 'an unanswered request keeps the requested play state');
     assert.equal(document.pointerLockElement, canvas);
-    assert.match(nodes.get('settings-fullscreen-help').textContent, /not responded/);
-    assert.doesNotMatch(nodes.get('settings-fullscreen-help').textContent, /refused/);
+    assert.match(nodes.get('settings-fullscreen-help')!.textContent, /not responded/);
+    assert.doesNotMatch(nodes.get('settings-fullscreen-help')!.textContent, /refused/);
     document.finishEnter();
     assert.equal(document.fullscreenElement, document.documentElement, 'a late grant completes entry');
     assert.equal(document.pointerLockElement, canvas);
@@ -838,8 +920,8 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     document.deferFullscreen = true; canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click');
-    nodes.get('btn-game-settings').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
+    nodes.get('btn-game-settings')!.dispatch('click');
     assert.equal(dialog.open, true, 'Settings cancels the whole entry');
     canvas.complete(); document.finishEnter();
     assert.equal(document.pointerLockElement, null);
@@ -854,16 +936,16 @@ async function exerciseLadder(sourcePath, check) {
     // returns to the panel. Neither delayed browser grant survives Escape.
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
-    nodes.get('settings-resume').dispatch('click');
+    nodes.get('settings-resume')!.dispatch('click');
     document.deferFullscreen = true; canvas.defer = true;
-    nodes.get('btn-fullscreen').dispatch('click'); press();
+    nodes.get('btn-fullscreen')!.dispatch('click'); press();
     assert.equal(dialog.open, false, 'stage entry cancels to base');
     canvas.complete(); document.finishEnter();
     assert.equal(document.fullscreenElement, null);
     assert.equal(document.pointerLockElement, null);
     browser.emberArenaSettingsUI.open();
     document.deferFullscreen = true; canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click'); press();
+    nodes.get('settings-fullscreen')!.dispatch('click'); press();
     assert.equal(dialog.open, true, 'panel entry cancels to panel');
     canvas.complete(); document.finishEnter();
   });
@@ -872,7 +954,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     document.dropLockOnEnter = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(document.pointerLockElement, null);
     assert.match(prompt.textContent, /click game to capture/);
@@ -885,7 +967,7 @@ async function exerciseLadder(sourcePath, check) {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
     canvas.defer = true;
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     flushTimers();
     assert.equal(document.pointerLockElement, null, 'lock acknowledgement is still pending');
     assert.equal(browser.dispatch('pointerdown', { target: canvas }).stopped, true,
@@ -898,8 +980,8 @@ async function exerciseLadder(sourcePath, check) {
   check(() => {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.setPlaying(true);
-    canvas.requestPointerLock = undefined;
-    nodes.get('settings-fullscreen').dispatch('click');
+    Reflect.set(canvas, 'requestPointerLock', undefined);
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(dialog.open, false);
     assert.equal(document.pointerLockElement, null);
@@ -909,10 +991,10 @@ async function exerciseLadder(sourcePath, check) {
   check(() => {
     document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
     browser.emberArenaSettingsUI.open();
-    nodes.get('settings-fullscreen').dispatch('click');
+    nodes.get('settings-fullscreen')!.dispatch('click');
     assert.equal(dialog.open, true, 'before a match fullscreen keeps the setup panel');
     assert.equal(document.fullscreenElement, document.documentElement);
     assert.equal(document.pointerLockElement, null);
   });
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+run().catch((error: unknown) => { console.error(error); process.exitCode = 1; });

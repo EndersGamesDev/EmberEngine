@@ -288,7 +288,7 @@ async function pointer(button: number, down: boolean): Promise<void> {
   await page!.evaluate(callbacks.pointer, {button, down});
 }
 
-// The look event, copied from tools/v31/browser-killshot.cjs because getting it
+// The look event, copied from tools/v31/browser-killshot.cts.j2 because getting it
 // wrong is silent: winit reads the motion out of getCoalescedEvents(), and
 // Chromium returns [] for an untrusted event, so a plain synthetic mousemove
 // turns the camera by exactly zero and records six seconds of a frozen view.

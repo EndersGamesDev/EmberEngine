@@ -23,6 +23,8 @@
     "target/web-generated/node-ts/tools/league/draft-race.cts",
     "target/web-generated/node-ts/tools/league/combat-gallery.cts",
     "target/web-generated/node-ts/tools/league/browser.cts",
-    "target/web-generated/node-ts/tools/league/browser-types.cts"
+    "target/web-generated/node-ts/tools/league/browser-types.cts",
+    "target/web-generated/node-ts/tools/v31/browser-grips.cts",
+    "target/web-generated/node-ts/tools/v31/browser-killshot.cts"
   ]
 }
