@@ -48,15 +48,69 @@ pub fn init_diagnostics() {
 const FRAME_STALL_THRESHOLD_MS: u128 = 100;
 #[cfg(not(target_arch = "wasm32"))]
 const FULLSCREEN_EXIT_WAIT: Duration = Duration::from_millis(750);
+#[cfg(not(target_arch = "wasm32"))]
+const FULLSCREEN_ENTRY_WAIT: Duration = Duration::from_millis(1200);
 
 #[cfg(not(target_arch = "wasm32"))]
 const fn native_owns_escape(capture_mouse: bool, key: PhysicalKey) -> bool {
     capture_mouse && matches!(key, PhysicalKey::Code(KeyCode::Escape))
 }
 
+/// `Some` reserves both edges before egui and before the game input snapshot.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "the native key event and independent window facts stay explicit at dispatch"
+)]
+fn native_reserved_key_event(
+    ladder: &mut EscapeLadder,
+    capture_mouse: bool,
+    key: PhysicalKey,
+    pressed: bool,
+    repeat: bool,
+    synthetic: bool,
+    focused: bool,
+    window_available: bool,
+    now: Instant,
+) -> Option<Vec<LadderEffect>> {
+    if native_owns_escape(capture_mouse, key) {
+        Some(ladder.native_escape_event(pressed, repeat, synthetic, now))
+    } else if key == PhysicalKey::Code(KeyCode::F11) {
+        Some(ladder.fullscreen_key(
+            pressed,
+            repeat,
+            synthetic,
+            focused,
+            capture_mouse,
+            window_available,
+            now,
+        ))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const fn native_mouse_enabled(capture_mouse: bool, captured: bool, release_failed: bool) -> bool {
+    !capture_mouse || (captured && !release_failed)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_notice_visible(ladder: &EscapeLadder, release_failed: bool) -> bool {
+    ladder.entry.as_ref().is_some_and(|entry| entry.unanswered) || release_failed
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const fn overlay_blocks_native_event(consumed: bool, event: &WindowEvent) -> bool {
+    consumed && !matches!(event, WindowEvent::Focused(_))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LadderEffect {
     ExitFullscreen,
+    #[cfg(not(target_arch = "wasm32"))]
+    EnterFullscreen,
     ReleasePointer,
     #[cfg(not(target_arch = "wasm32"))]
     OpenMenu,
@@ -82,6 +136,15 @@ enum FullscreenExit {
     Lapsed,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq, Eq)]
+struct FullscreenEntry {
+    since: Instant,
+    origin_menu: bool,
+    acquired_capture: bool,
+    unanswered: bool,
+}
+
 /// Window facts are acknowledged separately from a request. A press selects
 /// one effect from the facts it saw; a failed request cannot descend again.
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -94,9 +157,124 @@ struct EscapeLadder {
     fullscreen_exit: FullscreenExit,
     #[cfg(not(target_arch = "wasm32"))]
     escape_key: EscapeKey,
+    #[cfg(not(target_arch = "wasm32"))]
+    fullscreen_key: EscapeKey,
+    #[cfg(not(target_arch = "wasm32"))]
+    entry: Option<FullscreenEntry>,
 }
 
 impl EscapeLadder {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "physical key flags and independent window facts are reducer inputs"
+    )]
+    fn fullscreen_key(
+        &mut self,
+        pressed: bool,
+        repeat: bool,
+        synthetic: bool,
+        focused: bool,
+        capture_mouse: bool,
+        window_available: bool,
+        now: Instant,
+    ) -> Vec<LadderEffect> {
+        if !pressed {
+            self.fullscreen_key = EscapeKey::Up;
+            return Vec::new();
+        }
+        let held = matches!(self.fullscreen_key, EscapeKey::Down);
+        self.fullscreen_key = EscapeKey::Down;
+        if synthetic || repeat || held || !focused || !window_available {
+            return Vec::new();
+        }
+        if self.entry.is_some() {
+            return self.cancel_entry();
+        }
+        // A settled fullscreen F11 is an exit only, regardless of mouse/menu.
+        if self.fullscreen {
+            return vec![LadderEffect::ExitFullscreen];
+        }
+        if !capture_mouse {
+            return vec![LadderEffect::EnterFullscreen];
+        }
+        let origin_menu = self.menu;
+        self.entry = Some(FullscreenEntry {
+            since: now,
+            origin_menu,
+            acquired_capture: false,
+            unanswered: false,
+        });
+        let mut effects = Vec::new();
+        if origin_menu {
+            effects.push(LadderEffect::CloseMenu);
+        }
+        if !self.captured {
+            effects.push(LadderEffect::CapturePointer);
+        }
+        effects.push(LadderEffect::EnterFullscreen);
+        effects
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_entry(&mut self) -> Vec<LadderEffect> {
+        let Some(entry) = self.entry.take() else {
+            return Vec::new();
+        };
+        let mut effects = vec![LadderEffect::ExitFullscreen];
+        if entry.acquired_capture && self.captured {
+            effects.push(LadderEffect::ReleasePointer);
+        }
+        if entry.origin_menu {
+            effects.push(LadderEffect::OpenMenu);
+        }
+        effects
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn focus_lost(&mut self) -> Vec<LadderEffect> {
+        self.reset_escape_key();
+        self.reset_fullscreen_key();
+        self.cancel_entry()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_escape_event(
+        &mut self,
+        pressed: bool,
+        repeat: bool,
+        synthetic: bool,
+        now: Instant,
+    ) -> Vec<LadderEffect> {
+        if self.entry.is_some() {
+            if !pressed {
+                self.escape_key = EscapeKey::Up;
+                return Vec::new();
+            }
+            let held = matches!(self.escape_key, EscapeKey::Down);
+            self.escape_key = EscapeKey::Down;
+            if synthetic || repeat || held {
+                return Vec::new();
+            }
+            return self.cancel_entry();
+        }
+        self.native_escape(pressed, repeat, synthetic, now)
+            .into_iter()
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn observe_native_entry(&mut self, fullscreen: bool, now: Instant) {
+        if fullscreen {
+            self.entry = None;
+        } else if let Some(entry) = self.entry.as_mut()
+            && now.duration_since(entry.since) >= FULLSCREEN_ENTRY_WAIT
+        {
+            entry.unanswered = true;
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     const fn escape(&mut self, pressed: bool, repeat: bool) -> Option<LadderEffect> {
         if !pressed {
@@ -166,6 +344,11 @@ impl EscapeLadder {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    const fn reset_fullscreen_key(&mut self) {
+        self.fullscreen_key = EscapeKey::Up;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     const fn primary_click(&mut self) -> Option<LadderEffect> {
         if self.captured || self.menu || self.pending.is_some() {
             return None;
@@ -185,11 +368,22 @@ impl EscapeLadder {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn acknowledge(&mut self, effect: LadderEffect, success: bool) {
-        if self.pending != Some(effect) {
+        let queued = self.pending == Some(effect);
+        if !queued
+            && !matches!(
+                effect,
+                LadderEffect::ReleasePointer
+                    | LadderEffect::CapturePointer
+                    | LadderEffect::OpenMenu
+                    | LadderEffect::CloseMenu
+            )
+        {
             return;
         }
-        self.pending = None;
-        if effect == LadderEffect::ExitFullscreen {
+        if queued {
+            self.pending = None;
+        }
+        if queued && effect == LadderEffect::ExitFullscreen {
             self.fullscreen_exit = FullscreenExit::Ready;
         }
         if !success {
@@ -201,6 +395,12 @@ impl EscapeLadder {
             LadderEffect::OpenMenu => self.menu = true,
             LadderEffect::CloseMenu => self.menu = false,
             LadderEffect::CapturePointer => self.captured = true,
+            LadderEffect::EnterFullscreen => {}
+        }
+        if effect == LadderEffect::CapturePointer
+            && let Some(entry) = self.entry.as_mut()
+        {
+            entry.acquired_capture = true;
         }
     }
 
@@ -286,6 +486,8 @@ struct App<G: EmberGame> {
     focused: bool,
     #[cfg(not(target_arch = "wasm32"))]
     capture_refused: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    release_failed: bool,
     last_frame: Instant,
     /// Rate limit for stall warnings so one bad stretch doesn't spam.
     last_stall_warn: Option<Instant>,
@@ -314,6 +516,11 @@ impl<G: EmberGame> App<G> {
                 window.set_fullscreen(None);
                 return;
             }
+            LadderEffect::EnterFullscreen => {
+                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                window.request_redraw();
+                return;
+            }
             LadderEffect::ReleasePointer => {
                 let result = window.set_cursor_grab(winit::window::CursorGrabMode::None);
                 if let Err(error) = &result {
@@ -322,6 +529,7 @@ impl<G: EmberGame> App<G> {
                 if result.is_ok() {
                     window.set_cursor_visible(true);
                 }
+                self.release_failed = result.is_err();
                 result.is_ok()
             }
             LadderEffect::CapturePointer => {
@@ -333,6 +541,7 @@ impl<G: EmberGame> App<G> {
                 }
                 if result.is_ok() {
                     window.set_cursor_visible(false);
+                    self.release_failed = false;
                 }
                 self.capture_refused = result.is_err();
                 result.is_ok()
@@ -340,16 +549,35 @@ impl<G: EmberGame> App<G> {
             LadderEffect::OpenMenu | LadderEffect::CloseMenu => true,
         };
         self.ladder.acknowledge(effect, success);
+        if success
+            && matches!(
+                effect,
+                LadderEffect::CapturePointer | LadderEffect::ReleasePointer
+            )
+        {
+            self.ladder
+                .observe_capture(effect == LadderEffect::CapturePointer);
+        }
         if matches!(effect, LadderEffect::OpenMenu | LadderEffect::CloseMenu) && success {
             self.game.menu_changed(self.ladder.menu);
             self.game.focus_changed(self.focused, self.ladder.menu);
         }
-        self.input
-            .set_mouse_enabled(self.ladder.captured || !self.config.capture_mouse);
+        self.input.set_mouse_enabled(native_mouse_enabled(
+            self.config.capture_mouse,
+            self.ladder.captured,
+            self.release_failed,
+        ));
         if matches!(effect, LadderEffect::OpenMenu | LadderEffect::CloseMenu) {
             window.request_redraw();
         }
         self.refresh_input_pause();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_effects(&mut self, effects: Vec<LadderEffect>) {
+        for effect in effects {
+            self.native_effect(effect);
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -490,30 +718,33 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
         #[cfg(target_arch = "wasm32")]
         self.observe_web_pointer();
         #[cfg(not(target_arch = "wasm32"))]
-        if self.config.capture_mouse
-            && let Some(window) = self.window.as_ref()
-        {
-            self.ladder
-                .observe_native_event(window.fullscreen().is_some(), Instant::now());
+        if let Some(window) = self.window.as_ref() {
+            let fullscreen = window.fullscreen().is_some();
+            let now = Instant::now();
+            self.ladder.observe_native_event(fullscreen, now);
+            self.ladder.observe_native_entry(fullscreen, now);
         }
         self.refresh_input_pause();
-        // Escape belongs to the native ladder before the overlay can consume it.
+        // Native reserved keys belong to the reducer before overlay and game input.
         #[cfg(not(target_arch = "wasm32"))]
         if let WindowEvent::KeyboardInput {
             event: key,
             is_synthetic,
             ..
         } = &event
-            && native_owns_escape(self.config.capture_mouse, key.physical_key)
-        {
-            if let Some(effect) = self.ladder.native_escape(
+            && let Some(effects) = native_reserved_key_event(
+                &mut self.ladder,
+                self.config.capture_mouse,
+                key.physical_key,
                 key.state == ElementState::Pressed,
                 key.repeat,
                 *is_synthetic,
+                self.focused,
+                self.window.is_some(),
                 Instant::now(),
-            ) {
-                self.native_effect(effect);
-            }
+            )
+        {
+            self.native_effects(effects);
             return;
         }
         // Overlay follows F3; a visible panel may consume input.
@@ -526,7 +757,10 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                 overlay.visible = !overlay.visible;
                 return;
             }
-            if overlay.on_window_event(window, &event, self.ladder.menu) {
+            if overlay_blocks_native_event(
+                overlay.on_window_event(window, &event, self.ladder.menu),
+                &event,
+            ) {
                 return;
             }
         }
@@ -535,22 +769,16 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
             WindowEvent::Focused(false) => {
                 self.focused = false;
                 #[cfg(not(target_arch = "wasm32"))]
-                self.ladder.reset_escape_key();
+                let effects = self.ladder.focus_lost();
+                #[cfg(not(target_arch = "wasm32"))]
+                self.native_effects(effects);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.game.focus_changed(false, self.ladder.menu);
                 self.input.clear();
                 self.haptics.stop();
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.config.capture_mouse
-                    && self.ladder.captured
-                    && let Some(window) = self.window.as_ref()
-                    && window
-                        .set_cursor_grab(winit::window::CursorGrabMode::None)
-                        .is_ok()
-                {
-                    window.set_cursor_visible(true);
-                    self.ladder.observe_capture(false);
-                    self.input.set_mouse_enabled(false);
+                if self.config.capture_mouse && self.ladder.captured && !self.release_failed {
+                    self.native_effect(LadderEffect::ReleasePointer);
                 }
             }
             WindowEvent::Focused(true) => {
@@ -565,34 +793,6 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                     match event.state {
                         ElementState::Pressed => self.input.press(code),
                         ElementState::Released => self.input.release(code),
-                    }
-                    // F11 toggles borderless fullscreen on the native
-                    // window. It lives here in the platform layer rather
-                    // than in any game because the game never sees the
-                    // window (one-way layering), and every game wants the
-                    // same thing from the key. Borderless, not exclusive:
-                    // no mode switch, alt-tab keeps working, and the
-                    // swapchain simply follows the Resized event.
-                    //
-                    // Native only. winit's web backend would call
-                    // requestFullscreen on the bare canvas, which throws
-                    // the page's own overlays (crosshair, scoreboard) off
-                    // screen; the page fullscreens its stage element itself,
-                    // and the per-frame canvas sync below picks up the new
-                    // size. The browser's F11 stays the browser's.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if code == KeyCode::F11
-                        && event.state == ElementState::Pressed
-                        && !event.repeat
-                        && let Some(window) = self.window.as_ref()
-                    {
-                        use winit::window::Fullscreen;
-                        let next = if window.fullscreen().is_some() {
-                            None
-                        } else {
-                            Some(Fullscreen::Borderless(None))
-                        };
-                        window.set_fullscreen(next);
                     }
                 }
             }
@@ -770,6 +970,7 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                             if overlay.visible
                                 || self.ladder.menu
                                 || matches!(self.ladder.fullscreen_exit, FullscreenExit::Lapsed)
+                                || native_notice_visible(&self.ladder, self.release_failed)
                                 || (self.config.capture_mouse && !self.ladder.captured)
                             {
                                 let age = renderer.scene_age_ms();
@@ -784,6 +985,11 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                                         base_hint: self.config.capture_mouse
                                             && !self.ladder.captured,
                                         fullscreen: self.ladder.fullscreen,
+                                        f11_help: if self.config.capture_mouse {
+                                            "F11: fullscreen and capture; F11 again: window only"
+                                        } else {
+                                            "F11: toggle fullscreen"
+                                        },
                                         keyboard_hint: if self.focused {
                                             "Keyboard play continues"
                                         } else {
@@ -794,6 +1000,13 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                                             FullscreenExit::Lapsed
                                         )
                                         .then_some("Fullscreen exit did not complete — Esc releases mouse or opens menu"),
+                                        entry_warning: self.ladder.entry.as_ref()
+                                            .and_then(|entry| entry.unanswered.then_some(
+                                                "Fullscreen has not responded — F11 or Esc cancels"
+                                            )),
+                                        release_warning: self.release_failed.then_some(
+                                            "Mouse release failed — Esc retries; close the window to quit"
+                                        ),
                                         title: &self.config.title,
                                         message: self.game.menu_message(),
                                         capture_error: self.capture_refused.then_some(
@@ -879,6 +1092,8 @@ pub fn run<G: EmberGame + 'static>(config: EngineConfig, game: G) {
         focused,
         #[cfg(not(target_arch = "wasm32"))]
         capture_refused: false,
+        #[cfg(not(target_arch = "wasm32"))]
+        release_failed: false,
         last_frame: Instant::now(),
         last_stall_warn: None,
         #[cfg(not(target_arch = "wasm32"))]
@@ -1438,6 +1653,334 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn native_fullscreen_key_table_has_ordered_effects() {
+        let now = Instant::now();
+        for fullscreen in [false, true] {
+            for captured in [false, true] {
+                for menu in [false, true] {
+                    for focused in [false, true] {
+                        for capture_mouse in [false, true] {
+                            let mut ladder = EscapeLadder {
+                                fullscreen,
+                                captured,
+                                menu,
+                                ..EscapeLadder::default()
+                            };
+                            let effects = ladder.fullscreen_key(
+                                true,
+                                false,
+                                false,
+                                focused,
+                                capture_mouse,
+                                true,
+                                now,
+                            );
+                            let expected = if !focused {
+                                Vec::new()
+                            } else if fullscreen {
+                                vec![LadderEffect::ExitFullscreen]
+                            } else if !capture_mouse {
+                                vec![LadderEffect::EnterFullscreen]
+                            } else {
+                                let mut expected = Vec::new();
+                                if menu {
+                                    expected.push(LadderEffect::CloseMenu);
+                                }
+                                if !captured {
+                                    expected.push(LadderEffect::CapturePointer);
+                                }
+                                expected.push(LadderEffect::EnterFullscreen);
+                                expected
+                            };
+                            assert_eq!(
+                                effects, expected,
+                                "{fullscreen} {captured} {menu} {focused} {capture_mouse}"
+                            );
+                            assert_eq!(
+                                ladder.entry.is_some(),
+                                focused && !fullscreen && capture_mouse
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_fullscreen_entry_handles_grab_refusal_deadline_and_late_observation() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder {
+            menu: true,
+            ..EscapeLadder::default()
+        };
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            vec![
+                LadderEffect::CloseMenu,
+                LadderEffect::CapturePointer,
+                LadderEffect::EnterFullscreen
+            ]
+        );
+        ladder.acknowledge(LadderEffect::CloseMenu, true);
+        ladder.acknowledge(LadderEffect::CapturePointer, false);
+        assert!(!ladder.captured);
+        assert!(!ladder.menu);
+        ladder.observe_native_entry(false, now + Duration::from_millis(1199));
+        assert!(!ladder.entry.as_ref().expect("entry").unanswered);
+        ladder.observe_native_entry(false, now + FULLSCREEN_ENTRY_WAIT);
+        assert!(ladder.entry.as_ref().expect("entry").unanswered);
+        ladder.observe_native_event(true, now + Duration::from_millis(1500));
+        ladder.observe_native_entry(true, now + Duration::from_millis(1500));
+        assert!(ladder.entry.is_none());
+        assert!(ladder.fullscreen);
+        assert!(!ladder.captured);
+        assert!(!ladder.menu);
+    }
+
+    #[test]
+    fn pending_entry_cancels_once_and_keeps_late_fullscreen() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder {
+            menu: true,
+            ..EscapeLadder::default()
+        };
+        ladder.fullscreen_key(true, false, false, true, true, true, now);
+        ladder.acknowledge(LadderEffect::CloseMenu, true);
+        ladder.acknowledge(LadderEffect::CapturePointer, true);
+        assert_eq!(
+            ladder.native_escape_event(true, false, false, now),
+            vec![
+                LadderEffect::ExitFullscreen,
+                LadderEffect::ReleasePointer,
+                LadderEffect::OpenMenu
+            ]
+        );
+        ladder.acknowledge(LadderEffect::ReleasePointer, true);
+        ladder.acknowledge(LadderEffect::OpenMenu, true);
+        assert!(!ladder.captured && ladder.menu);
+        assert_eq!(
+            ladder.native_escape_event(true, false, false, now),
+            Vec::new()
+        );
+        ladder.observe_native_entry(false, now);
+        ladder.observe_native_event(true, now);
+        ladder.observe_native_entry(true, now);
+        ladder.observe_native_entry(true, now);
+        assert!(ladder.fullscreen);
+        assert_eq!(
+            ladder.fullscreen_key(false, false, false, true, true, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            vec![LadderEffect::ExitFullscreen]
+        );
+        ladder.native_escape_event(false, false, false, now);
+        assert_eq!(
+            ladder.native_escape_event(true, false, false, now),
+            vec![LadderEffect::ExitFullscreen]
+        );
+        ladder.native_escape_event(false, false, false, now);
+        ladder.observe_native_event(false, now);
+        assert_eq!(
+            ladder.native_escape_event(true, false, false, now),
+            vec![LadderEffect::CloseMenu]
+        );
+    }
+
+    #[test]
+    fn f11_latch_and_reserved_dispatch_keep_game_input_empty() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder::default();
+        let mut input = InputState::default();
+        let f11 = PhysicalKey::Code(KeyCode::F11);
+        let mut overlay_called = false;
+        for (pressed, repeat, synthetic, expected) in [
+            (true, false, true, Vec::new()),
+            (true, false, false, Vec::new()),
+            (false, false, false, Vec::new()),
+            (true, true, false, Vec::new()),
+            (true, false, false, Vec::new()),
+            (false, false, false, Vec::new()),
+            (true, false, false, vec![LadderEffect::EnterFullscreen]),
+        ] {
+            if let Some(effects) = native_reserved_key_event(
+                &mut ladder,
+                false,
+                f11,
+                pressed,
+                repeat,
+                synthetic,
+                true,
+                true,
+                now,
+            ) {
+                assert_eq!(effects, expected);
+            } else {
+                overlay_called = true;
+                input.press(KeyCode::F11);
+            }
+        }
+        assert!(!overlay_called);
+        assert!(!input.down(KeyCode::F11));
+        assert_eq!(
+            ladder.fullscreen_key(false, false, false, true, false, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, false, false, now),
+            Vec::new()
+        );
+        ladder.reset_fullscreen_key();
+        assert_eq!(
+            ladder.fullscreen_key(true, true, false, true, false, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(false, false, false, true, false, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, false, true, now),
+            vec![LadderEffect::EnterFullscreen]
+        );
+    }
+
+    #[test]
+    fn focus_loss_cancels_entry_without_reentry_on_return() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder::default();
+        ladder.fullscreen_key(true, false, false, true, true, true, now);
+        ladder.acknowledge(LadderEffect::CapturePointer, true);
+        ladder.escape_key = EscapeKey::Down;
+        assert_eq!(
+            ladder.focus_lost(),
+            vec![LadderEffect::ExitFullscreen, LadderEffect::ReleasePointer]
+        );
+        ladder.acknowledge(LadderEffect::ReleasePointer, false);
+        assert!(
+            ladder.captured,
+            "failed release must not claim a free pointer"
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, true, true, true, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(false, false, false, true, true, true, now),
+            Vec::new()
+        );
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            vec![LadderEffect::EnterFullscreen]
+        );
+        let mut escape_ladder = EscapeLadder {
+            escape_key: EscapeKey::Down,
+            ..EscapeLadder::default()
+        };
+        assert_eq!(escape_ladder.focus_lost(), Vec::new());
+        assert_eq!(
+            escape_ladder.native_escape_event(true, false, false, now),
+            vec![LadderEffect::OpenMenu]
+        );
+    }
+
+    #[test]
+    fn unanswered_notice_is_visible_while_captured() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder::default();
+        ladder.fullscreen_key(true, false, false, true, true, true, now);
+        ladder.acknowledge(LadderEffect::CapturePointer, true);
+        ladder.observe_native_entry(false, now + FULLSCREEN_ENTRY_WAIT);
+        assert!(ladder.captured);
+        assert!(native_notice_visible(&ladder, false));
+        ladder.observe_native_entry(true, now + FULLSCREEN_ENTRY_WAIT);
+        assert!(!native_notice_visible(&ladder, false));
+        assert!(native_notice_visible(&ladder, true));
+    }
+
+    #[test]
+    fn f11_cancels_pending_entry_and_settled_exit_preserves_menu_and_capture() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder {
+            menu: true,
+            ..EscapeLadder::default()
+        };
+        ladder.fullscreen_key(true, false, false, true, true, true, now);
+        ladder.acknowledge(LadderEffect::CloseMenu, true);
+        ladder.acknowledge(LadderEffect::CapturePointer, true);
+        ladder.fullscreen_key(false, false, false, true, true, true, now);
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            vec![
+                LadderEffect::ExitFullscreen,
+                LadderEffect::ReleasePointer,
+                LadderEffect::OpenMenu
+            ]
+        );
+        ladder.acknowledge(LadderEffect::ReleasePointer, true);
+        ladder.acknowledge(LadderEffect::OpenMenu, true);
+        assert!(ladder.menu && !ladder.captured);
+        ladder.fullscreen_key(false, false, false, true, true, true, now);
+        ladder.fullscreen = true;
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, true, true, now),
+            vec![LadderEffect::ExitFullscreen]
+        );
+        assert!(ladder.menu && !ladder.captured);
+    }
+
+    #[test]
+    fn release_failure_keeps_mouse_gameplay_gated() {
+        assert!(native_mouse_enabled(false, false, true));
+        assert!(native_mouse_enabled(true, true, false));
+        assert!(!native_mouse_enabled(true, true, true));
+        assert!(!native_mouse_enabled(true, false, false));
+    }
+
+    #[test]
+    fn overlay_consumption_cannot_hide_focus_changes() {
+        assert!(!overlay_blocks_native_event(
+            true,
+            &WindowEvent::Focused(false)
+        ));
+        assert!(!overlay_blocks_native_event(
+            true,
+            &WindowEvent::Focused(true)
+        ));
+        assert!(overlay_blocks_native_event(
+            true,
+            &WindowEvent::RedrawRequested
+        ));
+    }
+
+    #[test]
+    fn noncapturing_f11_toggles_on_observed_window_state_only() {
+        let now = Instant::now();
+        let mut ladder = EscapeLadder {
+            menu: true,
+            ..EscapeLadder::default()
+        };
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, false, true, now),
+            vec![LadderEffect::EnterFullscreen]
+        );
+        ladder.fullscreen_key(false, false, false, true, false, true, now);
+        ladder.observe_native_event(true, now);
+        assert_eq!(
+            ladder.fullscreen_key(true, false, false, true, false, true, now),
+            vec![LadderEffect::ExitFullscreen]
+        );
+        assert!(ladder.menu);
+        assert!(!ladder.captured);
+    }
 
     #[test]
     fn web_lock_pending_release_never_opens_mouse_gameplay() {

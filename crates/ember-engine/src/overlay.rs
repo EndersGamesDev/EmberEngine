@@ -29,8 +29,11 @@ pub struct MenuView<'a> {
     pub open: bool,
     pub base_hint: bool,
     pub fullscreen: bool,
+    pub f11_help: &'static str,
     pub keyboard_hint: &'static str,
     pub exit_warning: Option<&'static str>,
+    pub entry_warning: Option<&'static str>,
+    pub release_warning: Option<&'static str>,
     pub capture_error: Option<&'static str>,
     pub title: &'a str,
     pub message: &'a str,
@@ -84,6 +87,10 @@ impl Overlay {
 
     /// Build this frame's UI. `scene_age_ms` = how stale the presented
     /// `SceneFrame` is; the core ATW readout.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the native menu and persistent notices render in one egui frame"
+    )]
     pub fn run(
         &mut self,
         window: &Window,
@@ -119,6 +126,7 @@ impl Overlay {
                     ui.label(format!("presenter: {fps:5.1} fps"));
                     ui.label(format!("scene-frame age: {scene_age_ms:6.1} ms"));
                     ui.small("age >> frame time = presenter re-presenting (warp rig)");
+                    ui.small(menu.f11_help);
                 });
             }
             if menu.open {
@@ -128,8 +136,12 @@ impl Overlay {
                     .collapsible(false)
                     .show(ctx, |ui| {
                         ui.label("Esc: leave fullscreen → release mouse → toggle menu; one step per press");
+                        ui.label(menu.f11_help);
                         ui.label("Esc or Resume: return with mouse free");
                         ui.label(menu.message);
+                        if let Some(warning) = menu.release_warning {
+                            ui.label(warning);
+                        }
                         if ui.button("Resume — mouse stays free").clicked() { resume = true; }
                         if ui.button("Quit game").clicked() { quit = true; }
                     });
@@ -151,13 +163,25 @@ impl Overlay {
                         if let Some(warning) = menu.exit_warning {
                             ui.label(warning);
                         }
+                        if let Some(warning) = menu.entry_warning {
+                            ui.label(warning);
+                        }
+                        if let Some(warning) = menu.release_warning {
+                            ui.label(warning);
+                        }
+                        ui.label(menu.f11_help);
                         ui.label(menu.keyboard_hint);
                     });
             }
-            if !menu.base_hint && !menu.open && let Some(warning) = menu.exit_warning {
+            if !menu.base_hint && !menu.open && (menu.exit_warning.is_some()
+                || menu.entry_warning.is_some() || menu.release_warning.is_some()) {
                 egui::Area::new("fullscreen-exit-hint".into())
                     .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0])
-                    .show(ctx, |ui| { ui.label(warning); });
+                    .show(ctx, |ui| {
+                        if let Some(warning) = menu.exit_warning { ui.label(warning); }
+                        if let Some(warning) = menu.entry_warning { ui.label(warning); }
+                        if let Some(warning) = menu.release_warning { ui.label(warning); }
+                    });
             }
         });
         self.throttle_on = throttle_on;
