@@ -1890,6 +1890,15 @@ mod tests {
             escape_ladder.native_escape_event(true, false, false, now),
             vec![LadderEffect::OpenMenu]
         );
+        let mut fullscreen_ladder = EscapeLadder {
+            fullscreen_key: EscapeKey::Down,
+            ..EscapeLadder::default()
+        };
+        assert_eq!(fullscreen_ladder.focus_lost(), Vec::new());
+        assert_eq!(
+            fullscreen_ladder.fullscreen_key(true, false, false, true, false, true, now),
+            vec![LadderEffect::EnterFullscreen]
+        );
     }
 
     #[test]
