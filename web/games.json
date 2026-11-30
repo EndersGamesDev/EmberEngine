@@ -14,7 +14,7 @@
       "versions": [
         {
           "v": "v31",
-          "version": "31.0.1",
+          "version": "31.0.2",
           "path": "games/arena/v31/",
           "live": true,
           "proto": 24,
@@ -280,7 +280,7 @@
       "versions": [
         {
           "v": "v12",
-          "version": "12.0.2",
+          "version": "12.0.3",
           "path": "games/end-game/v12/",
           "live": true,
           "note": "Parry and Impact — tap guard to deflect a strike inside a 120 ms window; sword soldiers and the Castellan turn a cut aside during their own windup"
