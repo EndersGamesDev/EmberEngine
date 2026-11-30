@@ -42,11 +42,11 @@ It writes `trailer.mp4` and `cues.json`. The caption file is generated from `cue
 
 ## Traps this cost a bug each
 
-**A synthetic mouse move turns the camera by exactly zero.** winit reads the motion out of `getCoalescedEvents()`, and Chromium returns `[]` for an untrusted event. The look event must be a `PointerEvent('pointermove')` with `movementX`/`movementY` *and* `getCoalescedEvents` defined on it, exactly as `tools/v31/browser-killshot.cjs` does it. Nothing errors when this is wrong — the take is simply six seconds of a frozen view.
+**A synthetic mouse move turns the camera by exactly zero.** winit reads the motion out of `getCoalescedEvents()`, and Chromium returns `[]` for an untrusted event. The look event must be a `PointerEvent('pointermove')` with `movementX`/`movementY` *and* `getCoalescedEvents` defined on it, exactly as `tools/v31/browser-killshot.cts.j2` does it. Nothing errors when this is wrong — the take is simply six seconds of a frozen view.
 
 **A fractional `movementX` is truncated to zero.** A slow pan divided into 16 ms steps is well under one pixel per step. `glide()` therefore carries a remainder and only dispatches whole pixels. Same silent failure.
 
-**A match begins paused**, behind the personal-setup dialog, and a paused client still sends input packets — they are simply neutral. Waiting for the paused state and clicking Resume is not optional, and sampling for the dialog instead of waiting for it races.
+**A match begins paused**, behind the personal-setup dialog, and a paused client still sends input packets — they are simply neutral. Waiting for the paused state and clicking Resume is not optional, and sampling for the dialog instead of waiting for it races. Resume leaves the mouse free; an authored primary mouse press then captures it before the take begins.
 
 Because all three fail silently and identically, the capture measures the client's own aim packets and **fails a take whose camera never moved**, over the recorded portion only — counting the framing preroll would let a frozen take pass on the strength of its own setup move.
 

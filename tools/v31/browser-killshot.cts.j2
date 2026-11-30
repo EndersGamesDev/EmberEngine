@@ -1,6 +1,6 @@
 // Actual v31 page + WASM + an owned, private loopback arena-server (protocol 24).
 // Run from the repository root AFTER building and wasm-bindgen:
-// EMBER_QA_PLAYWRIGHT=<absolute module> node tools/v31/browser-killshot.cjs
+// EMBER_QA_PLAYWRIGHT=<absolute module> node target/web-generated/node-js/tools/v31/browser-killshot.cjs
 // Optional EMBER_QA_BROWSER, EMBER_QA_SERVER, EMBER_QA_OUTPUT; ports8088/7788 must be free.
 // --shotgun-only runs the focused v31 custom8/HUD/remap/reload smoke. Default
 // runs the inherited controls/seven-weapon suite and then the shotgun smoke.
@@ -8,46 +8,108 @@
 // OS input, foreground activation, real pointer capture or fullscreen is used.
 // Limits: focus/capture/gamepad are stubbed; this does not prove trusted user-gesture
 // permission behavior, native controls UI, real controller hardware or multiplayer combat.
+export {};
+import type { JsonNumberView } from '../arena-wire-number-view.cjs';
+// crates/arena-core/src/proto.rs owns the socket messages. JSON.parse yields
+// Number for 64-bit tick, seed and projectile identifiers in this existing
+// fixture; the generated declarations represent their full Rust range as bigint.
+type WireC2S = JsonNumberView<C2SInput>;
+type WireS2C = JsonNumberView<S2COutput>;
+type InputMessage = Extract<WireC2S,{t:'input'}>;
+type InputPacket = InputMessage & Required<Pick<InputMessage,'seq'|'pitch'|'select_slot'|'crouch'|'reload'|'jump'|'shield'|'melee'|'ads'>> & {at:number};
+type StateMessage = Extract<WireS2C,{t:'state'}>;
+type Welcome = Extract<WireS2C,{t:'welcome'}>;
+type Joined = Extract<WireS2C,{t:'game_joined'}>;
+type StateFrame = PStateOutput & {tick:number;at:number};
+// The live page settings object comes from web/games/arena/v31/settings.js;
+// crates/arena/src/settings.rs::apply_browser_config handles it as loose JSON.
+type Config = {paused:boolean;sensitivity:number;bindings:Record<string,string[]> & {forward:string[];fire:string[]}};
+type DrawMethod = 'drawArrays'|'drawElements'|'drawArraysInstanced'|'drawElementsInstanced';
+type Qa = {inputs:InputPacket[];requests:unknown[];states:number;stateFrames:StateFrame[];shots:number;
+  joined:Joined|null;welcome:Welcome|null;draws:number;sockets:string[];focusCalls:number;captureCalls:number;
+  fullscreenCalls:number;fullscreenExitCalls:number;fullscreenSupported:boolean;rejectFullscreen:boolean;
+  errors:string[];gl?:{version:unknown;renderer:unknown};externalFullscreenExit?:()=>void};
+type WindowLike = {__v31Qa:Qa;__emberArenaSettings:Config;__emberInputPaused:boolean;
+  __emberPointerLockOwned:boolean;__emberCaptureClickHeld:boolean};
+declare global { interface Window extends WindowLike {} }
+type PageConsole = {type():string;text():string};
+type Page = {evaluate<R>(fn:()=>R):Promise<Awaited<R>>;evaluate<A,R>(fn:(arg:A)=>R,arg:A):Promise<Awaited<R>>;
+  waitForFunction(fn:()=>unknown,arg?:null,options?:{timeout:number}):Promise<void>;
+  waitForFunction<A>(fn:(arg:A)=>unknown,arg:A,options?:{timeout:number}):Promise<void>;
+  screenshot(options:{path:string}):Promise<Buffer>;goto(url:string):Promise<unknown>;reload():Promise<unknown>;
+  setViewportSize(size:{width:number;height:number}):Promise<void>;
+  locator(selector:string):{textContent():Promise<string|null>};
+  on(event:'pageerror',fn:(error:Error)=>void):void;on(event:'console',fn:(message:PageConsole)=>void):void};
+type Context = {route(pattern:string,fn:(route:{request():{url():string};abort():Promise<void>;continue():Promise<void>})=>Promise<void>):Promise<void>;
+  addInitScript(fn:(arg:{gameUrl:string;proto:number})=>void,arg:{gameUrl:string;proto:number}):Promise<void>;
+  newPage():Promise<Page>};
+type Browser = {newContext(options:{viewport:{width:number;height:number};deviceScaleFactor:number}):Promise<Context>;close():Promise<void>};
+type Traffic = {inputs:InputPacket[];states:number;stateFrames:StateFrame[];shots:number;draws:number;
+  gl:Qa['gl'];sockets:string[];errors:string[]};
+type Report = {passed:boolean;proto:number;checks:Array<{name:string}&Record<string,unknown>>;errors:string[];warnings:string[];
+  serverLog:string[];screenshots:Array<{file:string;sha256:string}>;limits:string[];
+  bundle?:{directory:string;sha256:string};serverError?:string;serverPid?:number;traffic?:Traffic;
+  failureState?:unknown;elapsedSeconds?:number;killshotPeer?:{matchingTicks:number;errors:string[]};
+  parkourCoverage?:string;killshotCoverage?:string;shotgunCoverage?:string};
 'use strict';
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const http = require('node:http');
-const net = require('node:net');
-const os = require('node:os');
-const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
-const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import path = require('node:path');
+import http = require('node:http');
+import net = require('node:net');
+import os = require('node:os');
+import crypto = require('node:crypto');
+import childProcess = require('node:child_process');
+const { spawn } = childProcess;
+const { chromium } = require(process.env["EMBER_QA_PLAYWRIGHT"] || 'playwright') as {chromium:{launch(options:unknown):Promise<Browser>}};
+
+function settingsConfig(value: unknown): Config {
+  assert(value && typeof value === 'object', 'Settings must be an object');
+  const record = value as Record<string, unknown>;
+  assert(typeof record['sensitivity'] === 'number', 'Settings sensitivity must be numeric');
+  const bindings = record['bindings'];
+  assert(bindings && typeof bindings === 'object', 'Settings bindings must be an object');
+  const keys = bindings as Record<string, unknown>;
+  assert(Array.isArray(keys['forward']) && Array.isArray(keys['fire']), 'Settings bindings are missing');
+  return value as Config;
+}
+
+function incomingS2C(value: unknown): WireS2C | null {
+  if (value === null) throw new TypeError('Cannot read properties of null');
+  if (typeof value !== 'object' || !('t' in value) || typeof value.t !== 'string') return null;
+  if (!['welcome', 'game_joined', 'state', 'shot', 'error'].includes(value.t)) return null;
+  return value as WireS2C;
+}
 
 const root = process.cwd(), webRoot = path.join(root, 'web');
-const output = path.resolve(process.env.EMBER_QA_OUTPUT || path.join(root, 'target', 'killshot-v31-browser'));
+const output = path.resolve(process.env["EMBER_QA_OUTPUT"] || path.join(root, 'target', 'killshot-v31-browser'));
 const webPort = 8088, gamePort = 7788, proto = 24;
 const origin = `http://127.0.0.1:${webPort}`, gameUrl = `ws://127.0.0.1:${gamePort}`;
 const entry = `${origin}/games/arena/v31/index.html`;
 const started = Date.now();
 const shotgunOnly = process.argv.includes('--shotgun-only');
 assert(process.argv.slice(2).every(argument => argument === '--shotgun-only'), 'Unknown browser test argument');
-const report = { passed: false, proto, checks: [], errors: [], warnings: [], serverLog: [], screenshots: [], limits: [
+const report:Report = { passed: false, proto, checks: [], errors: [], warnings: [], serverLog: [], screenshots: [], limits: [
   'Synthetic DOM events only; trusted pointer-lock/fullscreen permission is deliberately stubbed.',
   'Fullscreen state and refusal handling are tested with DOM stubs, not actual fullscreen layout or browser permissions.',
   'One rendered WASM player plus a passive protocol peer on a disposable private server; no claim about remote-player combat or trusted devices.',
   'No physical gamepad or native settings GUI coverage.',
 ] };
-let game, server, browser, page;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const check = (condition, name, details = {}) => {
+let game:childProcess.ChildProcess|undefined, server:http.Server|undefined, browser:Browser|undefined, page!:Page;
+const sleep = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const check = (condition:unknown, name:string, details:Record<string,unknown> = {}) => {
   assert(condition, name); report.checks.push({ name, ...details });
   console.log(`PASS ${name}`);
 };
-function listening(port) {
-  return new Promise(resolve => {
+function listening(port:number):Promise<boolean> {
+  return new Promise<boolean>(resolve => {
     const socket = net.connect({ host: '127.0.0.1', port });
     socket.once('connect', () => { socket.destroy(); resolve(true); });
     socket.once('error', () => { socket.destroy(); resolve(false); });
   });
 }
-const mime = file => ({ '.js': 'text/javascript', '.cjs': 'text/javascript', '.wasm': 'application/wasm',
-  '.html': 'text/html', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream');
+const mime = (file:string) => ({ '.js': 'text/javascript', '.cjs': 'text/javascript', '.wasm': 'application/wasm',
+  '.html': 'text/html', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' } as Record<string,string>)[path.extname(file)] || 'application/octet-stream';
 
 async function startServices() {
   fs.mkdirSync(output, { recursive: true });
@@ -58,14 +120,15 @@ async function startServices() {
   const pkg = fs.existsSync(path.join(versionPkg, 'arena_bg.wasm')) ? versionPkg : path.join(webRoot, 'pkg');
   for (const file of ['arena.js', 'arena_bg.wasm']) assert(fs.existsSync(path.join(pkg, file)), `Missing built ${file} in ${pkg}`);
   report.bundle = { directory: pkg, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(pkg, 'arena_bg.wasm'))).digest('hex') };
-  server = http.createServer((request, response) => {
+  const webServer = http.createServer((request, response) => {
     let pathname;
-    try { pathname = decodeURIComponent(new URL(request.url, origin).pathname); }
+    try { pathname = decodeURIComponent(new URL(request.url ?? '/', origin).pathname); }
     catch { response.writeHead(400); response.end(); return; }
     if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
     if (pathname === '/server.json') {
       response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify({ v: 'killshot-private-qa', hosts: [{ name: 'killshot-qa', ws: gameUrl, proto }], mirrors: [] })); return;
+      const book = { v: 'killshot-private-qa', hosts: [{ name: 'killshot-qa', ws: gameUrl, proto }], mirrors: [] } satisfies HostBook;
+      response.end(JSON.stringify(book)); return;
     }
     const packagePath = '/games/arena/v31/pkg/';
     const base = pathname.startsWith(packagePath) ? pkg : webRoot;
@@ -77,50 +140,63 @@ async function startServices() {
     response.writeHead(200, { 'Content-Type': mime(file), 'Cache-Control': 'no-store' });
     fs.createReadStream(file).pipe(response);
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(webPort, '127.0.0.1', resolve); });
-  const executable = process.env.EMBER_QA_SERVER || path.join(root, 'target', 'release', process.platform === 'win32' ? 'arena-server.exe' : 'arena-server');
+  server = webServer;
+  await new Promise<void>((resolve, reject) => { webServer.once('error', reject); webServer.listen(webPort, '127.0.0.1', () => resolve()); });
+  const executable = process.env["EMBER_QA_SERVER"] || path.join(root, 'target', 'release', process.platform === 'win32' ? 'arena-server.exe' : 'arena-server');
   assert(fs.existsSync(executable), `Missing server ${executable}`);
-  game = spawn(executable, ['--bind', `127.0.0.1:${gamePort}`, '--name', 'killshot-qa'], {
+  const startedGame = spawn(executable, ['--bind', `127.0.0.1:${gamePort}`, '--name', 'killshot-qa'], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  game.stdout.on('data', data => report.serverLog.push(String(data)));
-  game.stderr.on('data', data => report.serverLog.push(String(data)));
-  game.on('error', error => { report.serverError = String(error); });
-  if (game.pid) os.setPriority(game.pid, os.constants.priority.PRIORITY_LOW);
+  game = startedGame;
+  startedGame.stdout.on('data', data => report.serverLog.push(String(data)));
+  startedGame.stderr.on('data', data => report.serverLog.push(String(data)));
+  startedGame.on('error', error => { report.serverError = String(error); });
+  if (startedGame.pid) os.setPriority(startedGame.pid, os.constants.priority.PRIORITY_LOW);
   for (let tries = 0; tries < 80 && !await listening(gamePort); tries++) {
-    if (game.exitCode !== null || report.serverError) break;
+    if (startedGame.exitCode !== null || report.serverError) break;
     await sleep(100);
   }
-  assert(game.exitCode === null && await listening(gamePort), `Own server failed: ${report.serverError || report.serverLog.join('')}`);
-  report.serverPid = game.pid;
+  assert(startedGame.exitCode === null && await listening(gamePort), `Own server failed: ${report.serverError || report.serverLog.join('')}`);
+  if (startedGame.pid) report.serverPid = startedGame.pid;
 }
 
 // This is installed only into the disposable headless browser document. Native
 // DOM event routing remains real; devices and OS-facing methods never run.
-function instrument({ gameUrl, proto }) {
+function instrument({ gameUrl, proto }:{gameUrl:string;proto:number}) {
+  // This function is serialized into the page, so its wire guard lives here.
+  const outgoingInput = (value:unknown):InputMessage|null => {
+    if (value === null || typeof value !== 'object' || !('t' in value) || value.t !== 'input') return null;
+    return value as InputMessage;
+  };
+  const pageS2C = (value:unknown):WireS2C|null => {
+    if (value === null) throw new TypeError('Cannot read properties of null');
+    if (typeof value !== 'object' || !('t' in value) || typeof value.t !== 'string') return null;
+    if (value.t === 'state' && !Array.isArray((value as {players?:unknown}).players)) throw new TypeError('Missing state players');
+    return ['welcome', 'game_joined', 'state', 'shot', 'error'].includes(value.t) ? value as WireS2C : null;
+  };
   localStorage.setItem('ember-server-url-manual', '1');
   localStorage.setItem('ember-server-url', gameUrl);
   localStorage.setItem('ember-account', JSON.stringify({ handle: 'killshot-qa', id: 'private-killshot-qa' }));
   Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
   Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
-  window.__qa = { inputs: [], requests: [], states: 0, stateFrames: [], shots: 0, joined: null, welcome: null, draws: 0,
+  window.__v31Qa = { inputs: [], requests: [], states: 0, stateFrames: [], shots: 0, joined: null, welcome: null, draws: 0,
     sockets: [], focusCalls: 0, captureCalls: 0, fullscreenCalls: 0, fullscreenExitCalls: 0,
     fullscreenSupported: true, rejectFullscreen: false, errors: [] };
-  let locked = null, fullscreen = null;
+  let locked:Element|null = null, fullscreen:Element|null = null;
   Object.defineProperty(document, 'pointerLockElement', { get: () => locked, configurable: true });
   Object.defineProperty(document, 'fullscreenElement', { get: () => fullscreen, configurable: true });
-  Object.defineProperty(document, 'fullscreenEnabled', { get: () => window.__qa.fullscreenSupported, configurable: true });
+  Object.defineProperty(document, 'fullscreenEnabled', { get: () => window.__v31Qa.fullscreenSupported, configurable: true });
   HTMLElement.prototype.focus = function() {
-    window.__qa.focusCalls++;
+    window.__v31Qa.focusCalls++;
     this.dispatchEvent(new FocusEvent('focus'));
     this.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   };
-  window.focus = () => { window.__qa.focusCalls++; };
+  window.focus = () => { window.__v31Qa.focusCalls++; };
   Element.prototype.setPointerCapture = () => {};
   Element.prototype.releasePointerCapture = () => {};
   Element.prototype.hasPointerCapture = () => false;
   Element.prototype.requestPointerLock = function() {
-    window.__qa.captureCalls++; locked = this;
+    window.__v31Qa.captureCalls++; locked = this;
     queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
     return Promise.resolve();
   };
@@ -128,83 +204,91 @@ function instrument({ gameUrl, proto }) {
     locked = null; queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
   };
   Element.prototype.requestFullscreen = function() {
-    window.__qa.fullscreenCalls++;
-    if (window.__qa.rejectFullscreen) return Promise.reject(new DOMException('Synthetic fullscreen rejection.', 'NotAllowedError'));
+    window.__v31Qa.fullscreenCalls++;
+    if (window.__v31Qa.rejectFullscreen) return Promise.reject(new DOMException('Synthetic fullscreen rejection.', 'NotAllowedError'));
     fullscreen = this;
     queueMicrotask(() => document.dispatchEvent(new Event('fullscreenchange')));
     return Promise.resolve();
   };
   document.exitFullscreen = () => {
-    window.__qa.fullscreenExitCalls++; fullscreen = null;
+    window.__v31Qa.fullscreenExitCalls++; fullscreen = null;
     queueMicrotask(() => document.dispatchEvent(new Event('fullscreenchange')));
     return Promise.resolve();
   };
-  window.__qa.externalFullscreenExit = () => {
+  window.__v31Qa.externalFullscreenExit = () => {
     fullscreen = null;
     document.dispatchEvent(new Event('fullscreenchange'));
   };
   const NativeWebSocket = window.WebSocket;
   window.WebSocket = class ObservedWebSocket extends NativeWebSocket {
-    constructor(url, protocols) {
+    constructor(url:string|URL, protocols?:string|string[]) {
       if (String(url) !== gameUrl) throw new Error(`Non-private socket blocked: ${url}`);
       super(url, ...(protocols === undefined ? [] : [protocols]));
-      window.__qa.sockets.push(String(url));
+      window.__v31Qa.sockets.push(String(url));
       this.addEventListener('message', event => {
-        const message = JSON.parse(event.data);
+        const parsed:unknown = JSON.parse(String(event.data));
+        const message = pageS2C(parsed);
+        if (!message) return;
         if (message.t === 'welcome') {
-          window.__qa.welcome = message;
-          if (message.proto !== proto) window.__qa.errors.push(`Server protocol ${message.proto}, expected ${proto}`);
+          window.__v31Qa.welcome = message;
+          if (message.proto !== proto) window.__v31Qa.errors.push(`Server protocol ${message.proto}, expected ${proto}`);
         }
-        if (message.t === 'game_joined') window.__qa.joined = message;
+        if (message.t === 'game_joined') window.__v31Qa.joined = message;
         if (message.t === 'state') {
-          window.__qa.states++;
-          const mine = message.players.find(player => player.id === window.__qa.joined?.id);
+          window.__v31Qa.states++;
+          const mine = message.players.find(player => player.id === window.__v31Qa.joined?.id);
           if (mine) {
-            window.__qa.stateFrames.push({ tick: message.tick, at: performance.now(), ...mine });
-            if (window.__qa.stateFrames.length > 4000) window.__qa.stateFrames.shift();
+            window.__v31Qa.stateFrames.push({ tick: message.tick, at: performance.now(), ...mine });
+            if (window.__v31Qa.stateFrames.length > 4000) window.__v31Qa.stateFrames.shift();
           }
         }
-        if (message.t === 'shot') window.__qa.shots++;
-        if (message.t === 'error') window.__qa.errors.push(message.message);
+        if (message.t === 'shot') window.__v31Qa.shots++;
+        if (message.t === 'error') window.__v31Qa.errors.push(message.message);
       });
     }
-    send(data) {
-      const message = JSON.parse(data);
-      if (message.t === 'input') window.__qa.inputs.push({ ...message, at: performance.now() });
-      else window.__qa.requests.push(message);
+    override send(data:string) {
+      // Preserve every outgoing JSON value in requests; only input packets
+      // enter the typed packet list.
+      const parsed:unknown = JSON.parse(data);
+      const message = outgoingInput(parsed);
+      if (message) window.__v31Qa.inputs.push({ ...message, at: performance.now() } as InputPacket);
+      else window.__v31Qa.requests.push(parsed);
       return super.send(data);
     }
   };
   const getContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function(type, ...args) {
-    const context = getContext.call(this, type, ...args);
+  HTMLCanvasElement.prototype.getContext = function(this:HTMLCanvasElement, type:string, ...args:unknown[]) {
+    const context = Reflect.apply(getContext, this, [type, ...args]) as RenderingContext|null;
     if (type === 'webgl2' && context) {
-      const debug = context.getExtension('WEBGL_debug_renderer_info');
-      window.__qa.gl = { version: context.getParameter(context.VERSION),
-        renderer: context.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : context.RENDERER) };
+      const gl = context as WebGL2RenderingContext;
+      const debug = gl.getExtension('WEBGL_debug_renderer_info');
+      window.__v31Qa.gl = { version: gl.getParameter(gl.VERSION),
+        renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
     }
     return context;
-  };
-  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
-    const original = WebGL2RenderingContext.prototype[method];
-    WebGL2RenderingContext.prototype[method] = function(...args) { window.__qa.draws++; return original.apply(this, args); };
+  } as typeof getContext;
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as DrawMethod[]) {
+    const original = Reflect.get(WebGL2RenderingContext.prototype, method) as Function;
+    Reflect.set(WebGL2RenderingContext.prototype, method, function(this:WebGL2RenderingContext,...args:number[]) {
+      window.__v31Qa.draws++; return Reflect.apply(original, this, args);
+    });
   }
 }
 
-async function domClick(selector) {
+async function domClick(selector:string) {
   await page.evaluate(selector => {
     const target = document.querySelector(selector);
-    if (!target || target.disabled) throw new Error(`Missing/disabled ${selector}`);
+    if (!target || (target as HTMLButtonElement).disabled) throw new Error(`Missing/disabled ${selector}`);
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
   }, selector);
 }
 async function frames(count = 2) {
-  await page.evaluate(count => new Promise(resolve => {
+  await page.evaluate(count => new Promise<void>(resolve => {
     const step = () => { if (--count <= 0) resolve(); else requestAnimationFrame(step); };
     requestAnimationFrame(step);
   }), count);
 }
-async function key(code, down, target = '#ember-root canvas', repeat = false) {
+async function key(code:string, down:boolean, target = '#ember-root canvas', repeat = false) {
   await page.evaluate(({ code, down, target, repeat }) => {
     const element = document.querySelector(target) || document.body;
     element.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {
@@ -213,17 +297,28 @@ async function key(code, down, target = '#ember-root canvas', repeat = false) {
     }));
   }, { code, down, target, repeat });
 }
-async function pointer(button, down, target = '#ember-root canvas') {
+async function pointer(button:number, down:boolean, target = '#ember-root canvas') {
   await page.evaluate(({ button, down, target }) => {
     const element = document.querySelector(target);
     if (!element) throw new Error(`Missing pointer target ${target}`);
     element.dispatchEvent(new PointerEvent(down ? 'pointerdown' : 'pointerup', {
       bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true,
-      button, buttons: down ? [1, 4, 2][button] : 0, clientX: 400, clientY: 300,
+      button, buttons: down ? [1, 4, 2][button] as number : 0, clientX: 400, clientY: 300,
     }));
   }, { button, down, target });
 }
-async function motion(dx, dy = 0) {
+async function captureMouse() {
+  const before = await page.evaluate(() => ({ captures: window.__v31Qa.captureCalls, shots: window.__v31Qa.shots }));
+  const mark = await index();
+  await pointer(0, true);
+  let packets: InputPacket[];
+  try { packets = await packetsAfter(mark, 3); }
+  finally { await pointer(0, false); }
+  const after = await page.evaluate(() => ({ captures: window.__v31Qa.captureCalls, shots: window.__v31Qa.shots }));
+  check(after.captures === before.captures + 1 && after.shots === before.shots
+    && packets.every(input => !input.fire), 'first primary canvas press captures and fires nothing');
+}
+async function motion(dx:number, dy = 0) {
   await page.evaluate(({ dx, dy }) => {
     const event = new PointerEvent('pointermove', { bubbles: true, cancelable: true,
       pointerType: 'mouse', pointerId: 1, isPrimary: true, button: -1, buttons: 0, clientX: 410, clientY: 300 });
@@ -231,54 +326,58 @@ async function motion(dx, dy = 0) {
       // Chromium returns [] for an untrusted event by default; give winit its
       // single authored event instead of accidentally testing zero movement.
       getCoalescedEvents: { value: () => [event] } });
-    document.querySelector('#ember-root canvas').dispatchEvent(event);
+    document.querySelector('#ember-root canvas')!.dispatchEvent(event);
   }, { dx, dy });
 }
-const config = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__emberArenaSettings)));
-async function slider(value) {
+const config = async () => settingsConfig(await page.evaluate(() => JSON.parse(JSON.stringify(window.__emberArenaSettings)) as unknown));
+async function slider(value:number) {
   await page.evaluate(value => {
-    const slider = document.querySelector('#arena-sensitivity');
+    const slider = document.querySelector<HTMLInputElement>('#arena-sensitivity')!;
     slider.value = String(value); slider.dispatchEvent(new Event('input', { bubbles: true }));
   }, value);
 }
-const actionSelector = label => `.binding-button[aria-label^="Change ${label}:"]`;
-async function rebind(label, code) {
+const actionSelector = (label:string) => `.binding-button[aria-label^="Change ${label}:"]`;
+async function rebind(label:string, code:string) {
   await domClick(actionSelector(label));
   await key(code, true, '#arena-settings'); await key(code, false, '#arena-settings');
 }
-async function openMenu(queuedKeys = []) {
+async function openMenu(queuedKeys:string[] = []) {
   const mark = await page.evaluate(queuedKeys => {
-    const canvas = document.querySelector('#ember-root canvas');
+    const canvas = document.querySelector('#ember-root canvas')!;
     for (const code of queuedKeys) canvas.dispatchEvent(new KeyboardEvent('keydown', { code,
       key: code === 'Space' ? ' ' : code, bubbles: true, cancelable: true }));
     // Sample and dispatch Escape in one JS turn, so an earlier normal send
     // cannot race into the interval labelled "paused" across protocol roundtrips.
-    const mark = window.__qa.inputs.length;
-    for (const type of ['keydown', 'keyup']) canvas.dispatchEvent(new KeyboardEvent(type,
-      { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+    const mark = window.__v31Qa.inputs.length;
+    const escape = () => { for (const type of ['keydown', 'keyup']) canvas.dispatchEvent(new KeyboardEvent(type,
+      { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true })); };
+    if (document.pointerLockElement) escape();
+    escape();
     return mark;
   }, queuedKeys);
-  await page.waitForFunction(() => document.querySelector('#arena-settings').open && window.__emberInputPaused);
+  await page.waitForFunction(() => document.querySelector<HTMLDialogElement>('#arena-settings')!.open && window.__emberInputPaused);
   await frames();
   return mark;
 }
 async function resume() {
+  const captures = await page.evaluate(() => window.__v31Qa.captureCalls);
   await domClick('#settings-resume');
-  await page.waitForFunction(() => !document.querySelector('#arena-settings').open && !window.__emberArenaSettings.paused);
+  await page.waitForFunction(() => !document.querySelector<HTMLDialogElement>('#arena-settings')!.open && !window.__emberArenaSettings.paused);
   await frames(3);
+  check(await page.evaluate(() => window.__v31Qa.captureCalls) === captures, 'Resume leaves the mouse free for a deliberate canvas press');
 }
-async function index() { return page.evaluate(() => window.__qa.inputs.length); }
-async function packetsAfter(start, minimum = 4) {
-  await page.waitForFunction(({ start, minimum }) => window.__qa.inputs.length >= start + minimum, { start, minimum }, { timeout: 10000 });
-  return page.evaluate(start => window.__qa.inputs.slice(start), start);
+async function index() { return page.evaluate(() => window.__v31Qa.inputs.length); }
+async function packetsAfter(start:number, minimum = 4) {
+  await page.waitForFunction(({ start, minimum }) => window.__v31Qa.inputs.length >= start + minimum, { start, minimum }, { timeout: 10000 });
+  return page.evaluate(start => window.__v31Qa.inputs.slice(start), start);
 }
-const moving = input => Math.hypot(input.mx, input.my) > 0.1;
-const neutral = input => Math.abs(input.mx) < 1e-7 && Math.abs(input.my) < 1e-7
-  && ['fire', 'ads', 'sprint', 'crouch', 'reload', 'jump', 'shield', 'melee'].every(name => input[name] === false)
+const moving = (input:InputPacket) => Math.hypot(input.mx, input.my) > 0.1;
+const neutral = (input:InputPacket) => Math.abs(input.mx) < 1e-7 && Math.abs(input.my) < 1e-7
+  && (['fire', 'ads', 'sprint', 'crouch', 'reload', 'jump', 'shield', 'melee'] as const).every(name => input[name] === false)
   && (input.select_slot || 0) === 0;
-const yaw = input => Math.atan2(input.az, input.ax);
-const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-async function shot(name) {
+const yaw = (input:InputPacket) => Math.atan2(input.az, input.ax);
+const angleDelta = (a:number, b:number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+async function shot(name:string) {
   const file = path.join(output, `${name}.png`);
   const bytes = await page.screenshot({ path: file });
   report.screenshots.push({ file, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
@@ -287,23 +386,24 @@ async function shot(name) {
 const fullscreenSnapshot = () => page.evaluate(() => ({
   state: document.querySelector('#settings-fullscreen-state')?.textContent.trim(),
   help: document.querySelector('#settings-fullscreen-help')?.textContent.trim(),
-  disabled: document.querySelector('#settings-fullscreen')?.disabled,
+  disabled: document.querySelector<HTMLButtonElement>('#settings-fullscreen')?.disabled,
   wholeDocument: document.fullscreenElement === document.documentElement,
   active: Boolean(document.fullscreenElement),
-  menu: document.querySelector('#arena-settings').open,
+  menu: document.querySelector<HTMLDialogElement>('#arena-settings')!.open,
   paused: window.__emberArenaSettings.paused,
   inputPaused: window.__emberInputPaused,
   bindings: JSON.stringify(window.__emberArenaSettings.bindings),
-  captures: window.__qa.captureCalls,
-  enters: window.__qa.fullscreenCalls,
-  exits: window.__qa.fullscreenExitCalls,
+  captures: window.__v31Qa.captureCalls,
+  enters: window.__v31Qa.fullscreenCalls,
+  exits: window.__v31Qa.fullscreenExitCalls,
 }));
-async function waitFullscreen(state) {
+async function waitFullscreen(state:string) {
   await page.waitForFunction(state => document.querySelector('#settings-fullscreen-state')?.textContent.trim() === state,
     state, { timeout: 5000 });
 }
-async function fullscreenMenu(phase) {
+async function fullscreenMenu(phase:string) {
   const before = await fullscreenSnapshot();
+  const inMatch = phase === 'in match';
   check(before.state === 'Windowed' && !before.active && !before.disabled,
     `${phase}: menu fullscreen control starts supported and windowed`);
   // Use the complete authored pointer gesture while a binding capture is armed.
@@ -314,30 +414,33 @@ async function fullscreenMenu(phase) {
   await domClick('#settings-fullscreen');
   await waitFullscreen('Fullscreen');
   let state = await fullscreenSnapshot();
-  check(state.wholeDocument && state.enters === before.enters + 1 && state.menu
-    && state.paused && state.inputPaused && state.captures === before.captures
+  check(state.wholeDocument && state.enters === before.enters + 1 && state.menu === !inMatch
+    && state.paused === !inMatch && state.inputPaused === !inMatch && state.captures === before.captures + Number(inMatch)
     && state.bindings === before.bindings,
-  `${phase}: fullscreen pointer gesture enters the whole document without rebinding or resuming`, state);
-  // Either retaining or cancelling the pending capture is acceptable; make the
-  // remainder of this fixture independent of that UI choice.
+  `${phase}: fullscreen pointer gesture enters the whole document with the current capture ladder and no rebinding`, state);
+  await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#settings-fullscreen')!.disabled);
+  if (inMatch) await domClick('#btn-settings');
+  // The fullscreen button cleared binding capture. Once entry completes,
+  // Escape reaches the page's leave-fullscreen rung in either phase.
   await key('Escape', true, '#arena-settings'); await key('Escape', false, '#arena-settings');
-  await domClick('#settings-fullscreen'); await waitFullscreen('Windowed');
+  await waitFullscreen('Windowed');
   state = await fullscreenSnapshot();
   check(!state.active && state.exits === before.exits + 1 && state.menu
-    && state.paused && state.inputPaused && state.captures === before.captures,
-  `${phase}: menu fullscreen exit keeps gameplay paused`);
+    && state.paused && state.inputPaused && state.captures === before.captures + Number(inMatch),
+  `${phase}: Escape leave-fullscreen rung exits once and keeps the menu paused`);
 
   await domClick('#settings-fullscreen'); await waitFullscreen('Fullscreen');
   const exits = (await fullscreenSnapshot()).exits;
-  await page.evaluate(() => window.__qa.externalFullscreenExit());
+  await page.evaluate(() => window.__v31Qa.externalFullscreenExit!());
   await waitFullscreen('Windowed');
+  if (inMatch) await domClick('#btn-settings');
   state = await fullscreenSnapshot();
   check(!state.active && state.exits === exits && state.menu && state.paused
-    && state.inputPaused && state.captures === before.captures,
+    && state.inputPaused && state.captures === before.captures + 2 * Number(inMatch),
   `${phase}: external fullscreen exit synchronizes status without recapturing`);
 
   const helpBefore = state.help;
-  await page.evaluate(() => { window.__qa.rejectFullscreen = true; });
+  await page.evaluate(() => { window.__v31Qa.rejectFullscreen = true; });
   await domClick('#settings-fullscreen');
   await page.waitForFunction(previous => {
     const text = document.querySelector('#settings-fullscreen-help')?.textContent.trim();
@@ -345,54 +448,102 @@ async function fullscreenMenu(phase) {
   }, helpBefore, { timeout: 5000 });
   state = await fullscreenSnapshot();
   check(state.state === 'Windowed' && !state.active && state.menu && state.paused && state.inputPaused
-    && state.captures === before.captures && /refus|deni|could not|fail|block|not allow/i.test(state.help),
+    && state.captures === before.captures + 3 * Number(inMatch) && /refus|deni|could not|fail|block|not allow/i.test(String(state.help)),
   `${phase}: rejected fullscreen request reports an error without resuming`, { help: state.help });
-  await page.evaluate(() => { window.__qa.rejectFullscreen = false; });
-  await page.evaluate(() => { window.__qa.fullscreenSupported = false; window.__qa.externalFullscreenExit(); });
+  await page.evaluate(() => { window.__v31Qa.rejectFullscreen = false; });
+  await page.evaluate(() => { window.__v31Qa.fullscreenSupported = false; window.__v31Qa.externalFullscreenExit!(); });
   state = await fullscreenSnapshot();
-  check(state.disabled && state.menu && state.paused && /unavailable/i.test(state.help),
+  check(state.disabled && state.menu && state.paused && /unavailable/i.test(String(state.help)),
     `${phase}: unsupported fullscreen is disabled with a browser fallback hint`);
-  await page.evaluate(() => { window.__qa.fullscreenSupported = true; window.__qa.externalFullscreenExit(); });
+  await page.evaluate(() => { window.__v31Qa.fullscreenSupported = true; window.__v31Qa.externalFullscreenExit!(); });
 }
 
 async function fullscreenSharedButton() {
   const before = await fullscreenSnapshot();
   check(!before.menu && !before.paused && !before.active, 'shared fullscreen test begins in active windowed gameplay');
-  await domClick('#btn-fullscreen'); await waitFullscreen('Fullscreen');
-  let state = await fullscreenSnapshot();
-  check(state.wholeDocument && !state.menu && !state.paused && !state.inputPaused
-    && state.captures === before.captures, 'in-match shared button uses the same fullscreen state without changing controls');
+  const mark = await index();
+  // Confirm lock and two frames before the second press, all in one page call.
+  // A slow browser fails by its timing bound; an absent entry-window rung fails
+  // the held-click assertion below.
+  await page.evaluate(async () => {
+    const button = document.querySelector<HTMLButtonElement>('#btn-fullscreen');
+    const canvas = document.querySelector<HTMLCanvasElement>('#ember-root canvas');
+    if (!button || !canvas) throw new Error('Fullscreen button or game canvas is missing');
+    const confirmed = (eventName: string, ready: () => boolean, label: string) => new Promise<number>((resolve, reject) => {
+      const onChange = () => {
+        if (!ready()) return;
+        window.clearTimeout(timer);
+        document.removeEventListener(eventName, onChange);
+        resolve(performance.now());
+      };
+      const timer = window.setTimeout(() => {
+        document.removeEventListener(eventName, onChange);
+        reject(new Error(`${label} timing bound missed: no confirmation within 1500 ms`));
+      }, 1500);
+      document.addEventListener(eventName, onChange);
+    });
+    const lock = confirmed('pointerlockchange',
+      () => document.pointerLockElement === canvas && window.__emberPointerLockOwned,
+      'Pointer lock');
+    const fullscreen = confirmed('fullscreenchange',
+      () => document.fullscreenElement === document.documentElement,
+      'Fullscreen');
+    const clickAt = performance.now();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    const [, fullscreenAt] = await Promise.all([lock, fullscreen]);
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const sinceClick = performance.now() - clickAt;
+    const sinceFullscreen = performance.now() - fullscreenAt;
+    if (sinceClick >= 500 || sinceFullscreen >= 500) {
+      throw new Error(`Fullscreen entry timing bound missed after two frames: ${sinceClick.toFixed(1)} ms since click, ${sinceFullscreen.toFixed(1)} ms since entry (limit 500 ms)`);
+    }
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true,
+      pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 1,
+      clientX: 400, clientY: 300 }));
+    if (!window.__emberCaptureClickHeld) throw new Error('Fullscreen entry-window press was not consumed after confirmed lock');
+  });
+  let state;
+  let packets: InputPacket[];
+  try {
+    await waitFullscreen('Fullscreen');
+    state = await fullscreenSnapshot();
+    check(state.wholeDocument && !state.menu && !state.paused && !state.inputPaused
+      && state.captures === before.captures + 1, 'in-match shared button enters fullscreen and captures the mouse');
+    packets = await packetsAfter(mark, 3);
+  } finally { await pointer(0, false); }
+  check(packets.every(input => !input.fire),
+    'a second press within the fullscreen entry window is consumed before firing');
   await domClick('#btn-fullscreen'); await waitFullscreen('Windowed');
   state = await fullscreenSnapshot();
   check(!state.active && !state.menu && !state.paused && !state.inputPaused
-    && state.captures === before.captures, 'in-match shared button exits fullscreen without changing controls');
+    && state.captures === before.captures + 1, 'in-match shared button exits fullscreen without changing controls');
 }
 
 async function preferencesBeforeMatch() {
   await page.goto(entry);
-  await page.waitForFunction(() => window.__qa.welcome && document.querySelector('#host-chip').textContent.includes('killshot-qa'), null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__v31Qa.welcome && document.querySelector('#host-chip')!.textContent.includes('killshot-qa'), null, { timeout: 60000 });
   await domClick('#btn-settings');
-  check(await page.evaluate(() => document.querySelector('#arena-settings').open && window.__emberInputPaused), 'settings opens before a match');
+  check(await page.evaluate(() => document.querySelector<HTMLDialogElement>('#arena-settings')!.open && window.__emberInputPaused), 'settings opens before a match');
   await fullscreenMenu('before match');
   await slider(2);
   await rebind('Move forward', 'KeyS');
-  check((await config()).bindings.forward[0] === 'KeyW' && /already used/.test(await page.locator('#settings-feedback').textContent()), 'duplicate assignment rejected');
+  check((await config()).bindings.forward[0] === 'KeyW' && /already used/.test((await page.locator('#settings-feedback').textContent()) ?? ''), 'duplicate assignment rejected');
   await key('F11', true, '#arena-settings'); await key('F11', false, '#arena-settings');
-  check((await config()).bindings.forward[0] === 'KeyW' && /reserved|unsupported/.test(await page.locator('#settings-feedback').textContent()), 'reserved key rejected');
+  check((await config()).bindings.forward[0] === 'KeyW' && /reserved|unsupported/.test((await page.locator('#settings-feedback').textContent()) ?? ''), 'reserved key rejected');
   await key('Escape', true, '#arena-settings'); await key('Escape', false, '#arena-settings');
   await rebind('Move forward', 'KeyI');
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('ember-killshot-settings-v1')));
+  const saved = settingsConfig(await page.evaluate(() => JSON.parse(String(localStorage.getItem('ember-killshot-settings-v1'))) as unknown));
   check(saved.sensitivity === 2 && saved.bindings.forward[0] === 'KeyI', 'preferences save through real menu');
   await page.reload();
-  await page.waitForFunction(() => window.__qa.welcome, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__v31Qa.welcome, null, { timeout: 60000 });
   check((await config()).sensitivity === 2 && (await config()).bindings.forward[0] === 'KeyI', 'preferences survive page reload');
   await domClick('#btn-settings');
   await page.setViewportSize({ width: 390, height: 844 });
   await frames();
   const layout = await page.evaluate(() => {
-    const dialog = document.querySelector('#arena-settings'), bounds = dialog.getBoundingClientRect();
-    const content = dialog.querySelector('.settings-inner');
-    const resume = document.querySelector('#settings-resume').getBoundingClientRect();
+    const dialog = document.querySelector<HTMLDialogElement>('#arena-settings')!, bounds = dialog.getBoundingClientRect();
+    const content = dialog.querySelector('.settings-inner')!;
+    const resume = document.querySelector<HTMLButtonElement>('#settings-resume')!.getBoundingClientRect();
     return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
       width: innerWidth, height: innerHeight, scroll: content.scrollHeight > content.clientHeight,
       overflow: getComputedStyle(content).overflowY, resumeTop: resume.top, resumeBottom: resume.bottom };
@@ -401,9 +552,9 @@ async function preferencesBeforeMatch() {
     && layout.resumeTop >= layout.top && layout.resumeBottom <= layout.bottom
     && (!layout.scroll || ['auto', 'scroll'].includes(layout.overflow)), '390px settings dialog fits, scrolls and keeps Resume visible', layout);
   const display = await page.evaluate(() => {
-    const button = document.querySelector('#settings-fullscreen'), state = document.querySelector('#settings-fullscreen-state');
+    const button = document.querySelector<HTMLButtonElement>('#settings-fullscreen')!, state = document.querySelector('#settings-fullscreen-state')!;
     const bounds = button.getBoundingClientRect(), stateBounds = state.getBoundingClientRect();
-    const content = document.querySelector('#arena-settings .settings-inner').getBoundingClientRect();
+    const content = document.querySelector('#arena-settings .settings-inner')!.getBoundingClientRect();
     return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
       contentTop: content.top, contentBottom: content.bottom, width: bounds.width, height: bounds.height,
       stateTop: stateBounds.top, stateBottom: stateBounds.bottom, stateHeight: stateBounds.height,
@@ -424,22 +575,24 @@ async function preferencesBeforeMatch() {
 
 async function joinPrivateMatch() {
   await page.evaluate(({ lobby, password }) => {
-    for (const [id, value] of [['lobby-name', lobby], ['lobby-pw', password], ['lobby-map', 'freight-yard']]) {
-      const element = document.getElementById(id); element.value = value;
+    for (const [id, value] of [['lobby-name', lobby], ['lobby-pw', password], ['lobby-map', 'freight-yard']] as Array<[string,string]>) {
+      const element = document.getElementById(id)! as HTMLInputElement; element.value = value;
       element.dispatchEvent(new Event('input', { bubbles: true })); element.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }, { lobby: `controls-${Date.now().toString(36)}`, password: crypto.randomUUID() });
   await domClick('#btn-create');
-  await page.waitForFunction(() => window.__qa.joined && window.__qa.draws > 40
-    && !document.querySelector('#settings-resume').disabled, null, { timeout: 60000 });
-  const details = await page.evaluate(() => ({ welcome: window.__qa.welcome, gl: window.__qa.gl, joined: window.__qa.joined }));
-  check(details.welcome.proto === proto && details.gl && details.joined, 'actual WASM joins owned protocol24 server and draws WebGL2', details);
+  await page.waitForFunction(() => window.__v31Qa.joined && window.__v31Qa.draws > 40
+    && !document.querySelector<HTMLButtonElement>('#settings-resume')!.disabled, null, { timeout: 60000 });
+  const details = await page.evaluate(() => ({ welcome: window.__v31Qa.welcome, gl: window.__v31Qa.gl, joined: window.__v31Qa.joined }));
+  check(details.welcome!.proto === proto && details.gl && details.joined, 'actual WASM joins owned protocol24 server and draws WebGL2', details);
   check((await config()).paused, 'match begins paused until explicit Resume');
   const pausedMark = await index();
   await fullscreenMenu('in match');
   check((await packetsAfter(pausedMark)).every(neutral), 'fullscreen menu interactions keep every actual outgoing action neutral');
   await resume();
   await fullscreenSharedButton();
+  await page.evaluate(() => document.exitPointerLock());
+  await captureMouse();
   const mark = await index(); await key('KeyW', true);
   check((await packetsAfter(mark)).some(moving), 'default W produces actual movement packets');
   await key('KeyW', false); await packetsAfter(await index());
@@ -449,7 +602,7 @@ async function lookTrial() {
   const prior = (await packetsAfter(await index(), 3)).at(-1);
   const mark = await index(); await motion(10);
   const after = (await packetsAfter(mark, 4)).at(-1);
-  return angleDelta(yaw(after), yaw(prior));
+  return angleDelta(yaw(after!), yaw(prior!));
 }
 
 async function pauseSafety() {
@@ -459,14 +612,14 @@ async function pauseSafety() {
   check(held.some(input => moving(input) && input.fire), 'precondition held W and left mouse reach real client');
   // Queue edge intents immediately before Escape, with no wait for a send tick.
   mark = await openMenu(['Space', 'KeyE', 'KeyQ', 'KeyR', 'KeyC', 'ShiftLeft']);
-  const before = await page.evaluate(() => ({ states: window.__qa.states, draws: window.__qa.draws,
-    captures: window.__qa.captureCalls, input: window.__qa.inputs.at(-1) }));
+  const before = await page.evaluate(() => ({ states: window.__v31Qa.states, draws: window.__v31Qa.draws,
+    captures: window.__v31Qa.captureCalls, input: window.__v31Qa.inputs.at(-1) }));
   await motion(30, 15);
   await pointer(2, true); await pointer(2, false);
   const paused = await packetsAfter(mark, 9);
-  const after = await page.evaluate(() => ({ states: window.__qa.states, draws: window.__qa.draws, captures: window.__qa.captureCalls }));
+  const after = await page.evaluate(() => ({ states: window.__v31Qa.states, draws: window.__v31Qa.draws, captures: window.__v31Qa.captureCalls }));
   check(paused.every(neutral), 'menu neutralizes every outgoing action and pending edge', { packets: paused.length });
-  check(paused.every(input => Math.abs(angleDelta(yaw(input), yaw(before.input))) < 1e-6 && Math.abs(input.pitch - before.input.pitch) < 1e-6), 'mouse look stays fixed while menu open');
+  check(paused.every(input => Math.abs(angleDelta(yaw(input), yaw(before.input!))) < 1e-6 && Math.abs(input.pitch - before.input!.pitch) < 1e-6), 'mouse look stays fixed while menu open');
   check(after.states > before.states && after.draws > before.draws, 'server snapshots and rendering continue while paused', { before, after });
   check(after.captures === before.captures, 'menu interaction never recaptures pointer');
   await shot('settings-in-match');
@@ -480,7 +633,7 @@ async function pauseSafety() {
   await packetsAfter(await index(), 3);
 }
 
-async function remappedPlay(baseLook) {
+async function remappedPlay(baseLook:number) {
   await openMenu(); await slider(2); await rebind('Move forward', 'KeyI');
   await domClick(actionSelector('Fire')); await pointer(1, true, '#arena-settings'); await pointer(1, false, '#arena-settings');
   await frames(3); await resume();
@@ -489,6 +642,7 @@ async function remappedPlay(baseLook) {
   await key('KeyW', false); mark = await index(); await key('KeyI', true);
   check((await packetsAfter(mark)).some(moving), 'new I binding moves through actual outgoing packets');
   await key('KeyI', false); await packetsAfter(await index(), 3);
+  await captureMouse();
   const doubleLook = await lookTrial();
   check(Math.abs(baseLook - 0.026) < 0.001 && Math.abs(doubleLook / baseLook - 2) < 0.03,
     'same authored 10px mouse delta produces double yaw at sensitivity2', { baseLook, doubleLook, ratio: doubleLook / baseLook });
@@ -497,73 +651,76 @@ async function remappedPlay(baseLook) {
   await pointer(0, false); mark = await index(); await pointer(1, true);
   check((await packetsAfter(mark)).some(input => input.fire), 'middle mouse mapping produces actual fire intent');
   await pointer(1, false); await packetsAfter(await index(), 3);
-  report.traffic = await page.evaluate(() => ({ inputs: window.__qa.inputs, states: window.__qa.states, stateFrames: window.__qa.stateFrames, shots: window.__qa.shots,
-    draws: window.__qa.draws, gl: window.__qa.gl, sockets: window.__qa.sockets, errors: window.__qa.errors }));
-  check(report.traffic.errors.length === 0, 'real-server traffic contains no protocol or application errors');
-  check(report.traffic.stateFrames.length > 10 && report.traffic.stateFrames.every(state =>
+  report.traffic = await page.evaluate(() => ({ inputs: window.__v31Qa.inputs, states: window.__v31Qa.states, stateFrames: window.__v31Qa.stateFrames, shots: window.__v31Qa.shots,
+    draws: window.__v31Qa.draws, gl: window.__v31Qa.gl, sockets: window.__v31Qa.sockets, errors: window.__v31Qa.errors }));
+  check(report.traffic!.errors.length === 0, 'real-server traffic contains no protocol or application errors');
+  check(report.traffic!.stateFrames.length > 10 && report.traffic!.stateFrames.every(state =>
     state.parkour && Object.values(state.parkour).every(value =>
       typeof value !== 'number' || Number.isFinite(value))),
   'actual authoritative snapshots carry finite protocol24 parkour state');
   report.parkourCoverage = 'Wire state and normal movement/settings routing only; use network-parkour.cjs for eight-player authored-route assertions.';
-  await page.reload(); await page.waitForFunction(() => window.__qa.welcome, null, { timeout: 60000 });
+  await page.reload(); await page.waitForFunction(() => window.__v31Qa.welcome, null, { timeout: 60000 });
   const persisted = await config();
   check(persisted.sensitivity === 2 && persisted.bindings.forward[0] === 'KeyI' && persisted.bindings.fire[0] === 'Mouse1', 'in-match remaps and sensitivity survive reload');
   await domClick('#btn-settings'); await domClick('#settings-reset');
-  await page.reload(); await page.waitForFunction(() => window.__qa.welcome, null, { timeout: 60000 });
+  await page.reload(); await page.waitForFunction(() => window.__v31Qa.welcome, null, { timeout: 60000 });
   const reset = await config();
   check(reset.sensitivity === 1 && reset.bindings.forward[0] === 'KeyW' && reset.bindings.fire[0] === 'Mouse0', 'restored defaults also persist across reload');
 }
 
-const currentState = () => page.evaluate(() => window.__qa.stateFrames.at(-1));
-async function waitState(predicate, argument) {
+const currentState = () => page.evaluate(() => window.__v31Qa.stateFrames.at(-1)!);
+async function waitState<A>(predicate:(state:StateFrame,argument:A)=>boolean, argument?:A):Promise<StateFrame> {
   await page.waitForFunction(({ predicate, argument }) => {
-    const state = window.__qa.stateFrames.at(-1);
+    const state = window.__v31Qa.stateFrames.at(-1);
     return state && new Function('state', 'argument', `return (${predicate})(state, argument)`)(state, argument);
   }, { predicate: predicate.toString(), argument }, { timeout: 10000 });
   return currentState();
 }
-async function tap(code) {
+async function tap(code:string) {
   const mark = await index(); await key(code, true);
   await packetsAfter(mark, 2); await key(code, false); await frames(2);
 }
-async function createLoadoutMatch(weapon, loadout = 'custom') {
+async function createLoadoutMatch(weapon:number, loadout = 'custom') {
   const credentials = { lobby: `v31-${weapon}-${crypto.randomUUID().slice(0, 8)}`, password: crypto.randomUUID() };
   await page.reload();
-  await page.waitForFunction(() => window.__qa.welcome, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__v31Qa.welcome, null, { timeout: 60000 });
   await page.evaluate(({ lobby, password, weapon, loadout }) => {
     for (const [id, value] of [['lobby-name', lobby], ['lobby-pw', password], ['lobby-map', 'harbor'],
-      ['lobby-mode', 'ffa'], ['lobby-loadout', loadout], ['lobby-starting-weapon', String(weapon)]]) {
-      const element = document.getElementById(id); element.value = value;
+      ['lobby-mode', 'ffa'], ['lobby-loadout', loadout], ['lobby-starting-weapon', String(weapon)]] as Array<[string,string]>) {
+      const element = document.getElementById(id)! as HTMLInputElement; element.value = value;
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }, { ...credentials, weapon, loadout });
-  const choice = await page.evaluate(() => ({ disabled: document.querySelector('#lobby-starting-weapon').disabled,
-    mode: document.querySelector('#lobby-mode').value, hint: document.querySelector('#loadout-help').textContent }));
+  const choice = await page.evaluate(() => ({ disabled: document.querySelector<HTMLSelectElement>('#lobby-starting-weapon')!.disabled,
+    mode: document.querySelector<HTMLSelectElement>('#lobby-mode')!.value, hint: document.querySelector('#loadout-help')!.textContent }));
   check(choice.disabled === (loadout === 'classic') && choice.mode === 'ffa',
     `${loadout} weapon${weapon}: real UI loadout selection is independent of scoring mode`, choice);
   await domClick('#btn-create');
-  await page.waitForFunction(() => window.__qa.joined && window.__qa.draws > 40
-    && !document.querySelector('#settings-resume').disabled, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__v31Qa.joined && window.__v31Qa.draws > 40
+    && !document.querySelector<HTMLButtonElement>('#settings-resume')!.disabled, null, { timeout: 60000 });
   await resume();
+  await captureMouse();
   const expected = loadout === 'classic' ? 1 : weapon;
   const state = await waitState((state, expected) => state.weapon === expected && state.alive && state.hp === 5, expected);
-  const wire = await page.evaluate(() => ({ request: window.__qa.requests.find(message => message.t === 'create_lobby'), joined: window.__qa.joined }));
-  check(wire.request.loadout === loadout && wire.request.starting_weapon === expected
-    && wire.joined.loadout === loadout && wire.joined.starting_weapon === expected,
+  const wire = await page.evaluate(() => ({ request: window.__v31Qa.requests.find(
+    (message):message is Extract<WireC2S,{t:'create_lobby'}> => message !== null && typeof message === 'object'
+      && 't' in message && message.t === 'create_lobby'), joined: window.__v31Qa.joined }));
+  check(wire.request!.loadout === loadout && wire.request!.starting_weapon === expected
+    && wire.joined!.loadout === loadout && wire.joined!.starting_weapon === expected,
   `${loadout} weapon${weapon}: real CreateLobby and GameJoined agree on the selected start`, { request: { ...wire.request, password: '[private fixture]' }, joined: wire.joined });
   check(state.inventory.length === 9 && state.inventory.every((slot, index) => slot.weapon === (index === 0 ? 1 : index + 1 === expected ? expected : 0)),
   `${loadout} weapon${weapon}: authoritative inventory grants only the selected gun plus backup sidearm`);
-  await page.waitForFunction(expected => !document.querySelector('#killshot-hud').hidden
-    && document.querySelector('#ks-life').textContent === '5'
+  await page.waitForFunction(expected => !document.querySelector<HTMLElement>('#killshot-hud')!.hidden
+    && document.querySelector('#ks-life')!.textContent === '5'
     && document.querySelectorAll('.ks-slot[data-selected=true]')[0]?.getAttribute('aria-label')?.startsWith(`Slot ${expected},`), expected);
   return credentials;
 }
-async function hudLayout(width, height) {
+async function hudLayout(width:number, height:number) {
   await page.setViewportSize({ width, height }); await frames(4);
   const layout = await page.evaluate(() => {
-    const box = selector => {
-      const node = document.querySelector(selector), rect = node.getBoundingClientRect();
+    const box = (selector:string) => {
+      const node = document.querySelector(selector)!, rect = node.getBoundingClientRect();
       return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height,
         pointer: getComputedStyle(node).pointerEvents };
     };
@@ -572,7 +729,7 @@ async function hudLayout(width, height) {
         const rect = node.getBoundingClientRect(); return { x: rect.x, right: rect.right, width: rect.width, bottom: rect.bottom };
       }) };
   });
-  const inside = box => box.width > 0 && box.height > 0 && box.x >= layout.stage.x - 1 && box.right <= layout.stage.right + 1
+  const inside = (box:{width:number;height:number;x:number;y:number;right:number;bottom:number}) => box.width > 0 && box.height > 0 && box.x >= layout.stage.x - 1 && box.right <= layout.stage.right + 1
     && box.y >= layout.stage.y - 1 && box.bottom <= layout.stage.bottom + 1;
   check(layout.stage.right <= width + 1 && layout.stage.x >= -1 && [layout.life, layout.ammo, layout.slots].every(inside)
     && [layout.hud, layout.life, layout.ammo, layout.slots].every(box => box.pointer === 'none')
@@ -591,34 +748,36 @@ async function beginReload() {
   const fired = await currentState();
   await tap('KeyR');
   await waitState(state => state.reload_remaining > 0 && state.reloading);
-  await page.waitForFunction(() => !document.querySelector('#killshot-reload').hidden
-    && Number(document.querySelector('#ks-reload-time').textContent) > 0);
+  await page.waitForFunction(() => !document.querySelector<HTMLElement>('#killshot-reload')!.hidden
+    && Number(document.querySelector('#ks-reload-time')!.textContent) > 0);
   check(fired.ammo < before.ammo, `weapon${before.weapon}: real fire decreases authoritative ammunition`, { before: before.ammo, fired: fired.ammo });
   return { before, fired };
 }
-async function completeReload(label, before, fired) {
-  const first = await page.evaluate(() => ({ time: Number(document.querySelector('#ks-reload-time').textContent),
-    progress: Number(document.querySelector('#killshot-reload').getAttribute('aria-valuenow')) }));
-  await page.waitForFunction(first => !document.querySelector('#killshot-reload').hidden
-    && Number(document.querySelector('#ks-reload-time').textContent) < first.time
-    && Number(document.querySelector('#killshot-reload').getAttribute('aria-valuenow')) > first.progress, first);
+async function completeReload(label:string, before:StateFrame, fired:StateFrame) {
+  const first = await page.evaluate(() => ({ time: Number(document.querySelector('#ks-reload-time')!.textContent),
+    progress: Number(document.querySelector<HTMLElement>('#killshot-reload')!.getAttribute('aria-valuenow')) }));
+  await page.waitForFunction(first => !document.querySelector<HTMLElement>('#killshot-reload')!.hidden
+    && Number(document.querySelector('#ks-reload-time')!.textContent) < first.time
+    && Number(document.querySelector<HTMLElement>('#killshot-reload')!.getAttribute('aria-valuenow')) > first.progress, first);
   check(true, `${label}: visible circular reload countdown decreases while authoritative progress advances`, first);
   await shot(`reload-weapon-${before.weapon}`);
   const completed = await waitState(state => !state.reloading && state.reload_remaining === 0);
-  await page.waitForFunction(ammo => document.querySelector('#killshot-reload').hidden
-    && Number(document.querySelector('#ks-ammo').textContent) === ammo, completed.ammo);
+  await page.waitForFunction(ammo => document.querySelector<HTMLElement>('#killshot-reload')!.hidden
+    && Number(document.querySelector('#ks-ammo')!.textContent) === ammo, completed.ammo);
   const expectedReserve = before.reserve === 255 ? 255 : before.reserve - (completed.ammo - fired.ammo);
   check(completed.ammo === before.ammo && completed.reserve === expectedReserve,
     `${label}: reload completes once, hides the indicator and consumes only real reserve`,
     { ammo: completed.ammo, reserve: completed.reserve, expectedReserve });
 }
-async function passivePeer(credentials) {
-  const received = { id: null, frames: [], errors: [] };
+async function passivePeer(credentials:{lobby:string;password:string}) {
+  const received:{id:number|null;frames:StateMessage[];errors:string[]} = { id: null, frames: [], errors: [] };
   let closed = false;
   const socket = new WebSocket(gameUrl);
   socket.addEventListener('open', () => socket.send(JSON.stringify({ t: 'hello', proto, handle: 'killshot-observer' })));
   socket.addEventListener('message', event => {
-    const message = JSON.parse(event.data);
+    const parsed:unknown = JSON.parse(String(event.data));
+    const message = incomingS2C(parsed);
+    if (!message) return;
     if (message.t === 'welcome') socket.send(JSON.stringify({ t: 'join_lobby', name: credentials.lobby, password: credentials.password }));
     if (message.t === 'game_joined') received.id = message.id;
     if (message.t === 'state') received.frames.push(message);
@@ -634,12 +793,12 @@ async function killshotInventoryAndHud() {
   const peer = await passivePeer(credentials);
   try {
     const initial = await currentState();
-    await page.waitForFunction(state => Number(document.querySelector('#ks-ammo').textContent) === state.ammo
-      && Number(document.querySelector('#ks-reserve').textContent) === state.reserve, initial);
+    await page.waitForFunction(state => Number(document.querySelector('#ks-ammo')!.textContent) === state.ammo
+      && Number(document.querySelector('#ks-reserve')!.textContent) === state.reserve, initial);
     check(true, 'actual HUD LIFE5, AK magazine/reserve and inventory are backed by authoritative state');
     await hudLayout(390, 844); await hudLayout(1600, 900);
     await tap('Digit1'); await waitState(state => state.weapon === 1);
-    await page.waitForFunction(() => document.querySelector('#ks-weapon').textContent === 'SIDEARM' && document.querySelector('#ks-reserve').textContent === '∞');
+    await page.waitForFunction(() => document.querySelector('#ks-weapon')!.textContent === 'SIDEARM' && document.querySelector('#ks-reserve')!.textContent === '∞');
     await tap('Digit3'); await waitState(state => state.weapon === 3);
     check(true, 'real slot1/slot3 switches retained sidearm and AK with correct HUD reserve');
     const mark = await index(); await tap('Digit9');
@@ -654,6 +813,7 @@ async function killshotInventoryAndHud() {
     check((await packetsAfter(await index(), 4)).every(neutral) && (await currentState()).weapon === 3,
       'Resume does not leak held slot controls');
     await key('Digit1', false); await key('Digit3', false); await frames(3);
+    await captureMouse();
 
     // Aim into the sky so the authored fixture cannot hit its passive peer or
     // accidentally self-damage with a launcher against nearby map geometry.
@@ -665,17 +825,17 @@ async function killshotInventoryAndHud() {
     check(cancelled.ammo === first.fired.ammo && cancelled.reserve === first.before.reserve,
       'switching during reload cancels it without granting rounds or consuming reserve');
     await tap('KeyR'); await waitState(state => state.reload_remaining > 0);
-    await page.waitForFunction(() => !document.querySelector('#killshot-reload').hidden);
+    await page.waitForFunction(() => !document.querySelector<HTMLElement>('#killshot-reload')!.hidden);
     await completeReload('AK-47', first.before, first.fired);
 
-    const observedFrames = await page.evaluate(() => window.__qa.stateFrames);
+    const observedFrames = await page.evaluate(() => window.__v31Qa.stateFrames);
     const byTick = new Map(observedFrames.map(state => [state.tick, state]));
-    const id = await page.evaluate(() => window.__qa.joined.id);
-    const same = [];
+    const id = await page.evaluate(() => window.__v31Qa.joined!.id);
+    const same:number[] = [];
     for (const frame of peer.received.frames) {
       const browserState = byTick.get(frame.tick), observerState = frame.players.find(player => player.id === id);
       if (browserState && observerState) {
-        for (const key of ['weapon', 'ammo', 'reserve', 'reload_remaining', 'inventory']) assert.deepEqual(observerState[key], browserState[key], `peer mismatch at tick${frame.tick}, ${key}`);
+        for (const key of ['weapon', 'ammo', 'reserve', 'reload_remaining', 'inventory'] as const) assert.deepEqual(observerState[key], browserState[key], `peer mismatch at tick${frame.tick}, ${key}`);
         same.push(frame.tick);
       }
     }
@@ -690,7 +850,7 @@ async function killshotInventoryAndHud() {
     await motion(0, -350); await packetsAfter(await index(), 3);
     const { before, fired } = await beginReload();
     await completeReload(`weapon${weapon}`, before, fired);
-    const errors = await page.evaluate(() => window.__qa.errors);
+    const errors = await page.evaluate(() => window.__v31Qa.errors);
     check(errors.length === 0, `weapon${weapon}: rendered private match has no protocol errors`);
   }
   report.killshotCoverage = 'Real page creation, seven actual weapon reloads, HUD/layout, finite/infinite ammo, remappable-slot default routing, empty slots, reload cancellation and passive-peer state agreement. Pickups/healing/death reset are gated in Rust/network tests, not by this stationary browser fixture.';
@@ -701,9 +861,9 @@ async function shotgunSmoke() {
   const spawned = await currentState();
   check(spawned.ammo === 6 && spawned.reserve === 24 && spawned.weapon === 8,
     'Breach-12 custom loadout authoritatively grants six shells plus 24 reserve', { ammo: spawned.ammo, reserve: spawned.reserve });
-  await page.waitForFunction(() => document.querySelector('#ks-weapon').textContent === 'BREACH-12'
-    && document.querySelector('#ks-ammo').textContent === '6' && document.querySelector('#ks-reserve').textContent === '24'
-    && document.querySelectorAll('.ks-slot')[7].getAttribute('data-selected') === 'true');
+  await page.waitForFunction(() => document.querySelector('#ks-weapon')!.textContent === 'BREACH-12'
+    && document.querySelector('#ks-ammo')!.textContent === '6' && document.querySelector('#ks-reserve')!.textContent === '24'
+    && document.querySelectorAll('.ks-slot')[7]!.getAttribute('data-selected') === 'true');
   check(true, 'actual HUD names Breach-12 and selects slot8 with correct shell counts');
   await hudLayout(390, 844); await hudLayout(1600, 900);
   await shot('breach12-ready');
@@ -713,11 +873,12 @@ async function shotgunSmoke() {
   check((await packetsAfter(mark, 3)).some(input => input.select_slot === 9) && (await currentState()).weapon === 8,
     'slot1/slot8 switches retained guns; unowned slot9 cannot replace the shotgun');
   await openMenu(); await rebind('Weapon slot 8', 'KeyZ'); await resume();
+  await captureMouse();
   await tap('Digit1'); await waitState(state => state.weapon === 1);
   await tap('Digit8');
   check((await currentState()).weapon === 1, 'old Digit8 no longer switches after rebinding');
   await tap('KeyZ'); await waitState(state => state.weapon === 8);
-  await page.waitForFunction(() => document.querySelectorAll('.ks-slot-key')[7].textContent === 'Z');
+  await page.waitForFunction(() => document.querySelectorAll('.ks-slot-key')[7]!.textContent === 'Z');
   check(true, 'remapped shotgun key reaches actual WASM and appears in the HUD');
   await motion(0, -350); await packetsAfter(await index(), 3);
   const { before, fired } = await beginReload();
@@ -726,7 +887,7 @@ async function shotgunSmoke() {
     'Breach-12 reports the authoritative 2.8-second reload countdown', { remaining: reloading.reload_remaining });
   await completeReload('Breach-12', before, fired);
   await shot('breach12-reloaded');
-  const errors = await page.evaluate(() => window.__qa.errors);
+  const errors = await page.evaluate(() => window.__v31Qa.errors);
   check(errors.length === 0, 'shotgun match contains no protocol/application errors');
   report.shotgunCoverage = 'Actual custom8 lobby, hotbar/name/counts, slot1/8/9 and rebind routing, firing shell expenditure, 2.8s reload countdown and reserve conservation, responsive HUD. Pellet damage and pump firing limits require separate authoritative core/network gates.';
 }
@@ -734,7 +895,7 @@ async function shotgunSmoke() {
 async function main() {
   os.setPriority(0, os.constants.priority.PRIORITY_LOW);
   await startServices();
-  browser = await chromium.launch({ ...(process.env.EMBER_QA_BROWSER ? { executablePath: process.env.EMBER_QA_BROWSER } : { channel: 'msedge' }),
+  browser = await chromium.launch({ ...(process.env["EMBER_QA_BROWSER"] ? { executablePath: process.env["EMBER_QA_BROWSER"] } : { channel: 'msedge' }),
     headless: true, args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'] });
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
   await context.route('**/*', route => {
@@ -751,7 +912,7 @@ async function main() {
   });
   if (shotgunOnly) {
     await page.goto(entry);
-    await page.waitForFunction(() => window.__qa.welcome, null, { timeout: 60000 });
+    await page.waitForFunction(() => window.__v31Qa.welcome, null, { timeout: 60000 });
   } else {
     await preferencesBeforeMatch(); await joinPrivateMatch();
     const baseLook = await lookTrial();
@@ -766,8 +927,8 @@ async function main() {
 main().catch(async error => {
   report.errors.push(error.stack || String(error)); console.error(error);
   if (page) {
-    report.failureState = await page.evaluate(() => ({ settings: window.__emberArenaSettings, qa: window.__qa,
-      dialog: document.querySelector('#arena-settings')?.open, status: document.querySelector('#status')?.textContent,
+    report.failureState = await page.evaluate(() => ({ settings: window.__emberArenaSettings, qa: window.__v31Qa,
+      dialog: document.querySelector<HTMLDialogElement>('#arena-settings')?.open, status: document.querySelector('#status')?.textContent,
       feedback: document.querySelector('#settings-feedback')?.textContent,
       fullscreenState: document.querySelector('#settings-fullscreen-state')?.textContent,
       fullscreenHelp: document.querySelector('#settings-fullscreen-help')?.textContent })).catch(() => null);
@@ -775,7 +936,7 @@ main().catch(async error => {
   }
 }).finally(async () => {
   if (browser) await browser.close();
-  if (server) await new Promise(resolve => server.close(resolve));
+  if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
   if (game && game.exitCode === null) game.kill();
   report.elapsedSeconds = (Date.now() - started) / 1000;
   fs.mkdirSync(output, { recursive: true });

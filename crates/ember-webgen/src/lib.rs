@@ -94,6 +94,8 @@ const V31_PUBLIC_RELEASE_TEMPLATE: &str = include_str!("../../../tools/v31/publi
 const V31_SETTINGS_TEST_TEMPLATE: &str = include_str!("../../../tools/v31/settings.test.cts.j2");
 const V31_BUILD_SHOTGUN_TEMPLATE: &str = include_str!("../../../tools/v31/build_shotgun.cts.j2");
 const V31_BROWSER_GRIPS_TEMPLATE: &str = include_str!("../../../tools/v31/browser-grips.cts.j2");
+const V31_BROWSER_KILLSHOT_TEMPLATE: &str =
+    include_str!("../../../tools/v31/browser-killshot.cts.j2");
 const V30_BROWSER_KILLSHOT_TEMPLATE: &str =
     include_str!("../../../tools/v30/browser-killshot.cts.j2");
 const V30_BROWSER_SUPPLIES_TEMPLATE: &str =
@@ -220,7 +222,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 125] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 126] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1583,6 +1585,24 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 125] = [
                 module: "arena",
                 specifier: "../../../ts/arena.js",
                 names: &["SnapshotOutput"],
+            },
+        ],
+    },
+    BehaviourTemplate {
+        name: "v31-browser-killshot",
+        source_path: "tools/v31/browser-killshot.cts.j2",
+        output_path: "node-ts/tools/v31/browser-killshot.cts",
+        source: V31_BROWSER_KILLSHOT_TEMPLATE,
+        imports: &[
+            BoundaryImport {
+                module: "arena-core",
+                specifier: "../../../ts/arena-core.js",
+                names: &["C2SInput", "PStateOutput", "S2COutput"],
+            },
+            BoundaryImport {
+                module: "ember-boundary",
+                specifier: "../../../ts/ember-boundary.js",
+                names: &["HostBook"],
             },
         ],
     },

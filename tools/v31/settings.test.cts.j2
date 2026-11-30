@@ -40,7 +40,7 @@ const emittedRoot = path.resolve(__dirname, '../../../js/games/arena/v31');
 const mainCode = fs.readFileSync(path.join(emittedRoot, 'main.js'), 'utf8');
 const previousSettings = require(path.resolve(pageRoot, '../v30/settings.js')) as SettingsApi;
 if (!vm.SourceTextModule) {
-  throw new Error('Run with node --experimental-vm-modules tools/v31/settings.test.cjs');
+  throw new Error('Run with node --experimental-vm-modules target/web-generated/node-js/tools/v31/settings.test.cjs');
 }
 
 async function run(): Promise<void> {
@@ -713,9 +713,11 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     assert.equal(browser.__emberCaptureClickHeld, false, 'the button click cannot be a game shot');
   });
   check(() => {
+    assert.equal(browser.__emberPointerLockOwned, true, 'the entry-window fixture starts after lock confirmation');
     clockMs += 499;
     const second = browser.dispatch('pointerdown', { target: canvas });
     assert.equal(second.stopped, true, 'a second primary press inside 500 ms cannot fire');
+    assert.equal(browser.__emberCaptureClickHeld, true, 'the page consumed the confirmed-lock second press');
     assert.equal(browser.dispatch('mousedown', { target: canvas }).stopped, true);
     assert.equal(browser.dispatch('pointerup', { target: canvas }).stopped, true);
     assert.equal(browser.dispatch('mouseup', { target: canvas }).stopped, true);
@@ -723,6 +725,7 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     flushTimers(); clockMs += 1;
     const later = browser.dispatch('pointerdown', { target: canvas });
     assert.equal(later.stopped, false, 'a held press begun at the 500 ms boundary acts');
+    assert.equal(browser.__emberCaptureClickHeld, false, 'the page does not consume a press after the window');
     assert.equal(browser.dispatch('pointerup', { target: canvas }).stopped, false);
   });
   await Promise.resolve(); flushTimers(1200);
