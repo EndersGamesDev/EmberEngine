@@ -1,13 +1,13 @@
 # ADS rendering checks
 
-`browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
+The emitted `target/web-generated/node-js/tools/v24/browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. Render and compile its checked template with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` first. It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
 
 Build Arena WASM and run `wasm-bindgen` separately before capturing. From the checkout root:
 
 ```powershell
 $env:EMBER_QA_PLAYWRIGHT = 'C:/path/to/node_modules/playwright'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/ads-after'
-node tools/v24/browser-ads.cjs
+node target/web-generated/node-js/tools/v24/browser-ads.cjs
 ```
 
 The default browser is installed Microsoft Edge. `EMBER_QA_BROWSER` selects another Chromium executable, and `EMBER_QA_WEB_ROOT` selects an already-built checkout's `web` directory without copying bundles. The files are served only on an ephemeral loopback HTTP port. `EMBER_QA_WEAPONS='1,3,6'` selects a quick subset.

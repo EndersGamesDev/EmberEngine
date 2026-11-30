@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+test('ADS callbacks survive page serialization, including setup', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/v24/browser-ads.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
+  class Element {dispatchEvent(): boolean {return true;}}
+  class Canvas {getContext(): null {return null;}}
+  class Gl {
+    drawArrays(): void {} drawElements(): void {}
+    drawArraysInstanced(): void {} drawElementsInstanced(): void {}
+  }
+  class Socket {send(): void {} dispatchEvent(): void {}}
+  class PageEvent {constructor(readonly type: string) {}}
+  const window: Record<string, unknown> = {WebSocket: Socket, requestAnimationFrame: () => 1};
+  const page = vm.createContext({window, navigator: {}, performance: {now: () => 0},
+    HTMLElement: Element, Element, HTMLCanvasElement: Canvas, WebGL2RenderingContext: Gl,
+    PointerEvent: PageEvent, KeyboardEvent: PageEvent,
+    document: {querySelector: (selector: string) => selector === '#status'
+      ? {textContent: 'Sidearm'} : new Element()}});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback === 'function')
+      serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  serialized['installFixture']!();
+  window['__drawCalls'] = 101;
+  assert.equal(serialized['isReady']!(), true);
+  assert.equal(serialized['drawCalls']!(), 101);
+  serialized['freeze']!();
+  serialized['input']!({aiming: true, crouch: false});
+  assert.equal(typeof window['__qaClock'], 'object');
+});

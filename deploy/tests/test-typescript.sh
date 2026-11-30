@@ -238,6 +238,7 @@ converted_javascript=(
     tools/trailer/probe-look.cjs
     tools/v25/browser-harbor.cjs
     tools/trailer/capture-gameplay.cjs
+    tools/v24/browser-ads.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1403,6 +1404,8 @@ converted_tool_modules=(
     target/web-generated/js/tools/v25/browser-harbor.browser.js
     target/web-generated/node-js/tools/trailer/capture-gameplay.cjs
     target/web-generated/js/tools/trailer/capture-gameplay.browser.js
+    target/web-generated/node-js/tools/v24/browser-ads.cjs
+    target/web-generated/js/tools/v24/browser-ads.browser.js
 )
 for module in "${converted_tool_modules[@]}"; do
     [ -f "$module" ] || bad "the emitted tool module is missing: $module"
@@ -1495,6 +1498,7 @@ node_suites=(
     target/web-generated/node-js/tools/trailer/probe-look.test.mjs
     target/web-generated/node-js/tools/v25/browser-harbor.test.mjs
     target/web-generated/node-js/tools/trailer/capture-gameplay.test.mjs
+    target/web-generated/node-js/tools/v24/browser-ads.test.mjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
