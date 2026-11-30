@@ -91,6 +91,7 @@ expected_node = {
         "target/web-generated/node-ts/tools/league/combat-gallery.cts",
         "target/web-generated/node-ts/tools/league/browser.cts",
         "target/web-generated/node-ts/tools/league/browser-types.cts",
+        "target/web-generated/node-ts/tools/v31/browser-grips.cts",
     ],
 }
 expected_node_browser = {
@@ -111,6 +112,7 @@ expected_node_browser = {
         "target/web-generated/node-ts/tools/league/combat-gallery.cts",
         "target/web-generated/node-ts/tools/league/browser.cts",
         "target/web-generated/node-ts/tools/league/browser-types.cts",
+        "target/web-generated/node-ts/tools/v31/browser-grips.cts",
     ],
     "exclude": [],
 }
@@ -251,6 +253,7 @@ converted_javascript=(
     tools/v31/public-release.cjs
     tools/v31/settings.test.cjs
     tools/v31/build_shotgun.cjs
+    tools/v31/browser-grips.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
