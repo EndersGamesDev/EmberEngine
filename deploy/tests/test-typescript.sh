@@ -250,6 +250,7 @@ converted_javascript=(
     tools/v31/publish-arena.cjs
     tools/v31/public-release.cjs
     tools/v31/settings.test.cjs
+    tools/v31/build_shotgun.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1599,6 +1600,9 @@ for suite in "${vm_node_suites[@]}"; do
 done
 node --experimental-vm-modules --test "${vm_node_suites[@]}"
 ok "all four emitted Arena settings suites pass"
+
+node target/web-generated/node-js/tools/v31/build_shotgun.cjs --check > "$TMP/shotgun-asset-check.json"
+ok "emitted shotgun generator reproduces the checked-in GLB and rig sidecar"
 
 echo "== unavailable optional toolchains skip for distinct reasons =="
 mkdir -p "$TMP/node-free-path" "$TMP/mismatch-path"
