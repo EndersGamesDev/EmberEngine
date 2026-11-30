@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "af0fa1c6576bb52222d29cd7549820426a471002d646c749102324f4fad90e2d";
+const TEMPLATE_HASH: &str = "81520272ce29e6625038fb35992f150ebef0a5f15c5015d8362de57cb7997d94";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -511,7 +511,7 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
             exact("league-core.S2C.state.tick"),
         ]
     );
-    assert_eq!(manifest.files.len(), 260);
+    assert_eq!(manifest.files.len(), 262);
     assert!(
         manifest
             .files

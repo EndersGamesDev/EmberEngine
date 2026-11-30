@@ -249,6 +249,7 @@ converted_javascript=(
     tools/v31/release-scope.test.cjs
     tools/v31/publish-arena.cjs
     tools/v31/public-release.cjs
+    tools/v31/settings.test.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1591,14 +1592,13 @@ vm_node_suites=(
     target/web-generated/node-js/tools/v28/settings.test.cjs
     target/web-generated/node-js/tools/v29/settings.test.cjs
     target/web-generated/node-js/tools/v30/settings.test.cjs
+    target/web-generated/node-js/tools/v31/settings.test.cjs
 )
 for suite in "${vm_node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"
 done
 node --experimental-vm-modules --test "${vm_node_suites[@]}"
-ok "all three emitted Arena settings suites pass"
-node --experimental-vm-modules tools/v31/settings.test.cjs
-ok "emitted Arena settings and startup regression checks pass"
+ok "all four emitted Arena settings suites pass"
 
 echo "== unavailable optional toolchains skip for distinct reasons =="
 mkdir -p "$TMP/node-free-path" "$TMP/mismatch-path"
