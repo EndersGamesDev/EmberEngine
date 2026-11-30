@@ -123,6 +123,7 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
   Reflect.set(documentDouble, 'createElement', (tagName: string) => elementFor(tagName));
   Reflect.set(documentDouble, 'querySelector', select);
   Reflect.set(documentDouble, 'querySelectorAll', selectAll);
+  Reflect.set(documentDouble, 'hasFocus', () => true);
   const windowDouble = new HTMLElementDouble('window');
   Reflect.set(windowDouble, 'setTimeout', () => 0);
   const state = {
@@ -191,11 +192,19 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
   assert.equal(handoffs, 1);
   assert.deepEqual(pauses, [true]);
   assert.equal(vm.runInContext('paused', context), true);
+  assert.equal(nodes.get('boot')?.hidden, false);
   for (const listener of windowDouble.handlers.get('focus') || []) listener({});
   assert.deepEqual(pauses, [true]);
   documentDouble.hidden = false;
   for (const listener of documentDouble.handlers.get('visibilitychange') || []) listener({});
   assert.deepEqual(pauses, [true, false]);
+  assert.equal(nodes.get('fullscreen')?.disabled, true);
+  nodes.get('settings')?.showModal();
+  nodes.get('fullscreen')?.onclick?.({detail: 0});
+  assert.equal(vm.runInContext('entry', context), null);
+  nodes.get('settings')?.close();
+  assert.equal(nodes.get('fullscreen-status')?.tagName, 'P');
+  assert.equal(nodes.get('settings-fullscreen-status')?.tagName, 'P');
   assert.ok(frame);
   Reflect.apply(frame, undefined, [100]);
   assert.equal(nodes.get('health')?.value, 75);
@@ -203,4 +212,5 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
   assert.equal(nodes.get('objective')?.textContent, 'Leave the cell');
   assert.equal(nodes.get('title-screen')?.hidden, true);
   assert.equal(nodes.get('boot-detail')?.textContent, 'Lighting the torches…');
+  assert.equal(nodes.get('boot')?.hidden, true);
 });
