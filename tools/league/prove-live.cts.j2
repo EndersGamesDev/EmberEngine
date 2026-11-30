@@ -1,11 +1,55 @@
 // Exact public bytes for the complete selected release, then real public matches.
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
-const {execFileSync}=require('node:child_process');
-const {gameVersion,safeRelative,treeFiles,proveScope,hash,proveServerCompatibility}=require('./publish.cjs');
+import fs = require('node:fs');
+import path = require('node:path');
+import os = require('node:os');
+import assert = require('node:assert/strict');
+import node_child_process = require('node:child_process');
+const {execFileSync} = node_child_process;
+import league_publish = require('./publish.cjs');
+const {gameVersion,safeRelative,treeFiles,proveScope,hash,proveServerCompatibility} = league_publish;
+type Welcome = Extract<S2CInput, {t: 'welcome'}>;
+type Book = HostBook & {hosts: HostEntry[]};
+type Scope = ReturnType<typeof proveScope>;
+type HostVerifierBook = {hosts: Array<Pick<HostEntry,'name'> & Partial<Pick<HostEntry,'league_ws'|'league_proto'|'league_commit'>>>};
+interface PublishReport {
+  gameVersion?: string;
+  pushed: boolean;
+  pagesCommit?: string;
+  base: string;
+  sourceCommit: string;
+  serverCommit?: string | undefined;
+  serverCompatibility?: ReturnType<typeof proveServerCompatibility> | undefined;
+  entry?: string;
+  files?: Array<{file: string; sha256: string}>;
+  liveWelcome: Pick<Welcome,'proto'|'commit'|'version'>;
+  host: string;
+}
+type HostReport = Pick<PublishReport,'sourceCommit'|'liveWelcome'|'host'> &
+  Partial<Pick<PublishReport,'serverCommit'|'serverCompatibility'>>;
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function fromCatalogJson(value: unknown): GameCatalog {
+  assert(record(value) && Array.isArray(value['games']), 'Invalid games catalog');
+  return value as GameCatalog;
+}
+function fromBookJson(value: unknown): Book {
+  assert(record(value) && Array.isArray(value['hosts']), 'Address book has no hosts');
+  return value as Book;
+}
+function fromReportJson(value: unknown): PublishReport {
+  function isReport(input: unknown): input is PublishReport {
+    return record(input) && typeof input['sourceCommit'] === 'string' && typeof input['base'] === 'string'
+      && typeof input['pushed'] === 'boolean' && typeof input['host'] === 'string'
+      && record(input['liveWelcome']) && typeof input['liveWelcome']['proto'] === 'number';
+  }
+  assert(isReport(value), 'Invalid publication report');
+  return value;
+}
 const base='https://endersgamesdev.github.io/EmberEngine/';
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-function frozenArtifacts(root,revision,selected,scope,previous){
+const sleep=(ms: number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+function frozenArtifacts(root: string,revision: string,selected: string,scope: Pick<Scope,'frozenVersions'>,previous: {games: Array<{id: string; versions: Array<{v: string; path: string}>}>}){
   const versions=scope.frozenVersions.filter(row=>/^games\/league\/v[1-9][0-9]{0,5}$/.test(row.path));
   for(const row of versions)assert.equal(row.type,'tree',`Frozen version is not a directory: ${row.path}`);
   for(const old of previous.games.find(game=>game.id==='league')?.versions||[]){
@@ -19,24 +63,24 @@ function frozenArtifacts(root,revision,selected,scope,previous){
     return files;
   }).sort();
 }
-function verifyHost(book,report,version,root){
+function verifyHost(book: HostVerifierBook,report: HostReport,version: Pick<GameRelease,'proto'>,root?: string){
   const protocol=version.proto,stamp=report.liveWelcome.commit;
   const serverCommit=report.serverCommit??report.sourceCommit;
   if(serverCommit!==report.sourceCommit){
     assert(root,'Reused server requires a fresh Git compatibility proof');
     assert.deepEqual(proveServerCompatibility(root,report.sourceCommit,serverCommit),report.serverCompatibility,'Recorded server compatibility proof differs');
   }
-  assert(Number.isInteger(protocol)&&protocol>0,'Invalid selected protocol');
+  assert(typeof protocol==='number'&&Number.isInteger(protocol)&&protocol>0,'Invalid selected protocol');
   assert.equal(report.liveWelcome.proto,protocol,'Proven server protocol differs from selected catalog version');
-  assert(/^[0-9a-f]{7,40}$/.test(stamp)&&serverCommit.startsWith(stamp),'Invalid live build stamp');
+  assert(typeof stamp==='string'&&/^[0-9a-f]{7,40}$/.test(stamp)&&serverCommit.startsWith(stamp),'Invalid live build stamp');
   const hosts=book.hosts.filter(value=>value.name===report.host);
   assert.equal(hosts.length,1,'Public host is missing or duplicated');
-  const host=hosts[0];
+  const host=hosts[0];assert(host);
   assert(host.league_ws&&host.league_commit===stamp,'Public host book is stale');
   assert.equal(host.league_proto,protocol,'Public host protocol is stale');
   return host;
 }
-async function get(file){
+async function get(file: string): Promise<Buffer>{
   safeRelative(file);
   const url=new URL(file,base);url.searchParams.set('proof',String(Date.now()));
   const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -44,13 +88,13 @@ async function get(file){
 }
 async function main(){
   os.setPriority(0,os.constants.priority.PRIORITY_LOW);
-  const root=process.cwd(),started=Date.now(),report=JSON.parse(fs.readFileSync('target/league-publish/results.json'));
+  const root=process.cwd(),started=Date.now(),report=fromReportJson(JSON.parse(fs.readFileSync('target/league-publish/results.json','utf8')));
   const selected=gameVersion(report.gameVersion||'v1'),entry=`games/league/${selected}`;
-  if(process.env.LEAGUE_GAME_VERSION)assert.equal(gameVersion(process.env.LEAGUE_GAME_VERSION),selected,'Requested version differs from the publish report');
+  if(process.env['LEAGUE_GAME_VERSION'])assert.equal(gameVersion(process.env['LEAGUE_GAME_VERSION']),selected,'Requested version differs from the publish report');
   assert(report.pushed&&report.pagesCommit,'No successful Pages push recorded');
   for(const revision of [report.pagesCommit,report.base,report.sourceCommit])assert(/^[0-9a-f]{40,64}$/.test(revision),'Invalid release revision');
   if(report.entry)assert.equal(report.entry,entry,'Publish report has a mismatched entry');
-  const git=(...args)=>execFileSync('git',['-C',root,...args],{windowsHide:true,maxBuffer:64*1024*1024});
+  const git=(...args: string[])=>execFileSync('git',['-C',root,...args],{windowsHide:true,maxBuffer:64*1024*1024});
   const serverCommit=report.serverCommit??report.sourceCommit;
   const serverCompatibility=proveServerCompatibility(root,report.sourceCommit,serverCommit);
   if(report.serverCompatibility)assert.deepEqual(serverCompatibility,report.serverCompatibility,'Recorded server compatibility proof differs');
@@ -62,35 +106,41 @@ async function main(){
     assert.deepEqual(report.files.map(row=>row.file).sort(),[...paths].sort(),'Release manifest differs from published tree');
     for(const row of report.files)assert.equal(hash(git('show',`${report.pagesCommit}:${row.file}`)),row.sha256,`Publish report hash differs: ${row.file}`);
   }
-  const previous=JSON.parse(git('show',`${report.base}:games.json`));
+  const previous=fromCatalogJson(JSON.parse(git('show',`${report.base}:games.json`).toString()));
   const frozen=frozenArtifacts(root,report.base,selected,scope,previous),frozenSet=new Set(frozen);
-  const results=[],frozenFiles=[],bytes=new Map();
+  const results: Array<{file: string; sha256: string}>=[],frozenFiles: Array<{file: string; sha256: string}>=[],bytes=new Map<string,Buffer>();
   // Fetch every image, CSS, JS and sidecar, not just the entry page and bundle.
   // Fetch every frozen version too: unchanged Git trees do not prove CDN bytes.
   for(const file of [...paths,...frozen]){
     const revision=frozenSet.has(file)?report.base:report.pagesCommit;
-    const expected=hash(git('show',`${revision}:${file}`));let actual,download;
+    const expected=hash(git('show',`${revision}:${file}`));let actual: string | undefined,download: Buffer | undefined;
     for(let attempt=0;attempt<8;attempt++){
       try{download=await get(file);actual=hash(download);if(actual===expected)break;}catch(error){if(attempt===7)throw error;}
       if(attempt<7)await sleep(10000);
     }
-    assert.equal(actual,expected,`${file}: public bytes differ`);bytes.set(file,download);
+    assert.equal(actual,expected,`${file}: public bytes differ`);assert(download);bytes.set(file,download);
     (frozenSet.has(file)?frozenFiles:results).push({file,sha256:actual});console.log('VERIFIED '+file);
   }
-  const catalog=JSON.parse(bytes.get('games.json'));
+  const catalogBytes=bytes.get('games.json');assert(catalogBytes);
+  const catalog=fromCatalogJson(JSON.parse(catalogBytes.toString()));
   assert.deepEqual(catalog.games.filter(game=>game.id!=='league'),previous.games.filter(game=>game.id!=='league'));
   const current=catalog.games.find(game=>game.id==='league');
   const version=current?.versions.find(version=>version.v===selected&&version.path===`${entry}/`&&version.live);
   assert(version,'Selected version is not published live');
+  assert(current);
   for(const old of previous.games.find(game=>game.id==='league')?.versions||[])assert(current.versions.some(version=>version.v===old.v&&version.path===old.path),'A frozen League catalog version disappeared');
-  const manifest=JSON.parse(bytes.get(`${entry}/version.json`));
-  assert.equal(manifest.commit,report.sourceCommit,'Public client manifest source differs');
-  assert.equal(manifest.serverCommit??manifest.commit,serverCommit,'Public manifest server commit differs');
-  if(manifest.serverCommit){
-    assert.equal(manifest.serverVersion,report.liveWelcome.version,'Public manifest server version differs');
-    assert.equal(manifest.version,`r${git('rev-list','--count',report.sourceCommit).toString().trim()}`,'Public client build revision differs');
+  const manifestBytes=bytes.get(`${entry}/version.json`);assert(manifestBytes);
+  const manifest: unknown=JSON.parse(manifestBytes.toString());
+  assert(record(manifest),'Invalid version manifest');
+  assert.equal(manifest['commit'],report.sourceCommit,'Public client manifest source differs');
+  assert.equal(manifest['serverCommit']??manifest['commit'],serverCommit,'Public manifest server commit differs');
+  if(manifest['serverCommit']){
+    assert.equal(manifest['serverVersion'],report.liveWelcome.version,'Public manifest server version differs');
+    assert.equal(manifest['version'],`r${git('rev-list','--count',report.sourceCommit).toString().trim()}`,'Public client build revision differs');
   }
-  const book=JSON.parse(await get('server.json')),host=verifyHost(book,report,version,root),stamp=report.liveWelcome.commit;
+  const book=fromBookJson(JSON.parse((await get('server.json')).toString())),host=verifyHost(book,report,version,root),stamp=report.liveWelcome.commit;
+  assert(stamp);
+  assert(typeof host.league_ws==='string');
   const probes=[];
   for(const mode of [1,3]){
     const log=execFileSync(path.join(root,'target/release/examples/wsprobe.exe'),[host.league_ws,`public-${selected}-${Date.now()}-${mode}`,'--mode',String(mode),'--expect-commit',stamp],{windowsHide:true,timeout:35000}).toString();
@@ -100,5 +150,5 @@ async function main(){
   const proof={passed:true,gameVersion:selected,sourceCommit:report.sourceCommit,serverCommit,serverCompatibility,pagesCommit:report.pagesCommit,url:base+entry+'/',files:results,frozenFiles,frozenVersions:scope.frozenVersions,probes,peerTreesUnchanged:true,unchangedOutsideRelease:true,elapsedSeconds:(Date.now()-started)/1000};
   fs.writeFileSync('target/league-publish/public-proof.json',JSON.stringify(proof,null,2)+'\n');console.log(JSON.stringify(proof,null,2));
 }
-module.exports={frozenArtifacts,verifyHost};
+export ={frozenArtifacts,verifyHost};
 if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});

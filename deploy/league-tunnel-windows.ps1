@@ -97,6 +97,14 @@ try {
     if (-not @(Get-LeagueListeners).Count) {
         throw 'League server must be listening before opening its tunnel'
     }
+    if ($Publish) {
+        $stage='checking emitted publisher'
+        $source=Join-Path $Repository 'target/web-generated/node-ts/tools/league/publish-host.cts'
+        $emitted=Join-Path $Repository 'target/web-generated/node-js/tools/league/publish-host.cjs'
+        if (-not (Test-Path -LiteralPath $source) -or -not (Test-Path -LiteralPath $emitted)) {
+            throw 'League publisher is missing: render templates from the checkout HEAD with ember-webgen, stage wasm declarations, then compile tsconfig.node.json and tsconfig.node-browser.json before running the tunnel task'
+        }
+    }
     # Refuse a mismatched binary/protocol before consuming a mint attempt.
     $stage='proving loopback match'
     $localProof=& $Probe ('ws://127.0.0.1:'+$Port) 'tunnel-preflight' --expect-commit $Commit
@@ -142,7 +150,7 @@ try {
         try {
             $published=$false
             for($try=0;$try -lt 3;$try++) {
-                & $Node (Join-Path $Repository 'tools/league/publish-host.cjs') $url $Version $Commit $HostName "--protocol=$Protocol"
+                & $Node $emitted $url $Version $Commit $HostName "--protocol=$Protocol"
                 if($LASTEXITCODE -eq 0){$published=$true;break}
                 Start-Sleep -Seconds 5
             }

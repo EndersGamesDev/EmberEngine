@@ -4,17 +4,31 @@
 // canvas DOM events: no desktop input, focus change, or live service is used.
 'use strict';
 
-const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const http = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
+import assert = require('node:assert/strict');
+import crypto = require('node:crypto');
+import fs = require('node:fs');
+import http = require('node:http');
+import os = require('node:os');
+import path = require('node:path');
+import type { Browser, Chromium, Page } from './browser-types.cjs';
+type LeagueWasm = Pick<typeof import('../../../ts/wasm/league/league.js'), 'state_json' | 'bindings_json' | 'set_bindings_json' | 'binding_options_json' | 'set_input_enabled' | 'cmd_json' | 'start_local'>;
+// Loose JSON from crates/league/src/world.rs::World::state_json.
+interface PracticeState { phase: string; connected: boolean; secs: number; me?: { alive: boolean; x: number; z: number; cd: number[]; scd: number[]; mn: number; rk: number[] }; roster: Array<{ picked: boolean }> }
+function parsePracticeState(text: string): PracticeState { const value: unknown = JSON.parse(text); if (!value || typeof value !== 'object' || !('phase' in value) || !('roster' in value)) throw new Error('Invalid League state JSON'); return value as PracticeState; }
+// Loose JSON from crates/league/src/bindings.rs::json and binding_options_json.
+type BindingsMap = Record<string, string>;
+interface BindingOption { code: string; label: string }
+function parseBindings(text: string): BindingsMap { const value: unknown = JSON.parse(text); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid League bindings JSON'); return value as BindingsMap; }
+function parseBindingOptions(text: string): BindingOption[] { const value: unknown = JSON.parse(text); if (!Array.isArray(value)) throw new Error('Invalid League binding options JSON'); return value as BindingOption[]; }
+// Loose JSON accepted by crates/league/src/lib.rs::cmd_json.
+type PracticeCommand = {pick: {champ: number; d: number; f: number; runes: number[]}} | {start: boolean} | {rank: number} | {cast: number; aim: number[]; aspect: number} | {spell: number; aim: number[]; aspect: number} | {stop: boolean};
+interface QaWindow extends Window { qaWasm: LeagueWasm; qaState(): PracticeState; qaBootError?: string }
+declare const window: QaWindow;
 
-const root = path.resolve(__dirname, '../..');
+const root = path.resolve(__dirname, '../../../../..');
 const pkg = path.join(root, 'web/pkg');
 const out = path.join(root, 'target/league-bindings');
-const port = Number(process.env.EMBER_QA_BINDINGS_PORT || 8095);
+const port = Number(process.env['EMBER_QA_BINDINGS_PORT'] || 8095);
 const origin = `http://127.0.0.1:${port}`;
 const route = '/games/league/v2/';
 const defaults = {
@@ -23,8 +37,9 @@ const defaults = {
   item5: 'Digit5', item6: 'Digit6', stop: 'KeyS', shop: 'KeyB',
 };
 const started = Date.now();
-const report = { checks: [], errors: [], console: [], screenshots: [], assets: [] };
-let browser, server, page;
+interface Report { checks: string[]; errors: string[]; console: string[]; screenshots: string[]; assets: Array<{file: string; bytes: number; sha256: string}>; passed?: boolean; failure?: string; lastState?: PracticeState; diagnosticError?: string; elapsedSeconds?: number }
+const report: Report = { checks: [], errors: [], console: [], screenshots: [], assets: [] };
+let browser: Browser | undefined, server: http.Server | undefined, page: Page;
 
 const fixture = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>League v2 bindings fixture</title>
@@ -43,17 +58,17 @@ try {
 }
 </script></html>`;
 
-function check(ok, name) {
+function check(ok: unknown, name: string) {
   assert(ok, name);
   report.checks.push(name);
   console.log('PASS ' + name);
 }
 
-const state = () => page.evaluate(() => window.qaState());
-const command = value => page.evaluate(value => window.qaWasm.cmd_json(JSON.stringify(value)), value);
-const enabled = value => page.evaluate(value => window.qaWasm.set_input_enabled(value), value);
-const bindings = () => page.evaluate(() => JSON.parse(window.qaWasm.bindings_json()));
-const moved = (a, b) => Math.hypot(a.me.x - b.me.x, a.me.z - b.me.z);
+const state = async () => parsePracticeState(JSON.stringify(await page.evaluate(() => window.qaState())));
+const command = (value: PracticeCommand) => page.evaluate(value => window.qaWasm.cmd_json(JSON.stringify(value)), value);
+const enabled = (value: boolean) => page.evaluate(value => window.qaWasm.set_input_enabled(value), value);
+const bindings = async () => parseBindings(await page.evaluate(() => window.qaWasm.bindings_json()));
+const moved = (a: PracticeState, b: PracticeState) => Math.hypot(a.me!.x - b.me!.x, a.me!.z - b.me!.z);
 
 // Wait on simulation progress so a slow renderer cannot produce an inert-input
 // false positive merely because it has not processed a frame yet.
@@ -66,16 +81,16 @@ async function advance(seconds = 0.25) {
   return after;
 }
 
-async function keyEvent(type, code) {
+async function keyEvent(type: string, code: string) {
   await page.evaluate(({ type, code }) => {
-    document.querySelector('#ember-root canvas').dispatchEvent(new KeyboardEvent(type, {
+    document.querySelector('#ember-root canvas')!.dispatchEvent(new KeyboardEvent(type, {
       code, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code,
       bubbles: true, cancelable: true,
     }));
   }, { type, code });
 }
 
-async function key(code) {
+async function key(code: string) {
   await keyEvent('keydown', code);
   await advance(0.15);
   await keyEvent('keyup', code);
@@ -84,7 +99,7 @@ async function key(code) {
 
 async function pointer(type = 'pointermove', button = -1, xf = 0.75, yf = 0.47) {
   await page.evaluate(({ type, button, xf, yf }) => {
-    const canvas = document.querySelector('#ember-root canvas');
+    const canvas = document.querySelector('#ember-root canvas')!;
     const rect = canvas.getBoundingClientRect();
     const event = new PointerEvent(type, {
       bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true,
@@ -96,7 +111,7 @@ async function pointer(type = 'pointermove', button = -1, xf = 0.75, yf = 0.47) 
   }, { type, button, xf, yf });
 }
 
-async function mouse(button) {
+async function mouse(button: number) {
   await pointer();
   await pointer('pointerdown', button);
   await advance(0.15);
@@ -104,19 +119,19 @@ async function mouse(button) {
   return advance(0.1);
 }
 
-function inert(before, after, name) {
-  check(after.me.cd[1] === 0 && after.me.scd[0] === 0 &&
-    after.me.mn >= before.me.mn - 0.01 && moved(before, after) < 0.05, name);
+function inert(before: PracticeState, after: PracticeState, name: string) {
+  check(after.me!.cd[1] === 0 && after.me!.scd[0] === 0 &&
+    after.me!.mn >= before.me!.mn - 0.01 && moved(before, after) < 0.05, name);
 }
 
 async function apiChecks() {
   const exported = await page.evaluate(() => [
     'bindings_json', 'set_bindings_json', 'binding_options_json', 'set_input_enabled',
-  ].every(name => typeof window.qaWasm[name] === 'function'));
+  ].every(name => typeof window.qaWasm[name as keyof LeagueWasm] === 'function'));
   check(exported, 'actual WASM exports all four bindings/input APIs');
   assert.deepEqual(await bindings(), defaults);
   check(true, 'default API map has exactly 14 expected action bindings');
-  const options = await page.evaluate(() => JSON.parse(window.qaWasm.binding_options_json()));
+  const options = parseBindingOptions(await page.evaluate(() => window.qaWasm.binding_options_json()));
   check(Array.isArray(options) && options.every(o => typeof o.code === 'string' &&
     typeof o.label === 'string' && o.code && o.label) &&
     new Set(options.map(o => o.code)).size === options.length &&
@@ -148,7 +163,7 @@ async function apiChecks() {
     ['unknown action', '{"w":"KeyY","unknown":"KeyX"}'],
     ['wrong value type', '{"w":7}'],
     ['malformed JSON', '{'],
-  ]) {
+  ] as Array<[string, string]>) {
     const result = await page.evaluate(json => {
       try { window.qaWasm.set_bindings_json(json); return { rejected: false }; }
       catch (error) { return { rejected: true, reason: String(error) }; }
@@ -163,11 +178,11 @@ async function controlsChecks() {
   await page.evaluate(() => window.qaWasm.start_local(1));
   await page.waitForFunction(() => window.qaState().connected && document.querySelector('#ember-root canvas'));
   await command({ pick: { champ: 0, d: 0, f: 1, runes: [0, 1, 2] } });
-  await page.waitForFunction(() => window.qaState().roster[0].picked);
+  await page.waitForFunction(() => window.qaState().roster[0]!.picked);
   await command({ start: true });
   await page.waitForFunction(() => window.qaState().phase === 'live' && window.qaState().me?.alive);
   await command({ rank: 1 });
-  await page.waitForFunction(() => window.qaState().me.rk[1] === 1);
+  await page.waitForFunction(() => window.qaState().me!.rk[1] === 1);
   check(true, 'real practice match learns SW4RM W with its starting skill point');
   await pointer();
   await advance();
@@ -211,13 +226,13 @@ async function controlsChecks() {
   await advance();
   before = await state();
   const cast = await key('KeyT');
-  check(cast.me.cd[1] > 0 && cast.me.mn < before.me.mn,
+  check(cast.me!.cd[1]! > 0 && cast.me!.mn < before.me!.mn,
     'a fresh KeyT press casts the learned W after input resumes');
 
   before = await state();
   await command({ spell: 0, aim: [0.5, 0.06], aspect: 16 / 9 });
   const flashed = await advance();
-  check(flashed.me.scd[0] > 0 && moved(before, flashed) > 0.5,
+  check(flashed.me!.scd[0]! > 0 && moved(before, flashed) > 0.5,
     'the same cmd_json Flash payload moves the champion when input is enabled');
 
   before = await state();
@@ -251,7 +266,7 @@ async function main() {
   }
   server = http.createServer((req, res) => {
     let pathname;
-    try { pathname = decodeURIComponent(new URL(req.url, origin).pathname); }
+    try { pathname = decodeURIComponent(new URL(req.url!, origin).pathname); }
     catch { res.writeHead(400).end(); return; }
     res.setHeader('Cache-Control', 'no-store');
     if (pathname === route) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(fixture); return; }
@@ -265,8 +280,8 @@ async function main() {
     res.setHeader('Content-Type', path.extname(file) === '.wasm' ? 'application/wasm' : 'text/javascript');
     res.end(fs.readFileSync(file));
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
-  const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+  await new Promise<void>((resolve, reject) => { server!.once('error', reject); server!.listen(port, '127.0.0.1', resolve); });
+  const { chromium }: {chromium: Chromium} = require((() => { const spec = process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright'; return spec.startsWith('.') ? path.resolve(__dirname, '../../../../../tools/league', spec) : spec; })());
   browser = await chromium.launch({
     channel: 'msedge', headless: true,
     args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'],
@@ -277,18 +292,18 @@ async function main() {
   page.on('console', message => {
     if (message.type() === 'error') report.console.push(message.text());
   });
-  await page.route('**/*', request => {
-    if (new URL(request.request().url()).origin === origin) return request.continue();
-    report.errors.push('Unexpected external request: ' + request.request().url());
-    return request.abort();
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    report.errors.push('Unexpected external request: ' + route.request().url());
+    return route.abort();
   });
   await page.addInitScript(() => {
     window.focus = () => {};
     Element.prototype.setPointerCapture = () => {};
   });
   await page.goto(origin + route, { waitUntil: 'load' });
-  await page.waitForFunction(() => ['ready', 'failed'].includes(document.body.dataset.boot));
-  assert.equal(await page.evaluate(() => document.body.dataset.boot), 'ready',
+  await page.waitForFunction(() => ['ready', 'failed'].includes(document.body.dataset['boot'] || ''));
+  assert.equal(await page.evaluate(() => document.body.dataset['boot']), 'ready',
     await page.evaluate(() => window.qaBootError || 'WASM fixture did not initialize'));
   await apiChecks();
   await controlsChecks();
@@ -296,8 +311,8 @@ async function main() {
   report.passed = true;
 }
 
-main().catch(error => {
-  report.failure = error.stack;
+main().catch((error: Error) => {
+  report.failure = error.stack || String(error);
   console.error(error);
   process.exitCode = 1;
 }).finally(async () => {
@@ -312,7 +327,7 @@ main().catch(error => {
   if (browser) await browser.close();
   if (server?.listening) {
     server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    await new Promise<void>(resolve => server!.close(() => resolve()));
   }
   report.elapsedSeconds = (Date.now() - started) / 1000;
   fs.mkdirSync(out, { recursive: true });

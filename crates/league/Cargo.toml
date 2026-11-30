@@ -17,6 +17,7 @@ name = "league-app"
 path = "src/main.rs"
 
 [dependencies]
+league-bridge = { path = "../league-bridge" }
 league-core = { path = "../league-core" }
 ember-engine = { path = "../ember-engine" }
 glam = { workspace = true }
@@ -42,3 +43,4 @@ rustls = { workspace = true }
 
 [dev-dependencies]
 proptest = "1"
+ember-boundary.workspace = true

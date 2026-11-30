@@ -54,7 +54,7 @@ $global:LASTEXITCODE=if($global:leagueFixture.failPublic -and $args[0] -like 'ws
 'wsprobe: league protocol v'+$global:leagueFixture.probeProtocol+' healthy in 0.1s'
 '@,$utf8)
     $node=Microsoft.PowerShell.Management\Join-Path $temp 'node.ps1'
-    [IO.File]::WriteAllText($node,'$global:leagueFixture.published.Add(@($args)); $global:LASTEXITCODE=0',$utf8)
+    [IO.File]::WriteAllText($node,'if (-not (Test-Path -LiteralPath $args[0])) { throw ''Publisher file missing'' }; $global:leagueFixture.published.Add(@($args)); $global:LASTEXITCODE=if($args -contains ''--prepare''){0}else{1}',$utf8)
     $global:leagueFixturePaths=@{probe=$probe;node=$node;utf8=$utf8}
     $binary=Microsoft.PowerShell.Management\Join-Path $temp 'target/release/league-server.exe'
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($binary)) | Out-Null
@@ -95,17 +95,27 @@ $global:LASTEXITCODE=if($global:leagueFixture.failPublic -and $args[0] -like 'ws
     & $server -Binary $binary -ExpectedSha256 $sha -Port 7784 -TaskVersion v3 -HostName dusky-osprey-league-v3 | Out-Null
     Check ($leagueFixture.children[0].Arguments[0] -eq '127.0.0.1:7784' -and $leagueFixture.children[0].ErrorLog.Replace('\','/') -like '*/.ember/league-local-v3-7784/*') 'v3 server uses separate origin and state'
 
-    $tunnelCommon=@{Repository=$temp;Version='r1700';Commit=('a'*40);Probe=$probe;Node=$node;Publish=$true}
+    $tunnelCommon=@{Repository=$temp;Version='r1700';Commit=('a'*7);Probe=$probe;Node=$node;Publish=$true}
     Reset-Fixture;$leagueFixture.listening=$true
-    & $tunnel @tunnelCommon | Out-Null
+    Refuses { & $tunnel @tunnelCommon } 'publisher is missing'
+    Check ($leagueFixture.published.Count -eq 0 -and $leagueFixture.children.Count -eq 0) 'missing emitted publisher refuses before a tunnel is created'
+    Check (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.ember/league-local/last-mint.txt'))) 'missing publisher consumes no mint attempt'
+    $publisherSource=Microsoft.PowerShell.Management\Join-Path $temp 'target/web-generated/node-ts/tools/league/publish-host.cts'
+    $publisherEmitted=Microsoft.PowerShell.Management\Join-Path $temp 'target/web-generated/node-js/tools/league/publish-host.cjs'
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($publisherSource)) | Out-Null
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($publisherEmitted)) | Out-Null
+    [IO.File]::WriteAllText($publisherSource,'fixture source',$utf8)
+    [IO.File]::WriteAllText($publisherEmitted,'fixture emitted',$utf8)
+    Reset-Fixture;$leagueFixture.listening=$true
+    Refuses { & $tunnel @tunnelCommon } 'address book publication failed'
     Check ($leagueFixture.children[0].Arguments[2] -eq 'http://127.0.0.1:7783') 'legacy tunnel still uses port 7783'
-    Check ($leagueFixture.published[0][-1] -eq '--protocol=1') 'legacy publisher receives protocol 1'
+    Check ($leagueFixture.published.Count -eq 3 -and $leagueFixture.published[0][-1] -eq '--protocol=1' -and $leagueFixture.children[0].Killed) 'legacy publisher fails loudly without preparation mode and closes its tunnel'
     Check (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.ember/league-local/ready.json')) 'legacy ready file path survives'
     Reset-Fixture;$leagueFixture.listening=$true;$leagueFixture.probeProtocol=2
     $leagueFixture.processes=@([pscustomobject]@{ProcessId=11200;CommandLine='cloudflared tunnel --url http://127.0.0.1:7783 --no-autoupdate'})
-    & $tunnel @tunnelCommon @v3 | Out-Null
+    Refuses { & $tunnel @tunnelCommon @v3 } 'address book publication failed'
     Check ($leagueFixture.children.Count -eq 1 -and $leagueFixture.children[0].Arguments[2] -eq 'http://127.0.0.1:7784') 'v3 tunnel ignores the existing legacy origin'
-    Check ($leagueFixture.published[0][-1] -eq '--protocol=2' -and $leagueFixture.published[0][-2] -eq 'dusky-osprey-league-v3') 'v3 publication uses its own host and protocol'
+    Check ($leagueFixture.published.Count -eq 3 -and $leagueFixture.published[0][-1] -eq '--protocol=2' -and $leagueFixture.published[0][-2] -eq 'dusky-osprey-league-v3' -and $leagueFixture.children[0].Killed) 'v3 publication attempts its own host and protocol, then fails loudly'
     $state=Join-Path $env:USERPROFILE '.ember/league-local-v3-7784'
     $ready=Get-Content -LiteralPath (Join-Path $state 'ready.json') -Raw | ConvertFrom-Json
     Check ($ready.port -eq 7784 -and $ready.protocol -eq 2 -and $ready.taskVersion -eq 'v3') 'v3 proof state records its selected identity'

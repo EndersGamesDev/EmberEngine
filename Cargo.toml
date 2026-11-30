@@ -22,6 +22,7 @@ members = [
     "crates/kings-core",
     "crates/kings-server",
     "crates/league",
+    "crates/league-bridge",
     "crates/league-core",
     "crates/league-server",
     "crates/labs/heap",

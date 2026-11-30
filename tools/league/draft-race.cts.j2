@@ -1,0 +1,267 @@
+// Two real private clients: record draft card clicks, actual socket traffic,
+// and HUD state. All events are synthetic DOM events in headless Edge.
+'use strict';
+import assert = require('node:assert/strict');
+import crypto = require('node:crypto');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import league_preview = require('./preview.cjs');
+const { startPreview } = league_preview;
+import type {Browser, Chromium, Page} from './browser-types.cjs';
+type LeagueWasm = Pick<typeof import('../../../ts/wasm/league/league.js'), 'state_json'>;
+interface DraftState {connected: boolean; phase: string; roster: Array<{picked: boolean}>; slot: number; left: number; me?: object;}
+type WireTag = C2SInput['t'] | S2CInput['t'];
+interface Frame {at: number; id: number; url?: string; direction?: string; data?: unknown; close?: boolean;}
+interface Trace {frames: Frame[]; steps: Array<{at: number; action: string}>; errors: string[];}
+interface Snapshot {state: DraftState; cards: Array<{selected: boolean}>; droppedPick?: {message?: Record<string, unknown>} | undefined; detail: string;}
+interface Run {index?: number; variant: string; started: number; host?: Trace; guest?: Trace; practice?: Trace; passed?: boolean; failure?: string; hostFailure?: unknown; guestFailure?: unknown; hostFinal?: unknown; guestFinal?: unknown; recoveredBySecondHostClick?: boolean; ended?: number; checks?: string[]; unconfirmed?: Snapshot;}
+interface QaWindow extends Window {leagueReady: Promise<LeagueWasm>; qaWasm: LeagueWasm; qaState(): DraftState; qaClicks: unknown[]; qaCommands: unknown[]; qaDroppedPick?: {at: number; message: Record<string, unknown>};}
+declare const window: QaWindow;
+function isTagged(value: unknown, tag: WireTag): value is Record<string, unknown> & {t: WireTag} {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && 't' in value && value.t === tag;
+}
+const { chromium }: {chromium: Chromium} = require((() => { const spec = process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright'; return spec.startsWith('.') ? path.resolve(__dirname, '../../../../../tools/league', spec) : spec; })());
+const root = path.resolve(__dirname, '../../../../..');
+const dropFirst = process.argv.includes('--drop-first-pick');
+const out = path.join(root, process.env['LEAGUE_DRAFT_OUT'] || (dropFirst ? 'target/league-draft-drop' : 'target/league-draft-race'));
+const started = Date.now();
+const wasm = fs.readFileSync(path.join(root, 'web/pkg/league_bg.wasm'));
+const glue = fs.readFileSync(path.join(root, 'web/pkg/league.js'));
+const ui = fs.readFileSync(path.join(root, 'web/games/league/v2/ui.js'));
+const report: {kind: string; wasmSha256: string; uiSha256: string; runs: Run[]; errors: string[]; passed?: boolean; elapsedSeconds?: number} = { kind: dropFirst ? 'controlled-first-pick-drop' : 'real-draft-ordering', wasmSha256: crypto.createHash('sha256').update(wasm).digest('hex'),
+  uiSha256: crypto.createHash('sha256').update(ui).digest('hex'), runs: [], errors: [] };
+let browser: Browser | undefined, preview: Awaited<ReturnType<typeof startPreview>> | undefined;
+const now = () => Date.now() - started;
+const snapshot = (page: Page): Promise<Snapshot> => page.evaluate(() => ({
+  state: window.qaState?.(), active: document.activeElement?.id || document.activeElement?.tagName,
+  visibility: document.visibilityState, focused: document.hasFocus(),
+  cards: Array.from(document.querySelectorAll<HTMLButtonElement>('#cards .card')).map(card => ({
+    champ: card.dataset['c'], disabled: card.disabled, selected: card.classList.contains('sel'),
+    handler: typeof card.onclick, connected: card.isConnected,
+  })),
+  runes: Array.from(document.querySelectorAll<HTMLElement>('#runebox .rune.on')).map(r => r.dataset['r']),
+  note: document.getElementById('draft-note')!.textContent,
+  clickTrace: window.qaClicks, commandTrace: window.qaCommands, droppedPick: window.qaDroppedPick,
+  detail: document.getElementById('detail')!.textContent!.trim(),
+}));
+async function page(run: Run, label: 'host' | 'guest' | 'practice') {
+  assert(browser);
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const trace: Trace = run[label] = { frames: [], steps: [], errors: [] };
+  p.on('pageerror', error => trace.errors.push(error.message));
+  p.on('console', msg => { if (msg.type() === 'error') trace.errors.push(msg.text()); });
+  let sequence = 0;
+  p.on('websocket', socket => {
+    const id = ++sequence;
+    for (const [event, direction] of [['framesent', 'out'], ['framereceived', 'in']] as Array<['framesent' | 'framereceived', string]>) {
+      socket.on(event, ({ payload }) => {
+        let data: unknown; try { data = JSON.parse(String(payload)); } catch { data = String(payload); }
+        // Live snapshots are large; draft lifecycle messages are retained whole.
+        if (isTagged(data, 'state')) data = { t: data.t, tick: data['tick'], secs: data['secs'] };
+        trace.frames.push({ at: now(), id, url: socket.url(), direction, data });
+      });
+    }
+    socket.on('close', () => trace.frames.push({ at: now(), id, close: true }));
+  });
+  await p.addInitScript(({ dropFirstPick }) => {
+    if (dropFirstPick) {
+      const originalSend = WebSocket.prototype.send;
+      WebSocket.prototype.send = function(data: Parameters<WebSocket['send']>[0]) {
+        let message: unknown; try { message = JSON.parse(String(data)); } catch {}
+        if (message !== null && typeof message === 'object' && !Array.isArray(message) && 't' in message && message.t === 'pick' && !window.qaDroppedPick) {
+          window.qaDroppedPick = { at: performance.now(), message };
+          return;
+        }
+        return originalSend.call(this, data);
+      };
+    }
+    window.focus = () => {};
+    Element.prototype.setPointerCapture = () => {};
+    window.qaClicks = [];
+    window.qaCommands = [];
+    const stringify = JSON.stringify;
+    JSON.stringify = function(this: typeof JSON, value: unknown, ...args: unknown[]) {
+      if (value && typeof value === 'object' && 'pick' in value) window.qaCommands.push({ at: performance.now(), command: structuredClone(value) });
+      return Reflect.apply(stringify, this, [value, ...args]);
+    };
+    document.addEventListener('click', event => {
+      const card = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('#cards .card') : null;
+      if (!card) return;
+      const record: {at: number; champ?: string | undefined; disabled: boolean; focused: boolean; visibility: DocumentVisibilityState; active?: string | undefined; before?: DraftState; selectedAfter?: boolean; runesAfter?: Array<string | undefined>} = { at: performance.now(), champ: card.dataset['c'],
+        disabled: card.disabled, focused: document.hasFocus(), visibility: document.visibilityState,
+        active: document.activeElement?.id, before: window.qaState?.() };
+      window.qaClicks.push(record);
+      queueMicrotask(() => {
+        record.selectedAfter = card.classList.contains('sel');
+        record.runesAfter = Array.from(document.querySelectorAll<HTMLElement>('#runebox .rune.on')).map(r => r.dataset['r']);
+      });
+    }, true);
+  }, { dropFirstPick: dropFirst && label === 'host' });
+  await p.route('**/pkg/league_bg.wasm', route => route.fulfill({ contentType: 'application/wasm', body: wasm }));
+  await p.route('**/pkg/league.js', route => route.fulfill({ contentType: 'text/javascript', body: glue }));
+  await p.route('**/games/league/v2/ui.js', route => route.fulfill({ contentType: 'text/javascript', body: ui }));
+  assert(preview); await p.goto(`${preview.origin}/games/league/v2/`, { waitUntil: 'load' });
+  await p.evaluate(async () => { window.qaWasm = await window.leagueReady;
+    // Loose JSON returned by crates/league/src/world.rs::World::state_json.
+    window.qaState = () => { const value: unknown = JSON.parse(window.qaWasm.state_json());
+      if (!value || typeof value !== 'object' || !('roster' in value) || !('phase' in value)) throw new Error('Invalid League draft state');
+      return value as DraftState; }; });
+  return p;
+}
+async function click(p: Page, selector: string) {
+  await p.waitForFunction(selector => { const e = document.querySelector(selector);
+    return e instanceof HTMLButtonElement && !e.disabled && e.getBoundingClientRect().width > 0; }, selector, { timeout: 10000 });
+  await p.evaluate(selector => document.querySelector<HTMLElement>(selector)!.click(), selector);
+}
+async function clickCard(p: Page, run: Run, label: 'host' | 'guest') {
+  run[label]!.steps.push({ at: now(), action: 'card' });
+  await click(p, '#cards [data-c="0"]');
+}
+async function warmup(count: number) {
+  for (let index = 0; index < count; index++) {
+    const run: Run = {variant: 'practice', started: now()};
+    const p = await page(run, 'practice');
+    await click(p, '#btn-practice');
+    await p.waitForFunction(() => window.qaState().connected && window.qaState().phase === 'select');
+    await click(p, '#cards [data-c="1"]');
+    await p.waitForFunction(() => window.qaState().roster[0]?.picked);
+    await click(p, '#btn-start');
+    await p.waitForFunction(() => window.qaState().phase === 'live' && window.qaState().me);
+    await p.close();
+  }
+}
+
+async function exercise(index: number) {
+  const variants = ['standard', 'concurrent-clicks', 'host-early', 'guest-first', 'rAF-clicks',
+    'host-input-focused', 'bindings-menu-roundtrip', 'host-cpu-throttle', 'parallel-page-init', 'standard-repeat'];
+  const run: Run = { index, variant: variants[index]!, started: now() };
+  report.runs.push(run);
+  let a: Page | undefined, b: Page | undefined;
+  try {
+    if (index === 8) [a, b] = await Promise.all([page(run, 'host'), page(run, 'guest')]);
+    else { a = await page(run, 'host'); b = await page(run, 'guest'); }
+    if (index === 7) {
+      const session = await a.context().newCDPSession(a);
+      await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    }
+    if (index === 6) { await click(a, '#btn-keys'); await click(a, '#btn-keys-close'); }
+    const lobby = `draft-race-${process.pid}-${index}`;
+    await a.evaluate(lobby => { document.querySelector<HTMLInputElement>('#newlobby')!.value = lobby;
+      document.querySelector<HTMLInputElement>('#newmode')!.value = '1'; }, lobby);
+    await click(a, '#btn-create');
+    await a.waitForFunction(() => window.qaState().connected && window.qaState().roster.length === 2);
+    if (index === 2) await clickCard(a, run, 'host');
+    await click(b, '#btn-refresh');
+    await b.waitForFunction(lobby => Array.from(document.querySelectorAll('#lobbies li')).some(li =>
+      li.querySelector('b')?.textContent === lobby && li.querySelector('button')), lobby);
+    await b.evaluate(lobby => Array.from(document.querySelectorAll('#lobbies li')).find(li =>
+      li.querySelector('b')?.textContent === lobby)!.querySelector<HTMLButtonElement>('button')!.click(), lobby);
+    await b.waitForFunction(() => window.qaState().connected && window.qaState().slot === 1);
+    if (index === 5) await a.evaluate(() => document.getElementById('pickd')!.focus());
+    if (index === 1) await Promise.all([clickCard(a, run, 'host'), clickCard(b, run, 'guest')]);
+    else if (index === 3) { await clickCard(b, run, 'guest'); await clickCard(a, run, 'host'); }
+    else if (index === 4) {
+      await Promise.all([a, b].map(p => p.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('#cards [data-c="0"]')!.click(); resolve();
+      })))));
+    } else { if (index !== 2) await clickCard(a, run, 'host'); await clickCard(b, run, 'guest'); }
+    await Promise.all([a, b].map(p => p.waitForFunction(() =>
+      window.qaState().roster.filter(r => r.picked).length === 2, null, { timeout: 6000 })));
+    run.passed = true;
+  } catch (error) {
+    if (error instanceof Error && error.stack !== undefined) run.failure = error.stack;
+    if (a) {
+      await a.screenshot({ path: path.join(out, `failure-${index}-host.png`), fullPage: true }).catch(() => {});
+      run.hostFailure = await snapshot(a).catch(error => ({ error: error.message }));
+      // A single immediate retry distinguishes a lost first click from stale
+      // socket state; it never changes the initial result of this trial.
+      await a.evaluate(() => document.querySelector<HTMLElement>('#cards [data-c="0"]')?.click()).catch(() => {});
+      try {
+        await a.waitForFunction(() => window.qaState().roster.filter(r => r.picked).length === 2, null, { timeout: 2000 });
+        run.recoveredBySecondHostClick = true;
+      } catch { run.recoveredBySecondHostClick = false; }
+    }
+  } finally {
+    if (a) run.hostFinal = await snapshot(a).catch(error => ({ error: error.message }));
+    if (b) run.guestFinal = await snapshot(b).catch(error => ({ error: error.message }));
+    await Promise.all([a, b].filter((p): p is Page => p !== undefined).map(p => p.close()));
+    run.ended = now();
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(report, null, 2));
+    console.log(JSON.stringify({ trial: index, variant: run.variant, passed: !!run.passed,
+      error: run.failure?.split('\n')[0], hostPicks: run.host?.frames.filter(f => f.direction === 'out' && isTagged(f.data, 'pick')),
+      guestPicks: run.guest?.frames.filter(f => f.direction === 'out' && isTagged(f.data, 'pick')),
+      recovered: run.recoveredBySecondHostClick }));
+  }
+}
+async function controlledDrop() {
+  const run: Run = { variant: 'one-host-Pick-intentionally-dropped', started: now(), checks: [] };
+  report.runs.push(run);
+  let a: Page | undefined, b: Page | undefined;
+  const check = (ok: unknown, name: string) => { assert(ok, name); run.checks!.push(name); console.log('PASS ' + name); };
+  try {
+    a = await page(run, 'host'); b = await page(run, 'guest');
+    const lobby = `draft-drop-${process.pid}`;
+    await a.evaluate(lobby => { document.querySelector<HTMLInputElement>('#newlobby')!.value = lobby;
+      document.querySelector<HTMLInputElement>('#newmode')!.value = '1'; }, lobby);
+    await click(a, '#btn-create');
+    await a.waitForFunction(() => window.qaState().connected && window.qaState().roster.length === 2);
+    await click(b, '#btn-refresh');
+    await b.waitForFunction(lobby => Array.from(document.querySelectorAll('#lobbies li')).some(li =>
+      li.querySelector('b')?.textContent === lobby), lobby);
+    await b.evaluate(lobby => Array.from(document.querySelectorAll('#lobbies li')).find(li =>
+      li.querySelector('b')?.textContent === lobby)!.querySelector<HTMLButtonElement>('button')!.click(), lobby);
+    await b.waitForFunction(() => window.qaState().connected && window.qaState().slot === 1);
+    await click(a, '#cards [data-c="0"]');
+    await click(b, '#cards [data-c="0"]');
+    await a.waitForFunction(() => /not confirmed/i.test(document.getElementById('draft-note')!.textContent ?? ''), null, { timeout: 7000 });
+    run.unconfirmed = await snapshot(a);
+    check(run.unconfirmed.droppedPick?.message?.['t'] === 'pick', 'controlled fault dropped exactly the first host Pick');
+    check(run.unconfirmed.state.roster[0]!.picked === false && run.unconfirmed.state.roster[1]!.picked === true,
+      'server retains the real unpicked host and accepted guest');
+    check(run.unconfirmed.cards.every(card => !card.selected) && /Pick a champion to inspect/.test(run.unconfirmed.detail),
+      'unconfirmed selection clears both card highlight and stale champion detail');
+    check(run.host!.frames.filter(f => f.direction === 'out' && isTagged(f.data, 'pick')).length === 0,
+      'client does not automatically retry an unconfirmed Pick');
+    await a.waitForFunction(left => window.qaState().left < left - 0.1, run.unconfirmed.state.left, { timeout: 2500 });
+    check(await a.evaluate(() => /not confirmed/i.test(document.getElementById('draft-note')!.textContent ?? '')),
+      'unconfirmed feedback survives the next authoritative draft-clock update');
+    await a.screenshot({ path: path.join(out, 'unconfirmed.png'), fullPage: true });
+    await click(a, '#cards [data-c="0"]');
+    await Promise.all([a, b].map(p => p.waitForFunction(() =>
+      window.qaState().roster.filter(r => r.picked).length === 2, null, { timeout: 6000 })));
+    await a.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#btn-start')!.disabled);
+    check(run.host!.frames.filter(f => f.direction === 'out' && isTagged(f.data, 'pick')).length === 1,
+      'one fresh user click sends one valid Pick and restores ready-to-start state');
+    check(await a.evaluate(() => !/not confirmed/i.test(document.getElementById('draft-note')!.textContent ?? '')),
+      'accepted fresh pick clears the feedback message');
+    check(!run.host!.errors.length && !run.guest!.errors.length, 'controlled case has no browser errors');
+    run.passed = true; report.passed = true;
+  } finally {
+    if (a) run.hostFinal = await snapshot(a).catch(error => ({ error: error.message }));
+    if (b) run.guestFinal = await snapshot(b).catch(error => ({ error: error.message }));
+    await Promise.all([a, b].filter((p): p is Page => p !== undefined).map(p => p.close()));
+    run.ended = now();
+  }
+}
+
+async function main() {
+  os.setPriority(0, os.constants.priority.PRIORITY_LOW);
+  fs.mkdirSync(out, { recursive: true });
+  preview = await startPreview({ port: 8098, gamePort: 7798 });
+  browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-webgpu', '--disable-features=WebGPU', '--enable-webgl', '--ignore-gpu-blocklist'] });
+  if (dropFirst) { await controlledDrop(); return; }
+  if (process.env['LEAGUE_DRAFT_WARMUP']) await warmup(Number(process.env['LEAGUE_DRAFT_WARMUP']));
+  for (let index = 0; index < 10; index++) await exercise(index);
+  report.passed = report.runs.every(run => run.passed && !run.host!.errors.length && !run.guest!.errors.length);
+  assert.equal(report.runs.length, 10);
+  assert(report.passed, 'A draft trial failed; inspect results.json for clicks, commands and socket frames');
+}
+main().catch(error => { report.errors.push(error.stack); process.exitCode = 1; }).finally(async () => {
+  await browser?.close(); await preview?.close();
+  report.elapsedSeconds = (Date.now() - started) / 1000;
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ passed: report.passed, trials: report.runs.length, errors: report.errors, elapsedSeconds: report.elapsedSeconds }));
+});

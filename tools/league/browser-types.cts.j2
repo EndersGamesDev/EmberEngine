@@ -1,0 +1,66 @@
+// Narrow Playwright surface used by the League browser evidence tools.
+// The runner loads Playwright from EMBER_QA_PLAYWRIGHT at runtime.
+export interface Response { status(): number; url(): string; }
+export interface Request { url(): string; failure(): { errorText: string } | null; }
+export interface Route { continue(): Promise<void>; request(): Request; fulfill(options: {body: Buffer; contentType: string}): Promise<void>; abort(): Promise<void>; }
+export interface WebSocketFrame { payload: string | Buffer; }
+export interface WebSocketRoute { send(message: string): void; onMessage(listener: (message: string | Buffer) => void): void; }
+export interface WebSocketHandle {
+  url(): string;
+  on(event: 'framesent' | 'framereceived', listener: (frame: WebSocketFrame) => void): void;
+  on(event: 'close', listener: () => void): void;
+}
+export interface CdpSession { send(method: string, params: object): Promise<void>; }
+export interface Locator<E extends Element = HTMLElement> {
+  count(): Promise<number>;
+  nth(index: number): Locator<E>;
+  isVisible(): Promise<boolean>;
+  innerText(): Promise<string>;
+  textContent(): Promise<string | null>;
+  allInnerTexts(): Promise<string[]>;
+  focus(): Promise<void>;
+  click(options?: object): Promise<void>;
+  getAttribute(name: string): Promise<string | null>;
+  evaluate<R>(fn: (element: E) => R): Promise<Awaited<R>>;
+  evaluate<A, R>(fn: (element: E, arg: A) => R, arg: A): Promise<Awaited<R>>;
+  evaluateAll<R>(fn: (elements: E[]) => R): Promise<Awaited<R>>;
+}
+export interface Page {
+  on(event: 'pageerror', listener: (error: Error) => void): void;
+  on(event: 'response', listener: (response: Response) => void): void;
+  on(event: 'requestfailed', listener: (request: Request) => void): void;
+  on(event: 'console', listener: (message: {type(): string; text(): string}) => void): void;
+  on(event: 'websocket', listener: (socket: WebSocketHandle) => void): void;
+  addInitScript(fn: () => void): Promise<void>;
+  addInitScript<A>(fn: (arg: A) => void, arg: A): Promise<void>;
+  goto(url: string, options?: object): Promise<void>;
+  reload(options?: object): Promise<void>;
+  route(url: string, handler: (route: Route) => Promise<void>): Promise<void>;
+  routeWebSocket(url: string, handler: (route: WebSocketRoute) => void): Promise<void>;
+  clock: {install(options: {time: Date}): Promise<void>; pauseAt(time: number): Promise<void>; runFor(ms: number): Promise<void>};
+  screenshot(options: { path?: string; fullPage?: boolean; clip?: {x: number; y: number; width: number; height: number} }): Promise<Buffer>;
+  setDefaultTimeout(ms: number): void;
+  isClosed(): boolean;
+  close(): Promise<void>;
+  url(): string;
+  viewportSize(): {width: number; height: number} | null;
+  context(): Context;
+  keyboard: { press(key: string): Promise<void> };
+  locator(selector: '#trailer-video'): Locator<HTMLVideoElement>;
+  locator(selector: '#reader-img' | 'img[src]'): Locator<HTMLImageElement>;
+  locator(selector: 'a' | 'a.brand, .site-foot a'): Locator<HTMLAnchorElement>;
+  locator(selector: string): Locator;
+  evaluate<R>(fn: () => R): Promise<Awaited<R>>;
+  evaluate<A, R>(fn: (arg: A) => R, arg: A): Promise<Awaited<R>>;
+  waitForFunction<R>(fn: () => R, arg?: null, options?: object): Promise<void>;
+  waitForFunction<A, R>(fn: (arg: A) => R, arg: A, options?: object): Promise<void>;
+  waitForURL(url: string | RegExp, options?: object): Promise<void>;
+}
+export interface Context { newPage(): Promise<Page>; pages(): Page[]; close(): Promise<void>; newCDPSession(page: Page): Promise<CdpSession>; addInitScript(fn: () => void): Promise<void>; }
+export interface Browser {
+  newPage(options?: object): Promise<Page>;
+  newContext(options?: object): Promise<Context>;
+  contexts(): Context[];
+  close(): Promise<void>;
+}
+export interface Chromium { launch(options?: object): Promise<Browser>; }

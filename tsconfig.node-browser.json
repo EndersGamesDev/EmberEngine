@@ -6,7 +6,18 @@
   "include": [
     "target/web-generated/node-ts/tools/v28/browser-controls.cts",
     "target/web-generated/node-ts/tools/v29/browser-harbor.cts",
-    "target/web-generated/node-ts/tools/v29/browser-parkour.cts"
+    "target/web-generated/node-ts/tools/v29/browser-parkour.cts",
+    "target/web-generated/node-ts/tools/league/bindings-smoke.cts",
+    "target/web-generated/node-ts/tools/league/visual-v4.cts",
+    "target/web-generated/node-ts/tools/league/ui-v3-smoke.cts",
+    "target/web-generated/node-ts/tools/league/ui-v2-smoke.cts",
+    "target/web-generated/node-ts/tools/league/trailer-gameplay.cts",
+    "target/web-generated/node-ts/tools/league/public-smoke.cts",
+    "target/web-generated/node-ts/tools/league/landing-smoke.cts",
+    "target/web-generated/node-ts/tools/league/draft-race.cts",
+    "target/web-generated/node-ts/tools/league/combat-gallery.cts",
+    "target/web-generated/node-ts/tools/league/browser.cts",
+    "target/web-generated/node-ts/tools/league/browser-types.cts"
   ],
   "exclude": []
 }

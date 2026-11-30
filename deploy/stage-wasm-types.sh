@@ -80,6 +80,8 @@ case "$SOURCE_SHA" in
 esac
 
 CARGO_WASM_RELEASE="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
+[ -d "target/web-generated/$SOURCE_SHA/ts" ] \
+    || fail "render templates for $SOURCE_SHA with ember-webgen before staging wasm declarations"
 for spec in "${WASM_TYPE_CRATES[@]}"; do
     IFS=: read -r package stem output_dir <<< "$spec"
     if [ "$MODE" = build ]; then
