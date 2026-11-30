@@ -692,7 +692,37 @@ test('capture refusal and timeout give Return-first guidance inside settings',as
     f.run('openSettings()');
     assert.match(f.get('settings-fullscreen-status').textContent,/Return to play, then click game to try again/);
     assert.doesNotMatch(f.get('settings-fullscreen-status').textContent,/Esc for menu|then opens the menu/);
+    f.document.emit('keydown',{code:'Escape'});await Promise.resolve();
+    assert.equal(Reflect.get(f.document,'fullscreenElement'),null);
+    assert.match(f.get('settings-fullscreen-status').textContent,/Return to play, then click game to try again/);
+    assert.doesNotMatch(f.get('settings-fullscreen-status').textContent,/Esc for menu|then opens the menu/);
   }
+});
+
+test('mouse capture after touch entry clears the touch-only status',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  f.get('fullscreen').emit('pointerdown',{pointerType:'touch'});
+  f.get('fullscreen').emit('click',{detail:1});
+  f.setTime(501);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  await f.grantFullscreen();
+  assert.equal(f.get('fullscreen-status').hidden,true);
+});
+
+test('capture click clears free-mouse guidance after a lock loss',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  Reflect.set(f.document,'pointerLockElement',null);f.document.emit('pointerlockchange');
+  await f.grantFullscreen();
+  assert.match(f.get('fullscreen-status').textContent,/Mouse free — click game to capture/);
+  f.setTime(501);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('fullscreen-status').hidden,true);
 });
 
 test('cancelled fullscreen exit refusal leaves an enabled exit retry',async()=>{

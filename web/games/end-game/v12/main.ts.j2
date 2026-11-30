@@ -513,14 +513,14 @@ function renderEntryStatus() {
   const message = entryFeedback || freeFullscreen;
   const settingsMessage = $('settings').open && entry?.cancelled && !entry.fullscreenSettled && !document.fullscreenElement
     ? 'Fullscreen is finishing an earlier request'
-    : $('settings').open && !entry && (!entryFeedback || entryFeedback.startsWith('Mouse free — click game') || entryFeedback.startsWith('Mouse capture'))
+    : $('settings').open && !entry && entryFeedback.startsWith('Mouse capture was refused')
+    ? 'Mouse capture was refused — Return to play, then click game to try again'
+    : $('settings').open && !entry && entryFeedback.startsWith('Mouse capture has not responded')
+    ? 'Mouse capture has not responded — Return to play, then click game to try again'
+    : $('settings').open && !entry && (!entryFeedback || entryFeedback.startsWith('Mouse free — click game'))
     && document.fullscreenElement && !document.pointerLockElement && started && !ended
     && !coarse && typeof gameCanvas()?.requestPointerLock === 'function'
-    ? entryFeedback.startsWith('Mouse capture was refused')
-      ? 'Mouse capture was refused — Return to play, then click game to try again'
-      : entryFeedback.startsWith('Mouse capture has not responded')
-        ? 'Mouse capture has not responded — Return to play, then click game to try again'
-        : 'Mouse free — Return to play, then click game to capture; Esc leaves fullscreen'
+    ? 'Mouse free — Return to play, then click game to capture; Esc leaves fullscreen'
     : message || (browserMode ? 'Use browser controls to leave fullscreen'
     : !supported ? 'Fullscreen is unavailable here' : '');
   const status = $('fullscreen-status'), settingsStatus = $('settings-fullscreen-status');
@@ -540,7 +540,7 @@ function finishEntry() {
   } else if (entry.fullscreen === 'granted'
     && (entry.lock === 'granted' || entry.lock === 'refused' || entry.lock === 'released' || entry.lock === 'timeout' || entry.lock === 'skipped')) {
     if (entry.lock === 'granted') entryFeedback = '';
-    else if (entry.lock === 'skipped') entryFeedback = 'Fullscreen — touch or controller play available';
+    else if (entry.lock === 'skipped') entryFeedback = document.pointerLockElement === gameCanvas() ? '' : 'Fullscreen — touch or controller play available';
     else if (entry.lock === 'refused') entryFeedback = captureRefusal;
     else if (entry.lock === 'released') entryFeedback = 'Mouse free — click game to capture; Esc leaves fullscreen, then opens the menu';
     else if (entry.lock === 'timeout') {

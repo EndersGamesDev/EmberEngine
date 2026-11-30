@@ -298,7 +298,7 @@ check(() => assert.doesNotThrow(() => vm.runInNewContext(pendingCode, {
 check(() => assert.doesNotThrow(() => vm.runInNewContext(pendingCode, {})));
 
 await exerciseLadder(path.join(emittedRoot, 'settings.js'), check);
-assert.equal(checks, 181, 'the emitted Arena regression check count is pinned');
+assert.equal(checks, 187, 'the emitted Arena regression check count is pinned');
 
 console.log(JSON.stringify({
   passed: true, checks,
@@ -337,6 +337,7 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     open = false;
     value = '1';
     textContent = '';
+    title = '';
     attrs = new Map<string, string>();
     style = {};
     classList = { toggle() {} };
@@ -406,6 +407,7 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     deferExit: boolean; finishExit: () => void;
     refuseFullscreen: boolean; dropLockOnEnter: boolean;
     deferFullscreen: boolean; finishEnter: () => void;
+    finishEnterPromiseFirst: () => void; rejectEnter: () => void;
   };
   const document = new FakeNode() as FakeDocument;
   document.head = new FakeElement(); document.body = new FakeElement();
@@ -444,9 +446,12 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     };
     if (document.deferFullscreen) {
       document.deferFullscreen = false;
-      return new Promise(resolve => { document.finishEnter = () => {
+      return new Promise<void>((resolve, reject) => { document.finishEnter = () => {
         grant(); resolve();
-      }; });
+      };
+      document.finishEnterPromiseFirst = () => { document.fullscreenElement = document.documentElement; resolve(); };
+      document.rejectEnter = () => reject(Error('fullscreen denied'));
+      });
     }
     grant();
     return Promise.resolve();
@@ -931,6 +936,69 @@ async function exerciseLadder(sourcePath: string, check: (fn: () => void) => voi
     assert.deepEqual(actions, [], 'closing Settings takes no platform rung');
   });
   await Promise.resolve();
+  check(() => {
+    document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
+    browser.emberArenaSettingsUI.setPlaying(true);
+    document.deferFullscreen = true;
+    nodes.get('settings-fullscreen')!.dispatch('click'); press();
+    assert.equal(dialog.open, true, 'cancellation returns to settings');
+    flushTimers(1200);
+    document.dispatch('fullscreenchange');
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, true, 'an unanswered cancellation still blocks another entry');
+    assert.equal(nodes.get('btn-fullscreen')!.disabled, true);
+    assert.equal(nodes.get('settings-fullscreen-help')!.textContent, 'Fullscreen is finishing an earlier request');
+    media.matches = true; media.dispatch('change');
+    assert.match(nodes.get('settings-fullscreen-help')!.textContent, /Browser fullscreen is controlled by/);
+    assert.equal(nodes.get('btn-fullscreen')!.title, nodes.get('btn-fullscreen')!.textContent);
+    media.matches = false; media.dispatch('change');
+    assert.equal(nodes.get('settings-fullscreen')!.getAttribute('aria-pressed'), null);
+    assert.equal(nodes.get('btn-fullscreen')!.getAttribute('aria-pressed'), null);
+    assert.doesNotMatch(dialog.markup!, /id="settings-fullscreen"[^>]*aria-pressed/);
+    press();
+    browser.dispatch('pointerdown', { target: canvas }); browser.dispatch('pointerup', { target: canvas });
+    assert.equal(document.pointerLockElement, canvas, 'a fresh game click can capture while the old request waits');
+    document.finishEnter();
+    assert.equal(document.fullscreenElement, null, 'the cancelled late grant exits');
+  });
+  await Promise.resolve();
+  check(() => {
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, false, 'the answered request releases the button');
+    document.exitPointerLock();
+  });
+  check(() => {
+    document.exitFullscreen(); browser.emberArenaSettingsUI.setPlaying(false);
+    browser.emberArenaSettingsUI.setPlaying(true);
+    document.deferFullscreen = true;
+    nodes.get('settings-fullscreen')!.dispatch('click');
+    flushTimers(1200); press();
+    assert.equal(nodes.get('btn-fullscreen')!.title, 'Fullscreen is finishing an earlier request');
+    assert.equal(nodes.get('settings-fullscreen-help')!.textContent, 'Fullscreen is finishing an earlier request');
+    document.deferExit = true;
+    document.finishEnterPromiseFirst();
+  });
+  await Promise.resolve(); await Promise.resolve();
+  check(() => {
+    assert.equal(document.fullscreenElement, document.documentElement, 'promise settles before the grant event');
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, false, 'Exit fullscreen stays usable during the delayed exit');
+    assert.doesNotMatch(nodes.get('settings-fullscreen-help')!.textContent, /has not responded/);
+    document.finishExit();
+    document.dispatch('fullscreenchange');
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, false, 'promise-first grant and exit settle cancellation');
+    assert.equal(nodes.get('btn-fullscreen')!.title, nodes.get('btn-fullscreen')!.textContent);
+  });
+  check(() => {
+    document.deferFullscreen = true;
+    nodes.get('settings-fullscreen')!.dispatch('click');
+    flushTimers(1200); press();
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, true);
+    document.rejectEnter();
+  });
+  await Promise.resolve(); await Promise.resolve();
+  check(() => {
+    assert.equal(nodes.get('settings-fullscreen')!.disabled, false, 'a rejected cancelled request releases the button');
+    assert.doesNotMatch(nodes.get('settings-fullscreen-help')!.textContent, /has not responded|finishing an earlier request/);
+    assert.equal(nodes.get('btn-fullscreen')!.title, nodes.get('btn-fullscreen')!.textContent);
+  });
   check(() => {
     // A stage-button cancellation returns to base; a panel-button cancellation
     // returns to the panel. Neither delayed browser grant survives Escape.
