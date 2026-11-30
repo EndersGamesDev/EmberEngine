@@ -235,6 +235,7 @@ converted_javascript=(
     tools/v25/network-harbor.cjs
     tools/v22/browser-environment-smoke.cjs
     tools/v23/browser-grips.cjs
+    tools/trailer/probe-look.cjs
 )
 for path in "${converted_javascript[@]}"; do
     if [ -n "$(git ls-files -- "$path")" ]; then
@@ -1394,6 +1395,8 @@ converted_tool_modules=(
     target/web-generated/js/tools/v22/browser-environment.browser.js
     target/web-generated/node-js/tools/v23/browser-grips.cjs
     target/web-generated/js/tools/v23/browser-grips.browser.js
+    target/web-generated/node-js/tools/trailer/probe-look.cjs
+    target/web-generated/js/tools/trailer/probe-look.browser.js
 )
 for module in "${converted_tool_modules[@]}"; do
     [ -f "$module" ] || bad "the emitted tool module is missing: $module"
@@ -1483,6 +1486,7 @@ node_suites=(
     target/web-generated/node-js/tools/v24/network-tools.test.mjs
     target/web-generated/node-js/tools/v22/browser-environment.test.mjs
     target/web-generated/node-js/tools/v23/browser-grips.test.mjs
+    target/web-generated/node-js/tools/trailer/probe-look.test.mjs
 )
 for suite in "${node_suites[@]}"; do
     [ -f "$suite" ] || bad "the emitted Node suite is missing: $suite"

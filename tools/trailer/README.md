@@ -12,13 +12,13 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 [`title-card.cts.j2`](title-card.cts.j2) renders the title card after emission. Text is drawn by the browser rather than generated, because an image model cannot spell a wordmark reliably.
 
-[`probe-look.cjs`](probe-look.cjs) is a diagnostic kept for the next person: it reports which authored mouse-motion event the real client accepts. It exists because of the trap below.
+[`probe-look.cts.j2`](probe-look.cts.j2) emits a diagnostic kept for the next person: it reports which authored mouse-motion event the real client accepts. It exists because of the trap below.
 
 [`build-trailer.sh`](build-trailer.sh) assembles the film. It runs **on falke64**, which has the only ffmpeg on this network and is where the Wan video worker stores its shots.
 
 ## Running it
 
-After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the contact sheet, title card and caption tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
+After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the contact sheet, title card, caption and probe tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions,probe-look}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
 
 ```bash
 cargo build --target wasm32-unknown-unknown --release -p arena --lib

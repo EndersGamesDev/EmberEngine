@@ -1,0 +1,119 @@
+// Diagnostic: which authored mouse-motion event does the real client accept?
+// Joins a private match exactly as the capture harness does, then tries one
+// dispatch strategy at a time and reports the aim change each produced.
+'use strict';
+process.env['EMBER_TRAILER_WEB_PORT'] = process.env['EMBER_TRAILER_WEB_PORT'] || '8092';
+process.env['EMBER_TRAILER_GAME_PORT'] = process.env['EMBER_TRAILER_GAME_PORT'] || '7792';
+
+import fs = require('node:fs');
+import path = require('node:path');
+import http = require('node:http');
+import net = require('node:net');
+import os = require('node:os');
+import childProcess = require('node:child_process');
+import url = require('node:url');
+interface ProbePage {addInitScript(callback: (args: {url: string; expected: number}) => void, args: {url: string; expected: number}): Promise<void>;
+  goto(address: string): Promise<void>; waitForFunction(callback: () => boolean, args: null, options: {timeout: number}): Promise<void>;
+  evaluate<T>(callback: () => T): Promise<Awaited<T>>; evaluate<A, T>(callback: (arg: A) => T, arg: A): Promise<Awaited<T>>}
+interface ProbeBrowser {newPage(options: {viewport: {width: number; height: number}}): Promise<ProbePage>; close(): Promise<void>}
+const {chromium}: {chromium: {launch(options: {channel: string}): Promise<ProbeBrowser>}} =
+  require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright');
+interface ProbeCallbacks {install(args: {url: string; expected: number}): void; hasWelcome(): boolean; createLobby(): void;
+  hasJoined(): boolean; isPaused(): boolean; resume(): void; isResumed(): boolean;
+  aim(): {ax: number; az: number} | null; lockTag(): string | null;
+  canvasInfo(): {tag: string; id: string; cls: string} | null;
+  canvasMouse(): void; documentMouse(): void; canvasPointer(): void; windowMouse(): void}
+async function probeCallbacks(): Promise<ProbeCallbacks> {
+  const specifier = url.pathToFileURL(path.resolve(__dirname, '../../../js/tools/trailer/probe-look.browser.js')).href;
+  const value: unknown = await import(specifier);
+  if (!value || typeof value !== 'object' || !['install', 'hasWelcome', 'createLobby', 'hasJoined',
+    'isPaused', 'resume', 'isResumed', 'aim', 'lockTag', 'canvasInfo', 'canvasMouse', 'documentMouse',
+    'canvasPointer', 'windowMouse'].every(name => typeof Reflect.get(value, name) === 'function'))
+    throw new Error('Missing checked probe callbacks');
+  return value as ProbeCallbacks;
+}
+
+const root = process.cwd();
+const webRoot = path.join(root, 'web');
+const webPort = Number(process.env['EMBER_TRAILER_WEB_PORT']);
+const gamePort = Number(process.env['EMBER_TRAILER_GAME_PORT']);
+const proto = 24;
+const origin = `http://127.0.0.1:${webPort}`;
+const gameUrl = `ws://127.0.0.1:${gamePort}`;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const mime = (f: string): string => ({ '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html',
+  '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' } as Record<string, string>)[path.extname(f)] || 'application/octet-stream';
+
+const listening = (port: number): Promise<boolean> => new Promise((resolve) => {
+  const s = net.connect({ host: '127.0.0.1', port });
+  s.once('connect', () => { s.destroy(); resolve(true); });
+  s.once('error', () => { s.destroy(); resolve(false); });
+});
+
+let server: http.Server | undefined; let game: childProcess.ChildProcess | undefined; let browser: ProbeBrowser | undefined;
+
+(async (): Promise<void> => {
+  const pkg = path.join(webRoot, 'pkg');
+  server = http.createServer((rq, rs) => {
+    const p = decodeURIComponent(new URL(rq.url ?? '', origin).pathname);
+    if (p === '/server.json') {
+      rs.writeHead(200, { 'Content-Type': 'application/json' });
+      const hostBook: HostBookInput = {v: 'probe', hosts: [{name: 'probe', ws: gameUrl, proto}], mirrors: []};
+      rs.end(JSON.stringify(hostBook)); return;
+    }
+    const pp = '/games/arena/v31/pkg/';
+    const base = p.startsWith(pp) ? pkg : webRoot;
+    const rel = p.startsWith(pp) ? p.slice(pp.length) : `.${p}`;
+    const file = path.resolve(base, rel);
+    if (!file.startsWith(base) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { rs.writeHead(404); rs.end(); return; }
+    rs.writeHead(200, { 'Content-Type': mime(file) });
+    fs.createReadStream(file).pipe(rs);
+  });
+  await new Promise<void>((res) => server!.listen(webPort, '127.0.0.1', res));
+  game = childProcess.spawn(path.join(root, 'target', 'release', 'arena-server.exe'),
+    ['--bind', `127.0.0.1:${gamePort}`, '--name', 'probe'], { cwd: root, windowsHide: true, stdio: 'ignore' });
+  if (game.pid) os.setPriority(game.pid, os.constants.priority.PRIORITY_LOW);
+  for (let i = 0; i < 80 && !(await listening(gamePort)); i++) await sleep(100);
+
+  browser = await chromium.launch({ channel: 'msedge' });
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+  const callbacks = await probeCallbacks();
+  await page.addInitScript(callbacks.install, {url: gameUrl, expected: proto});
+  await page.goto(`${origin}/games/arena/v31/index.html`);
+  await page.waitForFunction(callbacks.hasWelcome, null, {timeout: 60000});
+  await page.evaluate(callbacks.createLobby);
+  await page.waitForFunction(callbacks.hasJoined, null, {timeout: 60000});
+  await page.waitForFunction(callbacks.isPaused, null, {timeout: 30000});
+  await page.evaluate(callbacks.resume);
+  await page.waitForFunction(callbacks.isResumed, null, {timeout: 15000});
+  await sleep(800);
+
+  const yaw = async () => {
+    const a = await page.evaluate(callbacks.aim);
+    return a ? +(Math.atan2(a.az, a.ax) * 180 / Math.PI).toFixed(3) : null;
+  };
+  const lockTag = await page.evaluate(callbacks.lockTag);
+  const canvasInfo = await page.evaluate(callbacks.canvasInfo);
+
+  const strategies: Record<string, () => void> = {
+    'mousemove on canvas (bubbles)': callbacks.canvasMouse,
+    'mousemove on document': callbacks.documentMouse,
+    'pointermove on canvas': callbacks.canvasPointer,
+    'mousemove on window': callbacks.windowMouse,
+  };
+
+  const results: Record<string, {before: number | null; after: number | null; movedDegrees: number | null}> = {};
+  for (const [name, fn] of Object.entries(strategies)) {
+    const before = await yaw();
+    for (let i = 0; i < 5; i++) { await page.evaluate(fn); await sleep(60); }
+    await sleep(300);
+    const after = await yaw();
+    results[name] = { before, after, movedDegrees: before === null || after === null ? null : +(after - before).toFixed(3) };
+  }
+  console.log(JSON.stringify({ lockTag, canvasInfo, results }, null, 2));
+})().catch((e) => { console.error(String(e)); process.exitCode = 1; })
+  .finally(async () => {
+    if (browser) await browser.close().catch(() => {});
+    if (game && game.exitCode === null) game.kill();
+    if (server) server.close();
+  });
