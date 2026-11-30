@@ -4,12 +4,14 @@ These scripts do not build the game, change production source, restart a server,
 
 ## Real eight-player server check
 
-`network-harbor.cjs` uses Node 22+ built-in WebSocket against a separately started protocol-20 server. It creates password-protected disposable Harbor lobbies in FFA, team deathmatch and king of the hill, joins eight peers, checks finite state and distinct non-overlapping spawn positions, requires four players on each TDM team, checks TDM leave/rejoin, and verifies a ninth peer is rejected. All test sockets leave and close afterward. No existing player or lobby is touched.
+`network-harbor.cts.j2` emits a Node 22+ WebSocket tool for a separately started protocol-20 server. It creates password-protected disposable Harbor lobbies in FFA, team deathmatch and king of the hill, joins eight peers, checks finite state and distinct non-overlapping spawn positions, requires four players on each TDM team, checks TDM leave/rejoin, and verifies a ninth peer is rejected. All test sockets leave and close afterward. No existing player or lobby is touched.
+
+Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the checkout root first to render and compile the tool.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/harbor-network'
-node tools/v25/network-harbor.cjs ws://127.0.0.1:17925
+node target/web-generated/node-js/tools/v25/network-harbor.cjs ws://127.0.0.1:17925
 ```
 
 In the FFA lobby, the first player follows the authored northern spawn-pocket exit `[-37,42] → [-37,45.4] → [-31,45.4]`, then measures grounded walking, crouching and sprinting south along the clear outer lane. Expected speeds are 4, 2.2 and 6.4 m/s, measured from authoritative positions and server ticks, with 0.16 m/s tolerance for transport batching. It finishes at `[-31,32]`. This proves actual movement outside the old ±24 boundary; it is not a pathfinding implementation or a complete map-connectivity proof. The server alone resolves collisions. ADS/crouch accuracy, settled ADS, real Shot events, recovering spread and protocol-19 join rejection are also checked. Partial ADS is recorded rather than required because a tunnel may batch that brief transition away.
@@ -18,13 +20,13 @@ In the FFA lobby, the first player follows the authored northern spawn-pocket ex
 
 ## Real WASM rendering fixture
 
-Build Arena WASM and run `wasm-bindgen` separately. `browser-harbor.cjs` serves existing files from `web` on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
+Build Arena WASM and run `wasm-bindgen` separately. Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` to render and compile the checked template before invoking the emitted `target/web-generated/node-js/tools/v25/browser-harbor.cjs`. It serves existing files from `web` on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
 $env:EMBER_QA_PLAYWRIGHT = 'C:/path/to/node_modules/playwright'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/harbor-after'
-node tools/v25/browser-harbor.cjs
+node target/web-generated/node-js/tools/v25/browser-harbor.cjs
 ```
 
 The default 15 captures cover two overviews, central stacks, the warehouse, quay/ship, cranes, cargo viewed from the quay, and all eight spawn positions. All images are 1600×900; a contact sheet is saved alongside them. `EMBER_QA_VIEWS='overview,quay-ship,west-warehouse'` selects a quick subset. `EMBER_QA_WEB_ROOT` selects another built checkout and `EMBER_QA_BROWSER` selects a Chromium executable; installed Microsoft Edge is the default. `EMBER_QA_MAX_DRAWS` changes the broad safety bound of 2,000 WebGL draw calls in a checkpoint frame. This bound catches runaway rendering; it is not a performance target.

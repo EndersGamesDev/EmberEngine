@@ -1,0 +1,190 @@
+// Historical Arena protocol 19 fixture, mirrored from the client JSON handler.
+interface AdsPlayer {ads_fraction: number; crouch: boolean; spread: number; ack: number; [key: string]: unknown}
+interface AdsState {t: 'state'; tick: number; players: AdsPlayer[]; [key: string]: unknown}
+interface AdsInput {t: 'input'; seq?: number; ads?: boolean; crouch?: boolean; [key: string]: unknown}
+interface Handling {raise: number; lower: number; base: number; ads: number; crouch: number}
+interface AdsFixture {packet: AdsState; handling: Handling}
+interface Clock {freeze(): void; advance(frames: number): Promise<void>;
+  read(): {paused: boolean; now: number; budget?: number; remainingFrames?: number}}
+type AdsWindow = Window & {
+  __qaSocket?: WebSocket;
+  __qaLatestInput?: AdsInput;
+  __qaIntent?: {aiming: boolean; crouch: boolean};
+  __qaConfigureState?: (packet: AdsState, handling: Handling) => void;
+  __qaFixture?: AdsFixture;
+  __qaClock?: Clock;
+  __drawCalls?: number;
+  __gpu?: {version: unknown; renderer: unknown};
+};
+export function installFixture(): void {
+  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
+  Reflect.set(HTMLElement.prototype, 'focus', function() {});
+  Reflect.set(Element.prototype, 'requestPointerLock', function() { return Promise.resolve(); });
+  Reflect.set(Element.prototype, 'setPointerCapture', function() {});
+  Reflect.set(Element.prototype, 'releasePointerCapture', function() {});
+  const NativeWebSocket = window.WebSocket;
+  Reflect.set(window, 'WebSocket', class extends NativeWebSocket {
+    constructor(address: string | URL, protocols?: string | string[]) {
+      super(address, ...(protocols === undefined ? [] : [protocols])); (window as AdsWindow).__qaSocket = this;
+    }
+    override send(data: string): void {
+      const value: unknown = JSON.parse(data);
+      if (value && typeof value === 'object' && 't' in value && value.t === 'input')
+        (window as AdsWindow).__qaLatestInput = value as AdsInput;
+      return super.send(data);
+    }
+  });
+  (window as AdsWindow).__qaIntent = { aiming: false, crouch: false };
+  (window as AdsWindow).__qaConfigureState = (packet: AdsState, handling: Handling) => {
+    (window as AdsWindow).__qaFixture = { packet, handling };
+  };
+  const fixtureTick = () => {
+    const fixture = (window as AdsWindow).__qaFixture;
+    if (!fixture) return;
+    const { packet, handling } = fixture;
+    const me = packet.players[0]!;
+    const { aiming, crouch } = (window as AdsWindow).__qaIntent!;
+    me.ads_fraction = Math.max(0, Math.min(1, me.ads_fraction + (aiming ? 1 / (60 * handling.raise) : -1 / (60 * handling.lower))));
+    me.crouch = crouch;
+    me.spread = handling.base * (1 + (handling.ads - 1) * me.ads_fraction) * (crouch ? handling.crouch : 1);
+    me.ack = (window as AdsWindow).__qaLatestInput?.seq || 0;
+    packet.tick++;
+    // Rendering-only state delivery through the client's real message
+    // handler, once per controlled frame. There is no production endpoint.
+    (window as AdsWindow).__qaSocket!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(packet) }));
+  };
+  const rawNow = performance.now.bind(performance);
+  const rawRaf = window.requestAnimationFrame.bind(window);
+  let paused = false, now = 0, budget = 0, scheduled = false, next = 1;
+  let finish: (() => void) | undefined;
+  const pending = new Map<number, FrameRequestCallback>();
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => paused ? now : rawNow() });
+  const schedule = () => {
+    if (scheduled || !pending.size || (paused && budget === 0)) return;
+    scheduled = true;
+    rawRaf((timestamp: number) => {
+      scheduled = false;
+      if (paused && budget === 0) return;
+      if (paused) { now += 1000 / 60; budget--; fixtureTick(); }
+      const callbacks = [...pending.values()];
+      pending.clear();
+      for (const callback of callbacks) callback(paused ? now : timestamp);
+      if (paused && budget === 0 && finish) { const resolve = finish; finish = undefined; resolve(); }
+      schedule();
+    });
+  };
+  Reflect.set(window, 'requestAnimationFrame', (callback: FrameRequestCallback) => { const id = next++; pending.set(id, callback); schedule(); return id; });
+  Reflect.set(window, 'cancelAnimationFrame', (id: number) => pending.delete(id));
+  (window as AdsWindow).__qaClock = {
+    freeze() { now = rawNow(); paused = true; },
+    advance(frames: number) {
+      if (!paused || finish || !Number.isInteger(frames) || frames < 1) throw new Error('Invalid clock advance');
+      return new Promise<void>(resolve => { budget = frames; finish = resolve; schedule(); });
+    },
+    read: () => ({ paused, now, remainingFrames: budget }),
+  };
+  (window as AdsWindow).__drawCalls = 0;
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  Reflect.set(HTMLCanvasElement.prototype, 'getContext', function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+    const gl: unknown = Reflect.apply(getContext, this, [type, ...args]);
+    if (type === 'webgl2' && gl instanceof WebGL2RenderingContext) {
+      const extension = gl.getExtension('WEBGL_debug_renderer_info');
+      const debugKey: unknown = extension && Reflect.get(extension, 'UNMASKED_RENDERER_WEBGL');
+      (window as AdsWindow).__gpu = { version: gl.getParameter(gl.VERSION), renderer: gl.getParameter(typeof debugKey === 'number' ? debugKey : gl.RENDERER) };
+    }
+    return gl;
+  });
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const original: unknown = Reflect.get(WebGL2RenderingContext.prototype, method);
+    if (typeof original !== 'function') throw new Error(`Missing WebGL method ${method}`);
+    Reflect.set(WebGL2RenderingContext.prototype, method, function(this: WebGL2RenderingContext, ...args: unknown[]) {
+      (window as AdsWindow).__drawCalls!++; return Reflect.apply(original, this, args);
+    });
+  }
+}
+
+type ArenaWasm = Pick<typeof import('../../wasm/arena/arena.js'), 'start_online'>;
+export async function startArena(origin: string): Promise<void> {
+  const specifier: string = '/pkg/arena.js';
+  const module: unknown = await import(specifier);
+  if (!module || typeof module !== 'object' || typeof Reflect.get(module, 'default') !== 'function'
+      || typeof Reflect.get(module, 'start_online') !== 'function') throw new Error('Arena WASM exports are missing');
+  const initialize = Reflect.get(module, 'default') as () => Promise<unknown>;
+  await initialize();
+  const config: OnlineConfigInput = {url: origin.replace('http:', 'ws:') + '/ads-fixture',
+    action: 'create', lobby: 'ads-fixture', handle: 'ads-observer', map: 'freight-yard', mode: 'ffa'};
+  (module as ArenaWasm).start_online(JSON.stringify(config));
+}
+export function isReady(): boolean {
+  return (window as AdsWindow).__drawCalls! > 100 && /Sidearm|Vityaz|AK-47|M4|Revolver|Sniper|RPG-7/
+    .test(document.querySelector('#status')!.textContent ?? '');
+}
+export function freeze(): void {(window as AdsWindow).__qaClock!.freeze();}
+export function setState({packet, handling}: {packet: AdsState; handling: Handling}): void {
+  (window as AdsWindow).__qaConfigureState!(packet, handling);
+}
+export function input({aiming, crouch}: {aiming: boolean; crouch: boolean}): void {
+  (window as AdsWindow).__qaIntent = {aiming, crouch};
+  const canvas = document.querySelector('canvas')!;
+  canvas.dispatchEvent(new PointerEvent(aiming ? 'pointerdown' : 'pointerup',
+    {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      button: 2, buttons: aiming ? 2 : 0, clientX: 800, clientY: 450}));
+  canvas.dispatchEvent(new KeyboardEvent(crouch ? 'keydown' : 'keyup',
+    {bubbles: true, cancelable: true, key: 'c', code: 'KeyC', repeat: false}));
+}
+export function drawCalls(): number {return (window as AdsWindow).__drawCalls!;}
+export async function advance(frames: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([(window as AdsWindow).__qaClock!.advance(frames), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Controlled render frames stalled')), 20000);
+    })]);
+  } finally {if (timer) clearTimeout(timer);}
+}
+export function detail(): {status: string | null; drawCalls: number; gpu: {version: unknown; renderer: unknown} | undefined;
+  clock: {paused: boolean; now: number; remainingFrames: number}; sentState: AdsState; legacyCrosshairVisible: boolean} {
+  const crosshair = document.querySelector('#crosshair');
+  const style = crosshair && getComputedStyle(crosshair);
+  const time = (window as AdsWindow).__qaClock!.read();
+  return {status: document.querySelector('#status')!.textContent, drawCalls: (window as AdsWindow).__drawCalls!,
+    gpu: (window as AdsWindow).__gpu, clock: {paused: time.paused, now: time.now, remainingFrames: time.remainingFrames!},
+    sentState: (window as AdsWindow).__qaFixture!.packet,
+    legacyCrosshairVisible: Boolean(crosshair && !(crosshair as HTMLElement).hidden && style
+      && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0')};
+}
+
+type WhatWasm = Pick<typeof import('../../wasm/what_is_this/what_is_this.js'),
+  'julibrot_scenario_inventory_json' | 'julibrot_report_byte_budget'>;
+export async function diagnosticSmoke(): Promise<{stagePresent: boolean; scenarios: unknown[];
+  reportByteBudget: number; submitDisabled: boolean}> {
+  const specifier: string = '/pkg/what_is_this.js';
+  const module: unknown = await import(specifier);
+  if (!module || typeof module !== 'object' || typeof Reflect.get(module, 'default') !== 'function'
+      || typeof Reflect.get(module, 'julibrot_scenario_inventory_json') !== 'function'
+      || typeof Reflect.get(module, 'julibrot_report_byte_budget') !== 'function') throw new Error('Diagnostic WASM exports are missing');
+  const initialize = Reflect.get(module, 'default') as () => Promise<unknown>;
+  await initialize();
+  const wasm = module as WhatWasm;
+  const parsed: unknown = JSON.parse(wasm.julibrot_scenario_inventory_json());
+  if (!Array.isArray(parsed)) throw new Error('Diagnostic scenario inventory is not an array');
+  return {stagePresent: Boolean(document.querySelector('[data-stage="stage.julibrot-slide.v1"]')),
+    scenarios: parsed, reportByteBudget: wasm.julibrot_report_byte_budget(),
+    submitDisabled: (document.querySelector('#submit') as HTMLButtonElement).disabled};
+}
+type JulibrotWasm = Pick<typeof import('../../wasm/ember_lab_julibrot/ember_lab_julibrot.js'), 'app_apply_saved_view'>;
+export async function atomicViewExport(): Promise<boolean> {
+  const specifier: string = '/labs/julibrot/pkg/ember_lab_julibrot.js?v=1';
+  const module: unknown = await import(specifier);
+  return module !== null && typeof module === 'object' && typeof Reflect.get(module as JulibrotWasm, 'app_apply_saved_view') === 'function';
+}
+export function labReady(): boolean {
+  const status = document.querySelector('#status');
+  return Boolean(status?.classList.contains('failed') || /showing scene/.test(status?.textContent || ''));
+}
+export function labDetail(): {status: string | null; failed: boolean; facts: Record<string, string | null | undefined>} {
+  const facts: Record<string, string | null | undefined> = {};
+  for (const term of document.querySelectorAll('#facts-grid dt')) facts[term.textContent ?? ''] = term.nextElementSibling?.textContent;
+  const status = document.querySelector('#status')!;
+  return {status: status.textContent, failed: status.classList.contains('failed'), facts};
+}

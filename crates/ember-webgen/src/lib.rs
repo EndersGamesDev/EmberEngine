@@ -140,6 +140,46 @@ const LEAGUE_TRAILER_GAMEPLAY_TEMPLATE: &str =
 const LEAGUE_COMBAT_GALLERY_TEMPLATE: &str =
     include_str!("../../../tools/league/combat-gallery.cts.j2");
 const LEAGUE_BROWSER_TEMPLATE: &str = include_str!("../../../tools/league/browser.cts.j2");
+const TRAILER_CAPTIONS_TEMPLATE: &str = include_str!("../../../tools/trailer/make-captions.cts.j2");
+const TRAILER_CONTACT_TEMPLATE: &str = include_str!("../../../tools/trailer/contact-sheet.cts.j2");
+const TRAILER_CONTACT_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/contact-sheet.browser.ts.j2");
+const TRAILER_TITLE_TEMPLATE: &str = include_str!("../../../tools/trailer/title-card.cts.j2");
+const TRAILER_TOOLS_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/typed-tools.test.mts.j2");
+const TRAILER_PROBE_TEMPLATE: &str = include_str!("../../../tools/trailer/probe-look.cts.j2");
+const TRAILER_PROBE_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/probe-look.browser.ts.j2");
+const TRAILER_PROBE_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/probe-look.test.mts.j2");
+const TRAILER_CAPTURE_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/capture-gameplay.cts.j2");
+const TRAILER_CAPTURE_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/capture-gameplay.browser.ts.j2");
+const TRAILER_CAPTURE_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/trailer/capture-gameplay.test.mts.j2");
+const V24_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v24/network-smoke.cts.j2");
+const V24_ADS_TEMPLATE: &str = include_str!("../../../tools/v24/browser-ads.cts.j2");
+const V24_ADS_BROWSER_TEMPLATE: &str = include_str!("../../../tools/v24/browser-ads.browser.ts.j2");
+const V24_ADS_TEST_TEMPLATE: &str = include_str!("../../../tools/v24/browser-ads.test.mts.j2");
+const V24_NETWORK_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v24/network-tools.test.mts.j2");
+const V25_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v25/network-harbor.cts.j2");
+const V25_HARBOR_TEMPLATE: &str = include_str!("../../../tools/v25/browser-harbor.cts.j2");
+const V25_HARBOR_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/v25/browser-harbor.browser.ts.j2");
+const V25_HARBOR_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v25/browser-harbor.test.mts.j2");
+const V22_ENVIRONMENT_TEMPLATE: &str =
+    include_str!("../../../tools/v22/browser-environment-smoke.cts.j2");
+const V22_ENVIRONMENT_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/v22/browser-environment.browser.ts.j2");
+const V22_ENVIRONMENT_TEST_TEMPLATE: &str =
+    include_str!("../../../tools/v22/browser-environment.test.mts.j2");
+const V23_GRIPS_TEMPLATE: &str = include_str!("../../../tools/v23/browser-grips.cts.j2");
+const V23_GRIPS_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/v23/browser-grips.browser.ts.j2");
+const V23_GRIPS_TEST_TEMPLATE: &str = include_str!("../../../tools/v23/browser-grips.test.mts.j2");
 const CORE_TEMPLATES: [(&str, &str); 3] = [
     ("declaration", DECLARATION_TEMPLATE),
     ("exhaustive", EXHAUSTIVE_TEMPLATE),
@@ -162,7 +202,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 86] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 112] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1164,6 +1204,220 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 86] = [
                 names: &["C2SInput", "S2CInput"],
             },
         ],
+    },
+    BehaviourTemplate {
+        name: "trailer-make-captions",
+        source_path: "tools/trailer/make-captions.cts.j2",
+        output_path: "node-ts/tools/trailer/make-captions.cts",
+        source: TRAILER_CAPTIONS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-contact-sheet",
+        source_path: "tools/trailer/contact-sheet.cts.j2",
+        output_path: "node-ts/tools/trailer/contact-sheet.cts",
+        source: TRAILER_CONTACT_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-contact-sheet-browser",
+        source_path: "tools/trailer/contact-sheet.browser.ts.j2",
+        output_path: "ts/tools/trailer/contact-sheet.browser.ts",
+        source: TRAILER_CONTACT_BROWSER_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-title-card",
+        source_path: "tools/trailer/title-card.cts.j2",
+        output_path: "node-ts/tools/trailer/title-card.cts",
+        source: TRAILER_TITLE_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-typed-tools-test",
+        source_path: "tools/trailer/typed-tools.test.mts.j2",
+        output_path: "node-ts/tools/trailer/typed-tools.test.mts",
+        source: TRAILER_TOOLS_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-network-smoke",
+        source_path: "tools/v24/network-smoke.cts.j2",
+        output_path: "node-ts/tools/v24/network-smoke.cts",
+        source: V24_NETWORK_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-network-tools-test",
+        source_path: "tools/v24/network-tools.test.mts.j2",
+        output_path: "node-ts/tools/v24/network-tools.test.mts",
+        source: V24_NETWORK_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-network-harbor",
+        source_path: "tools/v25/network-harbor.cts.j2",
+        output_path: "node-ts/tools/v25/network-harbor.cts",
+        source: V25_NETWORK_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v22-browser-environment-smoke",
+        source_path: "tools/v22/browser-environment-smoke.cts.j2",
+        output_path: "node-ts/tools/v22/browser-environment-smoke.cts",
+        source: V22_ENVIRONMENT_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v22-browser-environment-browser",
+        source_path: "tools/v22/browser-environment.browser.ts.j2",
+        output_path: "ts/tools/v22/browser-environment.browser.ts",
+        source: V22_ENVIRONMENT_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v22-browser-environment-test",
+        source_path: "tools/v22/browser-environment.test.mts.j2",
+        output_path: "node-ts/tools/v22/browser-environment.test.mts",
+        source: V22_ENVIRONMENT_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips",
+        source_path: "tools/v23/browser-grips.cts.j2",
+        output_path: "node-ts/tools/v23/browser-grips.cts",
+        source: V23_GRIPS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips-browser",
+        source_path: "tools/v23/browser-grips.browser.ts.j2",
+        output_path: "ts/tools/v23/browser-grips.browser.ts",
+        source: V23_GRIPS_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v23-browser-grips-test",
+        source_path: "tools/v23/browser-grips.test.mts.j2",
+        output_path: "node-ts/tools/v23/browser-grips.test.mts",
+        source: V23_GRIPS_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-probe-look",
+        source_path: "tools/trailer/probe-look.cts.j2",
+        output_path: "node-ts/tools/trailer/probe-look.cts",
+        source: TRAILER_PROBE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBookInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-probe-look-browser",
+        source_path: "tools/trailer/probe-look.browser.ts.j2",
+        output_path: "ts/tools/trailer/probe-look.browser.ts",
+        source: TRAILER_PROBE_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../arena-core.js",
+            names: &["C2SInput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-probe-look-test",
+        source_path: "tools/trailer/probe-look.test.mts.j2",
+        output_path: "node-ts/tools/trailer/probe-look.test.mts",
+        source: TRAILER_PROBE_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor",
+        source_path: "tools/v25/browser-harbor.cts.j2",
+        output_path: "node-ts/tools/v25/browser-harbor.cts",
+        source: V25_HARBOR_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor-browser",
+        source_path: "tools/v25/browser-harbor.browser.ts.j2",
+        output_path: "ts/tools/v25/browser-harbor.browser.ts",
+        source: V25_HARBOR_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor-test",
+        source_path: "tools/v25/browser-harbor.test.mts.j2",
+        output_path: "node-ts/tools/v25/browser-harbor.test.mts",
+        source: V25_HARBOR_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay",
+        source_path: "tools/trailer/capture-gameplay.cts.j2",
+        output_path: "node-ts/tools/trailer/capture-gameplay.cts",
+        source: TRAILER_CAPTURE_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "ember-boundary",
+            specifier: "../../../ts/ember-boundary.js",
+            names: &["HostBookInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay-browser",
+        source_path: "tools/trailer/capture-gameplay.browser.ts.j2",
+        output_path: "ts/tools/trailer/capture-gameplay.browser.ts",
+        source: TRAILER_CAPTURE_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena-core",
+            specifier: "../../arena-core.js",
+            names: &["C2SInput", "S2CInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "trailer-capture-gameplay-test",
+        source_path: "tools/trailer/capture-gameplay.test.mts.j2",
+        output_path: "node-ts/tools/trailer/capture-gameplay.test.mts",
+        source: TRAILER_CAPTURE_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-browser-ads",
+        source_path: "tools/v24/browser-ads.cts.j2",
+        output_path: "node-ts/tools/v24/browser-ads.cts",
+        source: V24_ADS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v24-browser-ads-browser",
+        source_path: "tools/v24/browser-ads.browser.ts.j2",
+        output_path: "ts/tools/v24/browser-ads.browser.ts",
+        source: V24_ADS_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v24-browser-ads-test",
+        source_path: "tools/v24/browser-ads.test.mts.j2",
+        output_path: "node-ts/tools/v24/browser-ads.test.mts",
+        source: V24_ADS_TEST_TEMPLATE,
+        imports: &[],
     },
 ];
 

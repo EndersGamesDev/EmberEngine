@@ -1,21 +1,40 @@
 // Write the trailer's caption file from the mix's own cue list.
 //
-//   node tools/trailer/make-captions.cjs <cues.json> <out.vtt>
+//   node target/web-generated/node-js/tools/trailer/make-captions.cjs <cues.json> <out.vtt>
 //
 // The times come from cues.json, which build-trailer.sh emits from the exact
 // offsets it fed to the mix, and the text comes from script.json, which is also
 // what was spoken. Neither is retyped here, because a caption file written by
 // hand drifts away from the audio the first time a shot is recut.
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
+import fs = require('node:fs');
+import path = require('node:path');
+
+// Trailer-authored JSON: script.json and the cue object emitted by build-trailer.sh.
+interface ScriptData { lines: string[]; captions?: string[] }
+interface Cue { startSeconds: number; durationSeconds: number }
+interface CueData { totalSeconds: number; cues: Cue[] }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function isScript(value: unknown): value is ScriptData {
+  return isRecord(value) && Array.isArray(value['lines']) && value['lines'].every((line: unknown) => typeof line === 'string')
+    && (value['captions'] === undefined || (Array.isArray(value['captions'])
+      && value['captions'].every((line: unknown) => typeof line === 'string')));
+}
+function isCueData(value: unknown): value is CueData {
+  return isRecord(value) && typeof value['totalSeconds'] === 'number' && Array.isArray(value['cues'])
+    && value['cues'].every((cue: unknown) => isRecord(cue)
+      && typeof cue['startSeconds'] === 'number' && typeof cue['durationSeconds'] === 'number');
+}
 
 const cuesPath = path.resolve(process.argv[2] || 'cues.json');
 const outPath = path.resolve(process.argv[3] || 'trailer.vtt');
-const script = JSON.parse(fs.readFileSync(path.join(__dirname, 'script.json'), 'utf8'));
-const cues = JSON.parse(fs.readFileSync(cuesPath, 'utf8'));
+const script: unknown = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../..', 'tools/trailer/script.json'), 'utf8'));
+const cues: unknown = JSON.parse(fs.readFileSync(cuesPath, 'utf8'));
+if (!isScript(script) || !isCueData(cues)) throw new Error('Invalid trailer script or cues');
 
-const stamp = (seconds) => {
+const stamp = (seconds: number): string => {
   const whole = Math.floor(seconds);
   const ms = Math.round((seconds - whole) * 1000);
   const h = String(Math.floor(whole / 3600)).padStart(2, '0');
@@ -40,7 +59,9 @@ cues.cues.forEach((cue, i) => {
   const end = Math.min(natural, next ? next.startSeconds - 0.05 : cues.totalSeconds);
   out.push(String(i + 1));
   out.push(`${stamp(start)} --> ${stamp(Math.max(end, start + 0.8))}`);
-  out.push(text[i]);
+  const caption = text[i];
+  if (caption === undefined) throw new Error(`Missing caption ${i + 1}`);
+  out.push(caption);
   out.push('');
 });
 

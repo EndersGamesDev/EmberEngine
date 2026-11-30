@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+test('probe callbacks survive serialization into page globals', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/trailer/probe-look.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted probe callbacks');
+  class PageEvent { pointerType?: string; button?: number;
+    constructor(readonly type: string, options: Record<string, unknown> = {}) { Object.assign(this, options); } }
+  class PageElement {
+    readonly tagName = 'CANVAS'; readonly id = 'canvas'; readonly className = 'fixture';
+    value = ''; shots = 0; presses: PageEvent[] = [];
+    dispatchEvent(event: PageEvent): boolean {
+      if (event.type === 'pointerdown') {
+        this.presses.push(event);
+        if (event.pointerType === 'mouse' && event.button === 0 && !Reflect.get(document, 'pointerLockElement')) {
+          const lock = Reflect.get(this, 'requestPointerLock');
+          if (typeof lock === 'function') lock.call(this);
+        } else if (Reflect.get(document, 'pointerLockElement')) this.shots++;
+      }
+      return true;
+    }
+  }
+  class PageSocket { send(): void {} addEventListener(): void {} }
+  const canvas = new PageElement();
+  const window: Record<string, unknown> = {WebSocket: PageSocket, dispatchEvent: () => true};
+  const document = {querySelector: () => canvas, dispatchEvent: () => true};
+  const page = vm.createContext({window, document, navigator: {},
+    localStorage: {setItem: () => {}}, Element: PageElement, HTMLElement: PageElement,
+    Event: PageEvent, FocusEvent: PageEvent, MouseEvent: PageEvent, PointerEvent: PageEvent,
+    queueMicrotask: (callback: () => void) => callback()});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback === 'function')
+      serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  assert.equal(Object.keys(serialized).length, Object.values(callbacks).filter(value => typeof value === 'function').length);
+  serialized['install']!({url: 'ws://127.0.0.1/fixture', expected: 24});
+  const state = window['__p'] as {welcome: unknown; joined: unknown; aim: unknown};
+  state.welcome = {t: 'welcome'}; state.joined = {t: 'game_joined'}; state.aim = {ax: 1, az: 0};
+  window['__emberArenaSettings'] = {paused: false};
+  assert.equal(serialized['hasWelcome']!(), true);
+  assert.equal(serialized['hasJoined']!(), true);
+  assert.equal(serialized['isPaused']!(), false);
+  assert.equal(serialized['isResumed']!(), true);
+  assert.deepEqual(serialized['aim']!(), {ax: 1, az: 0});
+  assert.equal(serialized['lockTag']!(), null);
+  serialized['createLobby']!(); serialized['resume']!();
+  assert.equal(serialized['hasPointerLock']!(), false);
+  serialized['captureMouse']!();
+  assert.equal(canvas.presses[0]?.pointerType, 'mouse');
+  assert.equal(canvas.shots, 0);
+  assert.equal(serialized['hasPointerLock']!(), true);
+  assert.equal(serialized['lockTag']!(), 'CANVAS#canvas.fixture');
+  serialized['canvasMouse']!(); serialized['documentMouse']!();
+  serialized['canvasPointer']!(); serialized['windowMouse']!();
+  assert.equal(typeof serialized['canvasInfo']!(), 'object');
+});

@@ -1,0 +1,40 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+test('environment callbacks survive page serialization, including setup', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/v22/browser-environment.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
+  class Canvas { getContext(): null { return null; } }
+  class Gl {
+    drawArrays(): void {} drawElements(): void {}
+    drawArraysInstanced(): void {} drawElementsInstanced(): void {}
+  }
+  const window: Record<string, unknown> = {};
+  const page = vm.createContext({window, navigator: {}, HTMLCanvasElement: Canvas,
+    WebGL2RenderingContext: Gl, document: {querySelector: (selector: string) =>
+      selector === '#status' ? {textContent: 'HP 5'} : null}});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback !== 'function') continue;
+    serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  assert.deepEqual(Object.keys(serialized).sort(),
+    ['installDiagnostics', 'startArena', 'isReady', 'drawCalls', 'details', 'failureDetails'].sort());
+  serialized['installDiagnostics']!();
+  window['__drawCalls'] = 41;
+  window['__contextCalls'] = [{type: 'webgl2', success: true}];
+  window['__glInfo'] = {version: 'WebGL 2', renderer: 'fixture'};
+  window['__protocol'] = 24;
+  assert.equal(serialized['isReady']!(), true);
+  assert.equal(serialized['drawCalls']!(), 41);
+  assert.deepEqual(JSON.parse(JSON.stringify(serialized['details']!())), {
+    protocol: 24, gl: {version: 'WebGL 2', renderer: 'fixture'},
+    contexts: [{type: 'webgl2', success: true}], drawCalls: 41, status: 'HP 5', loading: null,
+  });
+  assert.equal(typeof serialized['failureDetails']!(), 'object');
+});

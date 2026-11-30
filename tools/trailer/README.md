@@ -6,17 +6,19 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 ## The pieces
 
-[`capture-gameplay.cjs`](capture-gameplay.cjs) records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
+[`capture-gameplay.cts.j2`](capture-gameplay.cts.j2) emits the tool that records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
 
-[`contact-sheet.cjs`](contact-sheet.cjs) composes evenly spaced frames of a take into one picture, so a whole take can be judged at a glance. No image library is installed on this host and none is needed: the montage is drawn in the same headless browser.
+[`contact-sheet.cts.j2`](contact-sheet.cts.j2) composes evenly spaced frames of a take into one picture after emission. Its image-completion predicate is checked in the browser project; the montage is drawn in the same headless browser.
 
-[`title-card.cjs`](title-card.cjs) renders the title card. Text is drawn by the browser rather than generated, because an image model cannot spell a wordmark reliably.
+[`title-card.cts.j2`](title-card.cts.j2) renders the title card after emission. Text is drawn by the browser rather than generated, because an image model cannot spell a wordmark reliably.
 
-[`probe-look.cjs`](probe-look.cjs) is a diagnostic kept for the next person: it reports which authored mouse-motion event the real client accepts. It exists because of the trap below.
+[`probe-look.cts.j2`](probe-look.cts.j2) emits a diagnostic kept for the next person: it reports which authored mouse-motion event the real client accepts. It exists because of the trap below.
 
 [`build-trailer.sh`](build-trailer.sh) assembles the film. It runs **on falke64**, which has the only ffmpeg on this network and is where the Wan video worker stores its shots.
 
 ## Running it
+
+After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the contact sheet, title card, caption and probe tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions,probe-look}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
 
 ```bash
 cargo build --target wasm32-unknown-unknown --release -p arena --lib
@@ -24,7 +26,7 @@ wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknow
 cargo build --release -p arena-server
 
 EMBER_QA_PLAYWRIGHT=<absolute path to a playwright module> \
-  node tools/trailer/capture-gameplay.cjs --shot breach-12
+  node target/web-generated/node-js/tools/trailer/capture-gameplay.cjs --shot breach-12
 ```
 
 `--shot` names one of the takes defined at the top of the capture script; `--map` instead assembles an ad-hoc scouting take from flags. `--out` chooses the frame directory, `--chrome visible` keeps the page's own navigation in frame, and `--width`/`--height` set the capture size.

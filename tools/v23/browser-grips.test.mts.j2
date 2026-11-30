@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {pathToFileURL, fileURLToPath} from 'node:url';
+import {dirname, resolve} from 'node:path';
+
+test('grip callbacks run from serialized page source, including setup', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/v23/browser-grips.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
+  class Canvas { getContext(): null { return null; } }
+  class Gl {
+    drawArrays(): void {} drawElements(): void {}
+    drawArraysInstanced(): void {} drawElementsInstanced(): void {}
+  }
+  const window: Record<string, unknown> = {};
+  const page = vm.createContext({window, navigator: {}, HTMLCanvasElement: Canvas,
+    WebGL2RenderingContext: Gl, document: {querySelector: () => ({textContent: 'Sidearm'})}});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback === 'function')
+      serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  assert.deepEqual(Object.keys(serialized).sort(),
+    ['instrument', 'startArena', 'isReady', 'hasDraws', 'drawCalls', 'detail', 'failureState'].sort());
+  serialized['instrument']!();
+  window['__drawCalls'] = 101;
+  assert.equal(serialized['isReady']!(), true);
+  assert.equal(serialized['hasDraws']!(0), true);
+  assert.equal(serialized['hasDraws']!(10), false);
+  assert.equal(serialized['drawCalls']!(), 101);
+  assert.equal((serialized['detail']!() as {status: string}).status, 'Sidearm');
+  assert.equal(typeof serialized['failureState']!(), 'object');
+});

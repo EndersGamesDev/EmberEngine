@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+test('gameplay callbacks execute after serialization into page globals', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/trailer/capture-gameplay.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
+  class PageEvent { pointerType?: string; button?: number;
+    constructor(readonly type: string, options: Record<string, unknown> = {}) { Object.assign(this, options); } }
+  class PageElement {
+    readonly tagName = 'CANVAS'; open = false; disabled = false; value = '';
+    shots = 0; presses: PageEvent[] = [];
+    dispatchEvent(event: PageEvent): boolean {
+      if (event.type === 'pointerdown') {
+        this.presses.push(event);
+        if (event.pointerType === 'mouse' && event.button === 0 && !Reflect.get(document, 'pointerLockElement')) {
+          const lock = Reflect.get(this, 'requestPointerLock');
+          if (typeof lock === 'function') lock.call(this);
+        } else if (Reflect.get(document, 'pointerLockElement')) this.shots++;
+      }
+      return true;
+    }
+  }
+  class Gl {
+    drawArrays(): void {} drawElements(): void {}
+    drawArraysInstanced(): void {} drawElementsInstanced(): void {}
+  }
+  class Socket {send(): void {} addEventListener(): void {}}
+  const element = new PageElement();
+  const document = {querySelector: () => element, dispatchEvent: () => true};
+  const window: Record<string, unknown> = {WebSocket: Socket, dispatchEvent: () => true};
+  const page = vm.createContext({window, document, navigator: {}, localStorage: {setItem: () => {}},
+    Element: PageElement, HTMLElement: PageElement, WebGL2RenderingContext: Gl,
+    Event: PageEvent, FocusEvent: PageEvent, MouseEvent: PageEvent,
+    KeyboardEvent: PageEvent, PointerEvent: PageEvent, queueMicrotask: (fn: () => void) => fn()});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback === 'function')
+      serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  serialized['instrument']!({gameUrl: 'ws://127.0.0.1/fixture', proto: 24});
+  const state = window['__cap'] as {welcome: unknown; joined: unknown; aim: number[]; draws: number; errors: string[]};
+  state.welcome = {t: 'welcome', proto: 24}; state.joined = {t: 'game_joined'};
+  state.aim = [0, 0.2]; state.draws = 401;
+  window['__emberArenaSettings'] = {paused: false};
+  assert.equal(serialized['hasWelcome']!(), true);
+  assert.equal(serialized['joinedAndDrawing']!(), true);
+  assert.equal(serialized['isPaused']!(), false);
+  assert.equal(serialized['isResumed']!(), true);
+  assert.deepEqual(serialized['aim']!(), [0, 0.2]);
+  assert.equal(serialized['hasPointerLock']!(), false);
+  serialized['click']!('#settings-resume');
+  serialized['key']!({code: 'KeyW', down: true});
+  serialized['pointer']!({button: 0, down: true});
+  assert.equal(element.presses[0]?.pointerType, 'mouse');
+  assert.equal(element.shots, 0);
+  assert.equal(serialized['hasPointerLock']!(), true);
+  serialized['motion']!({dx: 2, dy: 1});
+  serialized['configureLobby']!({lobby: 'qa', password: 'x', map: 'harbor', mode: 'ffa', loadout: 'a', weapon: 'b'});
+  serialized['resize']!(); serialized['clearAim']!();
+  assert.equal((serialized['aim']!() as number[]).length, 0);
+  assert.equal(typeof serialized['joinedInfo']!(), 'object');
+  assert.equal(serialized['lastInput']!(), undefined);
+  assert.deepEqual(serialized['errors']!(), state.errors);
+});

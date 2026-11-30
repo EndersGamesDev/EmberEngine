@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const output = dirname(fileURLToPath(import.meta.url));
+
+for (const [version, tool] of [['19', 'network-smoke'], ['20', 'network-harbor']] as const) {
+  test(`protocol ${version} tool rejects an absent endpoint`, () => {
+    const script = join(output, version === '19' ? tool + '.cjs' : '../v25/' + tool + '.cjs');
+    const run = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Usage: node/);
+  });
+
+  test(`protocol ${version} fixture refuses a malformed state`, () => {
+    const working = mkdtempSync(join(tmpdir(), `ember-network-${version}-`));
+    const preload = join(working, 'socket.cjs');
+    writeFileSync(preload, `globalThis.WebSocket = class {
+      static OPEN = 1;
+      readyState = 1;
+      constructor() {
+        setTimeout(() => this.onopen?.(), 0);
+        setTimeout(() => this.onmessage?.({data: JSON.stringify({t:'welcome',proto:${version},motd:'fixture',
+          host:'fixture-host',version:'fixture-version',commit:'fixture-commit'})}), 5);
+        setTimeout(() => this.onmessage?.({data: JSON.stringify({t:'state',tick:'bad',players:[]})}), 10);
+      }
+      send() {}
+      close() {}
+    };\n`);
+    const script = join(output, version === '19' ? tool + '.cjs' : '../v25/' + tool + '.cjs');
+    const run = spawnSync(process.execPath, ['--require', preload, script, 'ws://127.0.0.1/fixture'],
+      { cwd: working, env: {...process.env, EMBER_QA_OUTPUT: working}, encoding: 'utf8', timeout: 3000 });
+    assert.equal(run.status, 1);
+    const diagnostic = new RegExp(`Invalid protocol ${version} state packet`);
+    assert.match(run.stdout, diagnostic);
+    const reportText = readFileSync(join(working, 'network-results.json'), 'utf8');
+    assert.match(reportText, diagnostic);
+    const expectedWelcome = { t: 'welcome', proto: Number(version), motd: 'fixture',
+      host: 'fixture-host', version: 'fixture-version', commit: 'fixture-commit' };
+    for (const text of version === '19' ? [reportText, run.stdout] : [reportText]) {
+      const report: unknown = JSON.parse(text);
+      assert.ok(report && typeof report === 'object' && 'welcome' in report);
+      assert.deepEqual(report.welcome, expectedWelcome);
+    }
+    assert.doesNotMatch(run.stderr, diagnostic);
+  });
+}

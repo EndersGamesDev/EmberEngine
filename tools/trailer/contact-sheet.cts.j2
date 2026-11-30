@@ -1,16 +1,35 @@
 // Compose evenly-spaced frames from a captured shot into one contact sheet, so a
 // whole take can be reviewed as a single picture instead of dozens of files.
 //
-//   node tools/trailer/contact-sheet.cjs <frames-dir> <out.png> [columns] [tiles]
+//   node target/web-generated/node-js/tools/trailer/contact-sheet.cjs <frames-dir> <out.png> [columns] [tiles]
 //
 // The montage is drawn in the same headless browser the capture uses; no image
 // library is installed on this host and none is needed.
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+import fs = require('node:fs');
+import path = require('node:path');
+import url = require('node:url');
+interface SheetPage {
+  setContent(content: string): Promise<void>;
+  waitForFunction(predicate: () => boolean): Promise<void>;
+  $(selector: string): Promise<{ screenshot(options: { path: string }): Promise<unknown> } | null>;
+}
+interface SheetBrowser {
+  newPage(options: { viewport: { width: number; height: number } }): Promise<SheetPage>;
+  close(): Promise<void>;
+}
+const { chromium }: { chromium: { launch(options: { executablePath?: string; channel?: string }): Promise<SheetBrowser> } } =
+  require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright');
 
-const dir = path.resolve(process.argv[2]);
+async function browserPredicate(): Promise<() => boolean> {
+  const source = url.pathToFileURL(path.resolve(__dirname, '../../../js/tools/trailer/contact-sheet.browser.js')).href;
+  const browserModule: unknown = await import(source);
+  if (!browserModule || typeof browserModule !== 'object' || !('imagesLoaded' in browserModule)
+      || typeof browserModule.imagesLoaded !== 'function') throw new Error('Missing checked image predicate');
+  return browserModule.imagesLoaded as () => boolean;
+}
+
+const dir = path.resolve(process.argv[2]!);
 const out = path.resolve(process.argv[3] || path.join(dir, 'sheet.png'));
 const columns = Number(process.argv[4] || 4);
 const tiles = Number(process.argv[5] || 12);
@@ -19,8 +38,11 @@ const tiles = Number(process.argv[5] || 12);
   const all = fs.readdirSync(dir).filter((f) => f.endsWith('.jpg')).sort();
   if (!all.length) throw new Error(`No frames in ${dir}`);
   const step = Math.max(1, Math.floor(all.length / tiles));
-  const picked = [];
-  for (let i = 0; i < all.length && picked.length < tiles; i += step) picked.push(all[i]);
+  const picked: string[] = [];
+  for (let i = 0; i < all.length && picked.length < tiles; i += step) {
+    const frame = all[i];
+    if (frame !== undefined) picked.push(frame);
+  }
 
   const items = picked.map((name) => ({
     label: name.replace(/\.jpg$/, ''),
@@ -28,7 +50,7 @@ const tiles = Number(process.argv[5] || 12);
   }));
 
   const browser = await chromium.launch({
-    ...(process.env.EMBER_QA_BROWSER ? { executablePath: process.env.EMBER_QA_BROWSER } : { channel: 'msedge' }),
+    ...(process.env['EMBER_QA_BROWSER'] ? { executablePath: process.env['EMBER_QA_BROWSER'] } : { channel: 'msedge' }),
   });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   await page.setContent(`<style>
@@ -41,8 +63,9 @@ const tiles = Number(process.argv[5] || 12);
   </style><div class="grid">${
     items.map((i) => `<figure><img src="${i.data}"><figcaption>${i.label}</figcaption></figure>`).join('')
   }</div>`);
-  await page.waitForFunction(() => [...document.images].every((i) => i.complete));
+  await page.waitForFunction(await browserPredicate());
   const grid = await page.$('.grid');
+  if (!grid) throw new Error('Contact grid did not render');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   await grid.screenshot({ path: out });
   await browser.close();

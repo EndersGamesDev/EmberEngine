@@ -2,11 +2,21 @@
 // than generated: an image model cannot spell a wordmark reliably, and the card
 // is the one frame a viewer reads rather than watches.
 //
-//   node tools/trailer/title-card.cjs <out.png> [width] [height]
+//   node target/web-generated/node-js/tools/trailer/title-card.cjs <out.png> [width] [height]
 'use strict';
-const path = require('node:path');
-const fs = require('node:fs');
-const { chromium } = require(process.env.EMBER_QA_PLAYWRIGHT || 'playwright');
+import path = require('node:path');
+import fs = require('node:fs');
+interface CardPage {
+  setContent(content: string): Promise<void>;
+  waitForTimeout(milliseconds: number): Promise<void>;
+  locator(selector: string): { screenshot(options: { path: string }): Promise<unknown> };
+}
+interface CardBrowser {
+  newPage(options: { viewport: { width: number; height: number }; deviceScaleFactor: number }): Promise<CardPage>;
+  close(): Promise<void>;
+}
+const { chromium }: { chromium: { launch(options: { executablePath?: string; channel?: string }): Promise<CardBrowser> } } =
+  require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright');
 
 const out = path.resolve(process.argv[2] || 'title.png');
 const width = Number(process.argv[3] || 1280);
@@ -45,7 +55,7 @@ const CARD = `<style>
 
 (async () => {
   const browser = await chromium.launch({
-    ...(process.env.EMBER_QA_BROWSER ? { executablePath: process.env.EMBER_QA_BROWSER } : { channel: 'msedge' }),
+    ...(process.env['EMBER_QA_BROWSER'] ? { executablePath: process.env['EMBER_QA_BROWSER'] } : { channel: 'msedge' }),
   });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   await page.setContent(CARD);

@@ -1,0 +1,54 @@
+// Browser callbacks serialized into the disposable grip capture page.
+type ArenaWasm = Pick<typeof import('../../wasm/arena/arena.js'), 'start_online'>;
+type UnknownRecord = Record<string, unknown>;
+type GripWindow = Window & { __drawCalls?: number; __gpu?: {version: unknown; renderer: unknown} };
+export function instrument(): void {
+  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
+  (window as GripWindow).__drawCalls = 0;
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  Reflect.set(HTMLCanvasElement.prototype, 'getContext', function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+    const gl: unknown = Reflect.apply(getContext, this, [type, ...args]);
+    if (type === 'webgl2' && gl instanceof WebGL2RenderingContext) {
+      const extension = gl.getExtension('WEBGL_debug_renderer_info') as UnknownRecord | null;
+      const debugKey = extension?.['UNMASKED_RENDERER_WEBGL'];
+      (window as GripWindow).__gpu = { version: gl.getParameter(gl.VERSION),
+        renderer: gl.getParameter(typeof debugKey === 'number' ? debugKey : gl.RENDERER) };
+    }
+    return gl;
+  });
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const original: unknown = Reflect.get(WebGL2RenderingContext.prototype, method);
+    if (typeof original !== 'function') throw new Error(`Missing WebGL method ${method}`);
+    Reflect.set(WebGL2RenderingContext.prototype, method, function(this: WebGL2RenderingContext, ...args: unknown[]) {
+      (window as GripWindow).__drawCalls!++;
+      return Reflect.apply(original, this, args);
+    });
+  }
+}
+
+export async function startArena(origin: string): Promise<void> {
+  const specifier: string = '/pkg/arena.js';
+  const module: unknown = await import(specifier);
+  if (!module || typeof module !== 'object' || typeof Reflect.get(module, 'default') !== 'function'
+      || typeof Reflect.get(module, 'start_online') !== 'function') throw new Error('Arena wasm exports are missing');
+  const arena = module as ArenaWasm;
+  const initialize = Reflect.get(module, 'default') as () => Promise<unknown>;
+  await initialize();
+  const config: OnlineConfigInput = { url: origin.replace('http:', 'ws:') + '/grip-fixture',
+    action: 'create', lobby: 'grip-fixture', handle: 'fixture-observer', map: 'freight-yard', mode: 'ffa' };
+  arena.start_online(JSON.stringify(config));
+}
+
+export function isReady(): boolean {
+  return (window as GripWindow).__drawCalls! > 100 && /Sidearm|Vityaz|AK-47|M4|Revolver|Sniper|RPG-7/
+    .test(document.querySelector('#status')!.textContent ?? '');
+}
+export function drawCalls(): number { return (window as GripWindow).__drawCalls!; }
+export function hasDraws(previous: number): boolean { return (window as GripWindow).__drawCalls! > previous + 100; }
+export function detail(): {status: string | null; drawCalls: number; gpu: {version: unknown; renderer: unknown} | undefined} {
+  return { status: document.querySelector('#status')!.textContent, drawCalls: (window as GripWindow).__drawCalls!, gpu: (window as GripWindow).__gpu };
+}
+export function failureState(): {status: string | null | undefined; drawCalls: number; gpu: {version: unknown; renderer: unknown} | undefined} {
+  return { status: document.querySelector('#status')?.textContent, drawCalls: (window as GripWindow).__drawCalls!, gpu: (window as GripWindow).__gpu };
+}

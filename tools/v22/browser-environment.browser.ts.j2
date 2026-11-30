@@ -1,0 +1,70 @@
+// Browser-owned callbacks serialized by the Node capture tool.
+type ArenaWasm = Pick<typeof import('../../wasm/arena/arena.js'),
+  'proto_version' | 'start_online'>;
+type UnknownRecord = Record<string, unknown>;
+
+type EnvironmentWindow = Window & {
+  __drawCalls?: number;
+  __contextCalls?: Array<{ type: string; success: boolean }>;
+  __glInfo?: { version: unknown; renderer: unknown };
+  __protocol?: number;
+};
+export function installDiagnostics(): void {
+  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  (window as EnvironmentWindow).__drawCalls = 0;
+  (window as EnvironmentWindow).__contextCalls = [];
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  Reflect.set(HTMLCanvasElement.prototype, 'getContext', function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+    const context: unknown = Reflect.apply(getContext, this, [type, ...args]);
+    (window as EnvironmentWindow).__contextCalls!.push({ type, success: Boolean(context) });
+    if (type === 'webgl2' && context instanceof WebGL2RenderingContext) {
+      const debug = context.getExtension('WEBGL_debug_renderer_info') as UnknownRecord | null;
+      const debugKey = debug?.['UNMASKED_RENDERER_WEBGL'];
+      (window as EnvironmentWindow).__glInfo = {
+        version: context.getParameter(context.VERSION),
+        renderer: typeof debugKey === 'number' ? context.getParameter(debugKey) : context.getParameter(context.RENDERER),
+      };
+    }
+    return context;
+  });
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const original: unknown = Reflect.get(WebGL2RenderingContext.prototype, method);
+    if (typeof original !== 'function') throw new Error(`Missing WebGL method ${method}`);
+    Reflect.set(WebGL2RenderingContext.prototype, method, function(this: WebGL2RenderingContext, ...args: unknown[]) {
+      (window as EnvironmentWindow).__drawCalls!++;
+      return Reflect.apply(original, this, args);
+    });
+  }
+}
+
+export async function startArena({ map, port }: { map: string; port: number }): Promise<void> {
+  const specifier: string = '/pkg/arena.js';
+  const module: unknown = await import(specifier);
+  if (!module || typeof module !== 'object' || typeof Reflect.get(module, 'default') !== 'function'
+      || typeof Reflect.get(module, 'proto_version') !== 'function'
+      || typeof Reflect.get(module, 'start_online') !== 'function') throw new Error('Arena wasm exports are missing');
+  const arena = module as ArenaWasm;
+  const initialize = Reflect.get(module, 'default') as () => Promise<unknown>;
+  await initialize();
+  (window as EnvironmentWindow).__protocol = arena.proto_version();
+  const config: OnlineConfigInput = { url: `ws://127.0.0.1:${port}`, action: 'create',
+    lobby: `qa-${map}-${Date.now()}`, handle: 'environment-qa', map, mode: 'ffa' };
+  arena.start_online(JSON.stringify(config));
+}
+
+export function isReady(): boolean {
+  return (window as EnvironmentWindow).__drawCalls! > 40 && /HP|hp|frags|arena/.test(document.querySelector('#status')!.textContent ?? '');
+}
+
+export function drawCalls(): number { return (window as EnvironmentWindow).__drawCalls!; }
+
+export function details(): object {
+  return { protocol: (window as EnvironmentWindow).__protocol, gl: (window as EnvironmentWindow).__glInfo, contexts: (window as EnvironmentWindow).__contextCalls!,
+    drawCalls: (window as EnvironmentWindow).__drawCalls!, status: document.querySelector('#status')!.textContent,
+    loading: document.querySelector('#loading')?.textContent || null };
+}
+
+export function failureDetails(): object {
+  return { gl: (window as EnvironmentWindow).__glInfo, contexts: (window as EnvironmentWindow).__contextCalls!, drawCalls: (window as EnvironmentWindow).__drawCalls!,
+    status: document.querySelector('#status')?.textContent };
+}

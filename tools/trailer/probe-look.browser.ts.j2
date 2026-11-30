@@ -1,0 +1,107 @@
+// Serialized diagnostics for the disposable Arena probe page.
+type Aim = Pick<Extract<C2SInput, {t: 'input'}>, 'ax' | 'az'>;
+type Welcome = Pick<Extract<S2CInput, {t: 'welcome'}>, 't'>;
+type Joined = Pick<Extract<S2CInput, {t: 'game_joined'}>, 't'>;
+interface ProbeState {aim: Aim | null; joined: Joined | null; welcome: Welcome | null; lockTag?: string}
+type ProbeWindow = Window & {
+  __p?: ProbeState;
+  __emberArenaSettings?: {paused: boolean};
+};
+export function install({url}: {url: string; expected: number}): void {
+  const packet = (value: unknown): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(String(value));
+      return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+    } catch { return null; }
+  };
+  localStorage.setItem('ember-server-url-manual', '1');
+  localStorage.setItem('ember-server-url', url);
+  localStorage.setItem('ember-account', JSON.stringify({handle: 'probe', id: 'probe'}));
+  Object.defineProperty(navigator, 'getGamepads', {value: () => [], configurable: true});
+  (window as ProbeWindow).__p = {aim: null, joined: null, welcome: null};
+  let locked: Element | null = null;
+  Object.defineProperty(document, 'pointerLockElement', {get: () => locked, configurable: true});
+  Reflect.set(HTMLElement.prototype, 'focus', function(this: HTMLElement) {
+    this.dispatchEvent(new FocusEvent('focus'));
+  });
+  Reflect.set(Element.prototype, 'requestPointerLock', function(this: Element) {
+    locked = this;
+    (window as ProbeWindow).__p!.lockTag = `${this.tagName}#${this.id || ''}.${this.className || ''}`;
+    queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
+    return Promise.resolve();
+  });
+  Reflect.set(document, 'exitPointerLock', () => { locked = null; });
+  const Original = window.WebSocket;
+  Reflect.set(window, 'WebSocket', class extends Original {
+    constructor(address: string | URL, protocols?: string | string[]) {
+      super(address, ...(protocols === undefined ? [] : [protocols]));
+      const send = this.send.bind(this);
+      Reflect.set(this, 'send', (data: string) => {
+        const message = packet(data);
+        if (message?.['t'] === 'input' && typeof message['ax'] === 'number'
+            && typeof message['az'] === 'number') (window as ProbeWindow).__p!.aim = message as Aim;
+        return send(data);
+      });
+      this.addEventListener('message', event => {
+        const message = packet(event.data);
+        if (message?.['t'] === 'welcome') (window as ProbeWindow).__p!.welcome = message as Welcome;
+        if (message?.['t'] === 'game_joined') (window as ProbeWindow).__p!.joined = message as Joined;
+      });
+    }
+  });
+}
+export function hasWelcome(): boolean { return (window as ProbeWindow).__p!.welcome !== null; }
+export function createLobby(): void {
+  for (const [id, value] of [['lobby-name', `probe-${Math.random().toString(36).slice(2, 8)}`],
+    ['lobby-pw', 'x'], ['lobby-map', 'harbor'], ['lobby-mode', 'ffa']] as const) {
+    const element = document.querySelector(`#${id}`);
+    if (element) {
+      Reflect.set(element, 'value', value);
+      element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true}));
+    }
+  }
+  document.querySelector('#btn-create')!.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+}
+export function hasJoined(): boolean { return (window as ProbeWindow).__p!.joined !== null; }
+export function isPaused(): boolean { return Boolean((window as ProbeWindow).__emberArenaSettings?.paused); }
+export function resume(): void {
+  document.querySelector('#settings-resume')!.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+}
+export function isResumed(): boolean { return !(window as ProbeWindow).__emberArenaSettings!.paused; }
+export function aim(): Aim | null { return (window as ProbeWindow).__p!.aim; }
+export function hasPointerLock(): boolean { return document.pointerLockElement !== null; }
+export function lockTag(): string | null {
+  return document.pointerLockElement ? (window as ProbeWindow).__p!.lockTag || null : null;
+}
+export function captureMouse(): void {
+  const canvas = document.querySelector('#ember-root canvas')!;
+  canvas.dispatchEvent(new PointerEvent('pointerdown', {button: 0, buttons: 1, bubbles: true,
+    cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true}));
+  canvas.dispatchEvent(new PointerEvent('pointerup', {button: 0, buttons: 0, bubbles: true,
+    cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true}));
+}
+export function canvasInfo(): {tag: string; id: string; cls: string} | null {
+  const canvas = document.querySelector('#ember-root canvas');
+  return canvas ? {tag: canvas.tagName, id: canvas.id, cls: String(canvas.className)} : null;
+}
+export function canvasMouse(): void {
+  const event = new MouseEvent('mousemove', {bubbles: true, cancelable: true});
+  Object.defineProperty(event, 'movementX', {value: 120}); Object.defineProperty(event, 'movementY', {value: 0});
+  document.querySelector('#ember-root canvas')!.dispatchEvent(event);
+}
+export function documentMouse(): void {
+  const event = new MouseEvent('mousemove', {bubbles: true, cancelable: true});
+  Object.defineProperty(event, 'movementX', {value: 120}); Object.defineProperty(event, 'movementY', {value: 0});
+  document.dispatchEvent(event);
+}
+export function canvasPointer(): void {
+  const event = new PointerEvent('pointermove', {bubbles: true, cancelable: true,
+    pointerType: 'mouse', pointerId: 1, isPrimary: true});
+  Object.defineProperty(event, 'movementX', {value: 120}); Object.defineProperty(event, 'movementY', {value: 0});
+  document.querySelector('#ember-root canvas')!.dispatchEvent(event);
+}
+export function windowMouse(): void {
+  const event = new MouseEvent('mousemove', {bubbles: true, cancelable: true});
+  Object.defineProperty(event, 'movementX', {value: 120}); Object.defineProperty(event, 'movementY', {value: 0});
+  window.dispatchEvent(event);
+}

@@ -1,13 +1,13 @@
 # ADS rendering checks
 
-`browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
+The emitted `target/web-generated/node-js/tools/v24/browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. Render and compile its checked template with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` first. It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
 
 Build Arena WASM and run `wasm-bindgen` separately before capturing. From the checkout root:
 
 ```powershell
 $env:EMBER_QA_PLAYWRIGHT = 'C:/path/to/node_modules/playwright'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/ads-after'
-node tools/v24/browser-ads.cjs
+node target/web-generated/node-js/tools/v24/browser-ads.cjs
 ```
 
 The default browser is installed Microsoft Edge. `EMBER_QA_BROWSER` selects another Chromium executable, and `EMBER_QA_WEB_ROOT` selects an already-built checkout's `web` directory without copying bundles. The files are served only on an ephemeral loopback HTTP port. `EMBER_QA_WEAPONS='1,3,6'` selects a quick subset.
@@ -22,12 +22,14 @@ Use different output directories for baseline and final runs. The fixed render s
 
 ## Real-server handling check
 
-`network-smoke.cjs` uses Node 22+ built-in WebSocket to create a disposable, password-protected one-player lobby on the supplied server. It verifies protocol 19, the starter sidearm, reported ADS/spread/recoil state, gradual aim, crouch precision, real shot events, spread recovery, 2 m/s walking, 1.1 m/s crouching and a preserved jump. It also verifies that a protocol-17 client is refused entry. Only the test's own lobby is used, and sockets close afterward. Run against a separate loopback server before the live upgrade.
+`network-smoke.cts.j2` emits a Node 22+ WebSocket tool that creates a disposable, password-protected one-player lobby on the supplied server. It verifies protocol 19, the starter sidearm, reported ADS/spread/recoil state, gradual aim, crouch precision, real shot events, spread recovery, 2 m/s walking, 1.1 m/s crouching and a preserved jump. It also verifies that a protocol-17 client is refused entry. Only the test's own lobby is used, and sockets close afterward. Run against a separate loopback server before the live upgrade.
+
+First run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the checkout root to render and compile the Node tool.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/ads-network-check'
-node tools/v24/network-smoke.cjs ws://127.0.0.1:17924
+node target/web-generated/node-js/tools/v24/network-smoke.cjs ws://127.0.0.1:17924
 ```
 
 The JSON report includes the responding host/build, tick-based movement measurements, phase snapshots, shot count and elapsed time. A tunnel can batch away the short partial-ADS transition, so its presence is reported rather than required; fixed-tick core tests verify the duration. This is a small end-to-end handling smoke, not a load test, latency benchmark, or proof of competitive balance. Run builds and browser checks at Idle priority too; neither needs a visible window or operating-system input.
