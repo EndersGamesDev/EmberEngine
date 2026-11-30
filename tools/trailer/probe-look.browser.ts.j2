@@ -69,7 +69,17 @@ export function resume(): void {
 }
 export function isResumed(): boolean { return !(window as ProbeWindow).__emberArenaSettings!.paused; }
 export function aim(): Aim | null { return (window as ProbeWindow).__p!.aim; }
-export function lockTag(): string | null { return (window as ProbeWindow).__p!.lockTag || null; }
+export function hasPointerLock(): boolean { return document.pointerLockElement !== null; }
+export function lockTag(): string | null {
+  return document.pointerLockElement ? (window as ProbeWindow).__p!.lockTag || null : null;
+}
+export function captureMouse(): void {
+  const canvas = document.querySelector('#ember-root canvas')!;
+  canvas.dispatchEvent(new PointerEvent('pointerdown', {button: 0, buttons: 1, bubbles: true,
+    cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true}));
+  canvas.dispatchEvent(new PointerEvent('pointerup', {button: 0, buttons: 0, bubbles: true,
+    cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true}));
+}
 export function canvasInfo(): {tag: string; id: string; cls: string} | null {
   const canvas = document.querySelector('#ember-root canvas');
   return canvas ? {tag: canvas.tagName, id: canvas.id, cls: String(canvas.className)} : null;
@@ -85,7 +95,8 @@ export function documentMouse(): void {
   document.dispatchEvent(event);
 }
 export function canvasPointer(): void {
-  const event = new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 1, isPrimary: true});
+  const event = new PointerEvent('pointermove', {bubbles: true, cancelable: true,
+    pointerType: 'mouse', pointerId: 1, isPrimary: true});
   Object.defineProperty(event, 'movementX', {value: 120}); Object.defineProperty(event, 'movementY', {value: 0});
   document.querySelector('#ember-root canvas')!.dispatchEvent(event);
 }

@@ -9,10 +9,21 @@ test('probe callbacks survive serialization into page globals', async () => {
     '../../../js/tools/trailer/probe-look.browser.js')).href;
   const callbacks: unknown = await import(source);
   if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted probe callbacks');
-  class PageEvent { constructor(readonly type: string) {} }
+  class PageEvent { pointerType?: string; button?: number;
+    constructor(readonly type: string, options: Record<string, unknown> = {}) { Object.assign(this, options); } }
   class PageElement {
     readonly tagName = 'CANVAS'; readonly id = 'canvas'; readonly className = 'fixture';
-    value = ''; dispatchEvent(): boolean { return true; }
+    value = ''; shots = 0; presses: PageEvent[] = [];
+    dispatchEvent(event: PageEvent): boolean {
+      if (event.type === 'pointerdown') {
+        this.presses.push(event);
+        if (event.pointerType === 'mouse' && event.button === 0 && !Reflect.get(document, 'pointerLockElement')) {
+          const lock = Reflect.get(this, 'requestPointerLock');
+          if (typeof lock === 'function') lock.call(this);
+        } else if (Reflect.get(document, 'pointerLockElement')) this.shots++;
+      }
+      return true;
+    }
   }
   class PageSocket { send(): void {} addEventListener(): void {} }
   const canvas = new PageElement();
@@ -39,6 +50,12 @@ test('probe callbacks survive serialization into page globals', async () => {
   assert.deepEqual(serialized['aim']!(), {ax: 1, az: 0});
   assert.equal(serialized['lockTag']!(), null);
   serialized['createLobby']!(); serialized['resume']!();
+  assert.equal(serialized['hasPointerLock']!(), false);
+  serialized['captureMouse']!();
+  assert.equal(canvas.presses[0]?.pointerType, 'mouse');
+  assert.equal(canvas.shots, 0);
+  assert.equal(serialized['hasPointerLock']!(), true);
+  assert.equal(serialized['lockTag']!(), 'CANVAS#canvas.fixture');
   serialized['canvasMouse']!(); serialized['documentMouse']!();
   serialized['canvasPointer']!(); serialized['windowMouse']!();
   assert.equal(typeof serialized['canvasInfo']!(), 'object');

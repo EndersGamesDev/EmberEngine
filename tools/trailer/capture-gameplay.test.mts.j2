@@ -9,10 +9,21 @@ test('gameplay callbacks execute after serialization into page globals', async (
     '../../../js/tools/trailer/capture-gameplay.browser.js')).href;
   const callbacks: unknown = await import(source);
   if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
-  class PageEvent { constructor(readonly type: string) {} }
+  class PageEvent { pointerType?: string; button?: number;
+    constructor(readonly type: string, options: Record<string, unknown> = {}) { Object.assign(this, options); } }
   class PageElement {
     readonly tagName = 'CANVAS'; open = false; disabled = false; value = '';
-    dispatchEvent(): boolean {return true;}
+    shots = 0; presses: PageEvent[] = [];
+    dispatchEvent(event: PageEvent): boolean {
+      if (event.type === 'pointerdown') {
+        this.presses.push(event);
+        if (event.pointerType === 'mouse' && event.button === 0 && !Reflect.get(document, 'pointerLockElement')) {
+          const lock = Reflect.get(this, 'requestPointerLock');
+          if (typeof lock === 'function') lock.call(this);
+        } else if (Reflect.get(document, 'pointerLockElement')) this.shots++;
+      }
+      return true;
+    }
   }
   class Gl {
     drawArrays(): void {} drawElements(): void {}
@@ -45,6 +56,9 @@ test('gameplay callbacks execute after serialization into page globals', async (
   serialized['click']!('#settings-resume');
   serialized['key']!({code: 'KeyW', down: true});
   serialized['pointer']!({button: 0, down: true});
+  assert.equal(element.presses[0]?.pointerType, 'mouse');
+  assert.equal(element.shots, 0);
+  assert.equal(serialized['hasPointerLock']!(), true);
   serialized['motion']!({dx: 2, dy: 1});
   serialized['configureLobby']!({lobby: 'qa', password: 'x', map: 'harbor', mode: 'ffa', loadout: 'a', weapon: 'b'});
   serialized['resize']!(); serialized['clearAim']!();

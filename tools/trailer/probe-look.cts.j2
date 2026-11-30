@@ -20,14 +20,15 @@ const {chromium}: {chromium: {launch(options: {channel: string}): Promise<ProbeB
   require(process.env['EMBER_QA_PLAYWRIGHT'] || 'playwright');
 interface ProbeCallbacks {install(args: {url: string; expected: number}): void; hasWelcome(): boolean; createLobby(): void;
   hasJoined(): boolean; isPaused(): boolean; resume(): void; isResumed(): boolean;
-  aim(): {ax: number; az: number} | null; lockTag(): string | null;
+  aim(): {ax: number; az: number} | null; hasPointerLock(): boolean; lockTag(): string | null; captureMouse(): void;
   canvasInfo(): {tag: string; id: string; cls: string} | null;
   canvasMouse(): void; documentMouse(): void; canvasPointer(): void; windowMouse(): void}
 async function probeCallbacks(): Promise<ProbeCallbacks> {
   const specifier = url.pathToFileURL(path.resolve(__dirname, '../../../js/tools/trailer/probe-look.browser.js')).href;
   const value: unknown = await import(specifier);
   if (!value || typeof value !== 'object' || !['install', 'hasWelcome', 'createLobby', 'hasJoined',
-    'isPaused', 'resume', 'isResumed', 'aim', 'lockTag', 'canvasInfo', 'canvasMouse', 'documentMouse',
+    'isPaused', 'resume', 'isResumed', 'aim', 'hasPointerLock', 'lockTag', 'captureMouse',
+    'canvasInfo', 'canvasMouse', 'documentMouse',
     'canvasPointer', 'windowMouse'].every(name => typeof Reflect.get(value, name) === 'function'))
     throw new Error('Missing checked probe callbacks');
   return value as ProbeCallbacks;
@@ -86,7 +87,12 @@ let server: http.Server | undefined; let game: childProcess.ChildProcess | undef
   await page.waitForFunction(callbacks.isPaused, null, {timeout: 30000});
   await page.evaluate(callbacks.resume);
   await page.waitForFunction(callbacks.isResumed, null, {timeout: 15000});
-  await sleep(800);
+  // Arena resumes with a free mouse; the first primary canvas press only
+  // captures it. Wait past the page's one-frame menu close guard first.
+  await sleep(550);
+  await page.evaluate(callbacks.captureMouse);
+  await page.waitForFunction(callbacks.hasPointerLock, null, {timeout: 15000});
+  await sleep(250);
 
   const yaw = async () => {
     const a = await page.evaluate(callbacks.aim);

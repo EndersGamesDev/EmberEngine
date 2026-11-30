@@ -95,7 +95,8 @@ export function key({code, down}: {code: string; down: boolean}): void {
 }
 export function pointer({button, down}: {button: number; down: boolean}): void {
   document.querySelector('#ember-root canvas')!.dispatchEvent(new PointerEvent(down ? 'pointerdown' : 'pointerup',
-    {button, buttons: down ? (button === 0 ? 1 : 2) : 0, bubbles: true, cancelable: true, pointerId: 1, isPrimary: true}));
+    {button, buttons: down ? (button === 0 ? 1 : 2) : 0, bubbles: true, cancelable: true,
+      pointerType: 'mouse', pointerId: 1, isPrimary: true}));
 }
 export function motion({dx, dy}: {dx: number; dy: number}): void {
   const event = new PointerEvent('pointermove', {bubbles: true, cancelable: true,

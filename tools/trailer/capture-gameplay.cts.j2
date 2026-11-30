@@ -379,8 +379,9 @@ async function main(): Promise<void> {
   await domClick('#settings-resume');
   await page.waitForFunction(callbacks.isResumed, null, { timeout: 15000 });
 
-  // Gameplay look only reaches the client once the canvas holds the mouse.
-  // Resuming usually takes the lock; ask for it only if it did not.
+  // Resume leaves the mouse free. The first primary canvas press captures it
+  // and is consumed; wait past the page's one-frame menu close guard first.
+  await sleep(550);
   if (!(await page.evaluate(callbacks.hasPointerLock))) {
     await pointer(0, true);
     await pointer(0, false);
