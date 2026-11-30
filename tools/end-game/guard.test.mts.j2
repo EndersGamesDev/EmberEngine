@@ -83,8 +83,12 @@ const source=readFileSync(new URL('../../../js/games/end-game/v12/main.js',impor
   .replace(/^import .*;\r?\n/gm,'')
   .replace("const loaderModulePromise = loadLoaderModule();", "const loaderModulePromise = Promise.resolve({emberLoad: () => Promise.reject(new Error('loader unused'))});");
 const html=readFileSync(new URL('../../../../../web/games/end-game/v12/index.html',import.meta.url),'utf8');
-function fixture() {
+function fixture(touchFirst = true) {
   const nodes=new Map<string, HTMLElementDouble>(), classes=new Map<string, HTMLElementDouble>(), calls: TestCall[] = [], audio: AudioNodeDouble[] = [];
+  const timers: Array<{at:number; run:()=>void}> = [];
+  const fullscreenRequests: Array<()=>void> = [];
+  const lockRequests: Array<{resolve:()=>void; reject:(reason:Error)=>void}> = [];
+  let now = 0, hasFocus = true;
   class ElementDouble {
     id: string;
     handlers = new Map<string, Listener[]>();
@@ -95,24 +99,34 @@ function fixture() {
     open = false;
     disabled = false;
     value: string | number = 55;
-    textContent = '';
+    private content = '';
+    textWrites = 0;
+    get textContent() {return this.content;}
+    set textContent(value: string) {this.content=value;this.textWrites++;}
     ownerDocument?: HTMLElementDouble;
     body?: HTMLElementDouble;
     getElementById?: (id: string) => HTMLElementDouble | null;
     createElement?: (tagName: string) => HTMLElementDouble;
-    setTimeout?: () => void;
+    setTimeout?: (run:()=>void, delay:number) => void;
     onclick: Listener | null = null;
     constructor(tagName='div',id='') { this.id=id;this.tagName=tagName.toUpperCase(); }
     addEventListener(name: string,fn: Listener) { const list=this.handlers.get(name)||[];list.push(fn);this.handlers.set(name,list); }
     emit(name: string,props: UnknownRecord = {}) {
+      if(this===document && name==='pointerlockchange' && Reflect.get(document,'pointerLockElement')===get('canvas')) lockRequests.shift()?.resolve();
+      if(this===document && name==='pointerlockerror') lockRequests.shift()?.reject(new Error('capture refused'));
       const event = {pointerId:1,pointerType:'touch',button:0,buttons:0,repeat:false,preventDefault(){event.prevented=true;},stopImmediatePropagation(){},target:this,currentTarget:this,...props} as TestEvent;
       for(const listener of this.handlers.get(name)||[]) listener(event);
       if(name==='click') this.onclick?.(event);
       return event;
     }
-    querySelector(selector: string): ElementDouble | null { return get(selector); }
-    querySelectorAll(_selector?: string): ElementDouble[] { return []; }
-    setPointerCapture() {} requestPointerLock() {calls.push(['request-lock']);return Promise.resolve();} focus() {} append() {} replaceChildren() {} close() {this.open=false;} showModal(){this.open=true;}
+    querySelector(selector: string): ElementDouble | null { return get(selector.replace(/^#/,'')); }
+    querySelectorAll(selector?: string): ElementDouble[] { return selector==='button,select,input'?[get('fullscreen'),get('resume')]:[]; }
+    setPointerCapture() {} requestPointerLock() {calls.push(['request-lock']);return new Promise<void>((resolve,reject)=>{lockRequests.push({resolve,reject});});}
+    requestFullscreen() {calls.push(['request-fullscreen']);return new Promise<void>(resolve=>{fullscreenRequests.push(resolve);});}
+    contains(element: unknown) {return element === this || this.id === 'settings' && element instanceof ElementDouble;}
+    focus() {Reflect.set(document,'activeElement',this);} click(){this.emit('click',{detail:0});}
+    append() {} replaceChildren() {} close() {this.open=false;calls.push(['close-dialog',this.id]);}
+    showModal(){this.open=true;calls.push(['show-dialog',this.id]);}
     getContext(){return null;} getBoundingClientRect(){return {left:0,top:0,width:100,height:100};}
   }
   class HTMLElementDouble extends ElementDouble {}
@@ -155,12 +169,13 @@ function fixture() {
   const heavyMatch=html.match(/<button[^>]*class="touch-heavy"[^>]*data-action="(\d+)"/);assert.ok(heavyMatch);
   heavy.dataset['action']=heavyMatch[1] ?? '';
   const document=new HTMLElementDouble('document');document.body=elementFor('body');document.getElementById=id=>nodes.get(id)||null;
-  Reflect.set(document,'exitPointerLock',()=>{calls.push(['exit-lock']);Reflect.set(document,'pointerLockElement',null);});
-  Reflect.set(document,'exitFullscreen',()=>{calls.push(['exit-fullscreen']);Reflect.set(document,'fullscreenElement',null);return Promise.resolve();});
-  document.createElement=tagName=>elementFor(tagName);document.querySelector=selector=>selector.startsWith('.')?classes.get(selector.trim().split(/\s+/).at(-1)?.slice(1)||'')||null:get(selector);
+  Reflect.set(document,'hasFocus',()=>hasFocus);
+  Reflect.set(document,'exitPointerLock',()=>{calls.push(['exit-lock']);if(!Reflect.get(document,'pointerLockElement'))return;queueMicrotask(()=>{Reflect.set(document,'pointerLockElement',null);document.emit('pointerlockchange');});});
+  Reflect.set(document,'exitFullscreen',()=>{calls.push(['exit-fullscreen']);queueMicrotask(()=>{Reflect.set(document,'fullscreenElement',null);document.emit('fullscreenchange');});return Promise.resolve();});
+  document.createElement=tagName=>elementFor(tagName);document.querySelector=selector=>selector.startsWith('.')?classes.get(selector.trim().split(/\s+/).at(-1)?.slice(1)||'')||null:get(selector.replace(/^#/,''));
   document.querySelectorAll=(selector: string)=>selector==='[data-action],[data-hold]'?[guard,crouch,strike,heavy,jump]:[];
   for(const element of [...nodes.values(),...classes.values()])element.ownerDocument=document;
-  const window=new HTMLElementDouble('window');window.setTimeout=()=>{};
+  const window=new HTMLElementDouble('window');window.setTimeout=(run,delay)=>{timers.push({run,at:now+delay});};
   const noop=()=>{};
   const parameter=(): ParameterDouble=>({values:[],setValueAtTime(value: number){this.values.push(value);},exponentialRampToValueAtTime(value: number){this.values.push(value);}});
   const audioNode=(kind: string): AudioNodeDouble=>{const node={kind,type:'',frequency:parameter(),gain:parameter(),Q:{value:0},connect(next: unknown){return next;},start(){},stop(){}};audio.push(node);return node;};
@@ -171,7 +186,7 @@ function fixture() {
     HTMLDialogElement:HTMLDialogElementDouble,HTMLHeadingElement:HTMLHeadingElementDouble,HTMLInputElement:HTMLInputElementDouble,
     HTMLMeterElement:HTMLMeterElementDouble,HTMLProgressElement:HTMLProgressElementDouble,
     HTMLSelectElement:HTMLSelectElementDouble,HTMLVideoElement:HTMLVideoElementDouble,
-    performance:{now:()=>0},requestAnimationFrame:noop,matchMedia:()=>({matches:true}),
+    performance:{now:()=>now},requestAnimationFrame:noop,matchMedia:(query:string)=>({matches:query==='(pointer:coarse)' && touchFirst}),
     innerWidth:1000,innerHeight:700,devicePixelRatio:1,navigator:{getGamepads:()=>[],deviceMemory:4},
     Audio:class{play(){return Promise.resolve();}pause(){}},
     Quality:QualityDouble,
@@ -181,12 +196,722 @@ function fixture() {
   vm.runInContext(source,context);
   const run=(code: string): unknown=>vm.runInContext(code,context);
   run('api={touch_input:(...args)=>__calls.push(["held",...args]),action:mask=>__calls.push(["action",mask]),pause:flag=>__calls.push(["pause",flag])}; started=true;');
-  return {run,calls,get,guard,crouch,strike,heavy,jump,audio,document,window,held:()=>run('held')};
+  return {run,calls,get,guard,crouch,strike,heavy,jump,audio,document,window,timers,
+    setFocus(value:boolean) {hasFocus=value;},
+    async grantFullscreen() {const resolve=fullscreenRequests.shift();assert.ok(resolve);Reflect.set(document,'fullscreenElement',get('game'));resolve();await Promise.resolve();await Promise.resolve();document.emit('fullscreenchange');},
+    advance(ms:number){now+=ms;for(const timer of [...timers])if(timer.at<=now){timers.splice(timers.indexOf(timer),1);timer.run();}},
+    setTime(value:number){now=value;},held:()=>run('held')};
 }
+
+function readyEntry(touchFirst = true) {
+  const f=fixture(touchFirst);
+  f.get('boot').hidden=true;
+  f.run('started=true; paused=false; openSettings()');
+  return f;
+}
+
+test('fullscreen entry requests lock before fullscreen and accepts both acknowledgement orders',async()=>{
+  for(const order of ['lock-first','fullscreen-first']) {
+    const f=readyEntry(),canvas=f.get('canvas');
+    f.get('fullscreen').emit('pointerdown',{pointerType:'mouse'});
+    f.get('fullscreen').emit('click',{detail:1});
+    assert.deepEqual(f.calls.filter(c=>String(c[0]).startsWith('request-')).map(c=>c[0]),['request-lock','request-fullscreen']);
+    assert.equal(f.get('settings').open,false);
+    assert.equal(f.run('paused'),false);
+    assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+    if(order==='lock-first') {Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');}
+    await f.grantFullscreen();
+    if(order==='fullscreen-first') {Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');}
+    await Promise.resolve();
+    assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+    assert.equal(f.run('entry'),null);
+    assert.equal(f.get('settings').open,false);
+    assert.equal(f.get('fullscreen').textContent,'Exit fullscreen');
+  }
+});
+
+test('setup, loading, film, completion, exit and controller activation preserve their contexts',async()=>{
+  const setup=fixture();setup.run('started=false');setup.run('openSettings()');
+  setup.get('fullscreen').emit('click',{detail:0});
+  assert.deepEqual(setup.calls.filter(c=>String(c[0]).startsWith('request-')).map(c=>c[0]),['request-fullscreen']);
+  assert.equal(setup.get('settings').open,true);
+  setup.get('fullscreen').focus();
+  await setup.grantFullscreen();
+  assert.equal(setup.get('settings').open,true);
+  assert.equal(Reflect.get(setup.document,'activeElement'),setup.get('fullscreen'));
+  for(const state of ['loading','film']) {
+    const f=readyEntry();
+    if(state==='loading') f.get('boot').hidden=false;
+    else f.get('prologue').open=true;
+    f.get('fullscreen').emit('click',{detail:0});
+    assert.equal(f.calls.some(c=>String(c[0]).startsWith('request-')),false);
+  }
+  const ended=readyEntry();ended.run('ended=true');ended.get('fullscreen').emit('click',{detail:0});
+  assert.equal(ended.calls.some(c=>c[0]==='request-lock'),false);
+  assert.equal(ended.get('settings').open,true);
+  const exit=readyEntry();Reflect.set(exit.document,'fullscreenElement',exit.get('game'));
+  exit.get('fullscreen').emit('click',{detail:0});
+  assert.equal(exit.calls.some(c=>c[0]==='exit-fullscreen'),true);
+  assert.equal(exit.get('settings').open,true);
+  const pad=readyEntry();pad.run('controllerActivation=true');pad.get('fullscreen').emit('click',{detail:0});
+  assert.equal(pad.get('settings').open,true);
+  assert.match(pad.get('settings-fullscreen-status').textContent,/click or keyboard/);
+});
+
+test('touch, pen and missing lock API enter fullscreen without capture language',()=>{
+  for(const origin of ['touch','pen','no-api']) {
+    const f=readyEntry(),canvas=f.get('canvas');
+    if(origin==='no-api') Reflect.set(canvas,'requestPointerLock',undefined);
+    else f.get('fullscreen').emit('pointerdown',{pointerType:origin});
+    f.get('fullscreen').emit('click',{detail:1});
+    assert.equal(f.calls.some(c=>c[0]==='request-lock'),false);
+    assert.equal(f.calls.some(c=>c[0]==='request-fullscreen'),true);
+    assert.equal(f.get('settings').open,false);
+    assert.match(f.get('fullscreen-status').textContent,/touch or controller/);
+    assert.doesNotMatch(f.get('fullscreen-status').textContent,/capture/);
+  }
+});
+
+test('second primary press is consumed at 499 ms through release and acts at 500 ms',async()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  await f.grantFullscreen();
+  f.setTime(499);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.run('Reflect.get(globalThis,"__emberCaptureClickHeld")'),true);
+  f.setTime(501);f.window.emit('pointerup',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+  assert.equal(f.held(),0);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.deepEqual(f.calls.filter(c=>c[0]==='action').map(c=>c[1]),[2]);
+});
+
+test('a fresh press after a lost release clears the old gesture; free play still captures only',()=>{
+  const captured=readyEntry(),canvas=captured.get('canvas');
+  captured.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(captured.document,'pointerLockElement',canvas);captured.document.emit('pointerlockchange');
+  captured.setTime(499);
+  captured.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  captured.setTime(500);
+  captured.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.deepEqual(captured.calls.filter(c=>c[0]==='action').map(c=>c[1]),[2]);
+  const free=readyEntry(),freeCanvas=free.get('canvas');
+  free.get('fullscreen').emit('click',{detail:0});free.setTime(500);
+  free.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:freeCanvas});
+  assert.equal(free.calls.filter(c=>c[0]==='request-lock').length,2);
+  assert.equal(free.calls.some(c=>c[0]==='action'),false);
+});
+
+test('capture refusal persists through a HUD tick and keeps fullscreen play usable',async()=>{
+  const f=readyEntry();f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();
+  f.document.emit('pointerlockerror');
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),false);
+  assert.match(f.get('fullscreen-status').textContent,/refused/);
+  f.run('api.state_json=()=>JSON.stringify(__state({}));loop(100)');
+  assert.match(f.get('fullscreen-status').textContent,/refused/);
+  assert.match(f.get('shortcuts').textContent,/refused/);
+});
+
+test('fullscreen refusal restores settings and invalidates a late lock',async()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  Reflect.set(f.get('game'),'requestFullscreen',()=>Promise.reject(new Error('denied')));
+  f.get('fullscreen').emit('click',{detail:0});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.run('paused'),true);
+  assert.match(f.get('settings-fullscreen-status').textContent,/Fullscreen was refused/);
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+  await Promise.resolve();
+  assert.equal(Reflect.get(f.document,'pointerLockElement'),null);
+});
+
+test('timeout is a pending outcome and Escape cancellation exits a late fullscreen grant',async()=>{
+  const f=readyEntry();
+  let grant:()=>void=()=>{};
+  Reflect.set(f.get('game'),'requestFullscreen',()=>new Promise<void>(resolve=>{grant=resolve;}));
+  f.get('fullscreen').emit('click',{detail:0});
+  f.advance(1200);
+  assert.match(f.get('fullscreen-status').textContent,/has not responded/);
+  assert.equal(f.get('settings').open,false);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.run('paused'),true);
+  Reflect.set(f.document,'fullscreenElement',f.get('game'));
+  grant();await Promise.resolve();await Promise.resolve();
+  assert.ok(f.calls.some(c=>c[0]==='exit-fullscreen'));
+  f.document.emit('fullscreenchange');
+  await Promise.resolve();
+  assert.ok(f.calls.filter(c=>c[0]==='exit-fullscreen').length>=1);
+  assert.equal(Reflect.get(f.document,'fullscreenElement'),null);
+  assert.equal(f.get('settings').open,true);
+  f.document.emit('pointerlockerror');
+  await Promise.resolve();
+  assert.equal(f.run('entry'),null);
+  assert.equal(f.get('fullscreen').disabled,false);
+});
+
+test('lock refusal and timeout leave the fullscreen game running and allow a fresh retry',async()=>{
+  for(const refusal of [true,false]) {
+    const f=readyEntry(),canvas=f.get('canvas');
+    f.get('fullscreen').emit('click',{detail:0});
+    await f.grantFullscreen();
+    if(refusal) f.document.emit('pointerlockerror');
+    else f.advance(2000);
+    assert.equal(f.get('settings').open,false);
+    assert.equal(f.run('paused'),false);
+    assert.match(f.get('fullscreen-status').textContent,refusal?/refused/:/has not responded/);
+    if(refusal) f.setTime(500);
+    const before=f.calls.filter(c=>c[0]==='request-lock').length;
+    f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+    assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,before+1);
+    assert.equal(f.calls.some(c=>c[0]==='action'),false);
+  }
+});
+
+test('confirmed capture survives the fullscreen timeout and a later grant completes entry',async()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  f.advance(1200);
+  assert.match(f.get('fullscreen-status').textContent,/Fullscreen has not responded/);
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('settings').open,false);
+  await f.grantFullscreen();
+  assert.equal(f.run('entry'),null);
+  assert.equal(f.get('fullscreen-status').hidden,true);
+});
+
+test('a late fullscreen grant replaces timeout text with the earlier capture refusal',async()=>{
+  const f=readyEntry();f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('pointerlockerror');
+  f.advance(1200);
+  assert.match(f.get('fullscreen-status').textContent,/Fullscreen has not responded/);
+  assert.match(f.get('fullscreen-status').textContent,/capture was refused/);
+  await f.grantFullscreen();
+  assert.match(f.get('fullscreen-status').textContent,/Mouse capture was refused/);
+  assert.doesNotMatch(f.get('fullscreen-status').textContent,/Fullscreen has not responded/);
+});
+
+test('promise-only lock rejection is refusal while fullscreen remains playable',async()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  let refuse:(reason:Error)=>void=()=>{};
+  Reflect.set(canvas,'requestPointerLock',()=>new Promise<void>((_resolve,reject)=>{refuse=reject;}));
+  f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();
+  refuse(new Error('denied'));await Promise.resolve();await Promise.resolve();
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),false);
+  assert.match(f.get('fullscreen-status').textContent,/Mouse capture was refused/);
+});
+
+test('cancelled entry holds its decision beyond both deadlines and drains an old lock',async()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  let grant:()=>void=()=>{};
+  Reflect.set(f.get('game'),'requestFullscreen',()=>new Promise<void>(resolve=>{grant=resolve;}));
+  f.get('fullscreen').emit('click',{detail:0});
+  f.advance(3000);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.get('fullscreen').disabled,true);
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+  await Promise.resolve();
+  assert.equal(Reflect.get(f.document,'pointerLockElement'),null);
+  await Promise.resolve();
+  Reflect.set(f.document,'fullscreenElement',f.get('game'));
+  grant();await Promise.resolve();await Promise.resolve();
+  assert.ok(f.calls.some(c=>c[0]==='exit-fullscreen'));
+  f.document.emit('fullscreenchange');
+  await Promise.resolve();
+  assert.equal(Reflect.get(f.document,'fullscreenElement'),null);
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.get('fullscreen').disabled,false);
+  assert.equal(f.run('entry'),null);
+});
+
+test('explicit Menu cancels pending entry without reopening a second dialog',()=>{
+  const f=readyEntry();f.get('fullscreen').emit('click',{detail:0});
+  f.get('menu-button').emit('click');
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.run('paused'),true);
+  assert.match(f.get('settings-fullscreen-status').textContent,/finishing an earlier request/);
+});
+
+test('completion during pending entry keeps the ending and releases capture intent',()=>{
+  const f=readyEntry();f.get('fullscreen').emit('click',{detail:0});
+  f.run('api.state_json=()=>JSON.stringify(__state({finished:true}));loop(100)');
+  assert.equal(f.run('ended'),true);
+  assert.equal(f.get('complete').hidden,false);
+  assert.equal(f.get('settings').open,false);
+  assert.equal(f.run('paused'),true);
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+  assert.equal(f.run('entryFeedback'),'');
+});
+
+test('true focus loss after grace cancels, and the first fresh Escape opens settings',()=>{
+  const f=readyEntry();f.get('fullscreen').emit('click',{detail:0});
+  f.window.emit('blur');
+  assert.equal(f.run('paused'),false);
+  f.document.hidden=true;
+  f.advance(1200);
+  assert.equal(f.run('paused'),true);
+  assert.equal(f.get('settings').open,false);
+  f.document.hidden=false;f.window.emit('focus');
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+});
+
+test('ordinary blur pauses immediately and the first fresh refocused click requests lock',()=>{
+  const f=fixture(),canvas=f.get('canvas');f.get('boot').hidden=true;
+  f.window.emit('blur');
+  assert.equal(f.run('paused'),true);
+  f.window.emit('focus');
+  assert.equal(f.run('paused'),false);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,1);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('keyboard activation and gamepad poll preserve their distinct release paths',()=>{
+  const keyboard=readyEntry();
+  keyboard.document.emit('keydown',{code:'Enter',target:keyboard.get('fullscreen')});
+  keyboard.get('fullscreen').emit('click',{detail:0});
+  keyboard.document.emit('keyup',{code:'Enter',target:keyboard.get('fullscreen')});
+  assert.deepEqual(keyboard.calls.filter(c=>String(c[0]).startsWith('request-')).map(c=>c[0]),['request-lock','request-fullscreen']);
+  assert.equal(keyboard.calls.some(c=>c[0]==='action'),false);
+  const pad=readyEntry();pad.get('fullscreen').focus();
+  pad.run('navigator.getGamepads=()=>[{connected:true,mapping:"standard",buttons:Array.from({length:20},(_,i)=>({pressed:i===0})),axes:[0,0]}]');
+  pad.run('gamepadMenu()');
+  assert.equal(pad.get('settings').open,true);
+  assert.match(pad.get('settings-fullscreen-status').textContent,/click or keyboard/);
+  assert.equal(pad.calls.some(c=>c[0]==='request-fullscreen'),false);
+  const script=readyEntry();script.get('fullscreen').emit('click',{detail:0,isTrusted:false});
+  assert.equal(script.get('settings').open,true);
+  assert.equal(script.calls.some(c=>c[0]==='request-fullscreen'),false);
+});
+
+test('unsupported fullscreen and browser fullscreen keep settings and give browser guidance',()=>{
+  const unsupported=readyEntry();
+  Reflect.set(unsupported.document,'fullscreenEnabled',false);
+  unsupported.run('renderEntryStatus()');
+  assert.equal(unsupported.get('fullscreen').disabled,true);
+  unsupported.get('fullscreen').emit('click',{detail:0});
+  assert.equal(unsupported.get('settings').open,true);
+  assert.match(unsupported.get('settings-fullscreen-status').textContent,/browser controls/);
+  const browser=readyEntry();
+  browser.run('browserFullscreen.matches=true;renderEntryStatus()');
+  assert.equal(browser.get('fullscreen').disabled,true);
+  assert.match(browser.get('fullscreen').textContent,/browser controls/);
+  browser.get('fullscreen').emit('click',{detail:0});
+  assert.equal(browser.calls.some(c=>c[0]==='request-fullscreen'),false);
+});
+
+test('missing pointer lock has neither a capture request nor capture help',()=>{
+  const f=readyEntry(),canvas=f.get('canvas');
+  Reflect.set(canvas,'requestPointerLock',undefined);
+  f.run('renderEntryStatus()');
+  assert.doesNotMatch(f.get('fullscreen-help').textContent,/capture/i);
+  f.get('fullscreen').emit('click',{detail:0});
+  f.setTime(500);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.some(c=>c[0]==='request-lock'),false);
+  assert.doesNotMatch(f.get('fullscreen-status').textContent,/capture/i);
+});
+
+test('cancelled late capture drains on unlock without a second answer',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  f.get('fullscreen').focus();f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  assert.equal(Reflect.get(f.document,'activeElement'),f.get('fullscreen'));
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  await Promise.resolve();
+  await f.grantFullscreen();
+  await Promise.resolve();
+  assert.equal(f.run('entry'),null);
+  assert.equal(f.get('fullscreen').disabled,false);
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+});
+
+test('cancelled capture timer keeps its message and never advises reload',async()=>{
+  const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('keydown',{code:'Escape'});
+  await Promise.resolve();await Promise.resolve();
+  const message=f.get('settings-fullscreen-status').textContent;
+  f.advance(2000);
+  assert.equal(f.get('settings-fullscreen-status').textContent,message);
+  assert.doesNotMatch(message,/reload/i);
+});
+
+test('timed-out capture retries; an old eligible grant outranks a later error',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();
+  f.advance(2000);f.setTime(2001);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,2);
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  f.document.emit('pointerlockerror');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('fullscreen-status').hidden,true);
+});
+
+test('an older lock grant outranks a newer rejected promise after its rejection turn',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  const rejects: Array<(reason:Error)=>void>=[];
+  Reflect.set(canvas,'requestPointerLock',()=>new Promise<void>((_resolve,reject)=>{rejects.push(reject);}));
+  f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();f.advance(2000);f.setTime(2001);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(rejects.length,2);
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  rejects[1]?.(new Error('denied'));await Promise.resolve();await Promise.resolve();
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('fullscreen-status').hidden,true);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('an older lock grant also outranks a synchronous rejection from the retry',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  let requests=0;
+  Reflect.set(canvas,'requestPointerLock',()=>{
+    requests++;
+    if(requests===2) {
+      Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+      throw new Error('denied');
+    }
+    return new Promise<void>(()=>{});
+  });
+  f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();f.advance(2000);f.setTime(2001);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(requests,2);
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('fullscreen-status').hidden,true);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('a newer rejection leaves an older outstanding lock grant eligible',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  const rejects: Array<(reason:Error)=>void>=[];
+  Reflect.set(canvas,'requestPointerLock',()=>new Promise<void>((_resolve,reject)=>{rejects.push(reject);}));
+  f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();f.advance(2000);f.setTime(2001);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  rejects[1]?.(new Error('denied'));await Promise.resolve();await Promise.resolve();
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.get('fullscreen-status').hidden,true);
+  assert.equal(rejects.length,2);
+});
+
+test('refusal then click and capture before a late fullscreen grant clears refusal',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('pointerlockerror');
+  f.setTime(500);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  await f.grantFullscreen();
+  assert.equal(f.get('fullscreen-status').hidden,true);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('release then click and capture before a late fullscreen grant clears free-mouse text',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');
+  f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  Reflect.set(f.document,'pointerLockElement',null);f.document.emit('pointerlockchange');
+  f.setTime(500);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  await f.grantFullscreen();
+  assert.equal(f.get('fullscreen-status').hidden,true);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('leaving fullscreen retires an old capture request without blocking a fresh click',async()=>{
+  const late=readyEntry(false),lateCanvas=late.get('canvas');
+  late.get('fullscreen').emit('click',{detail:0});await late.grantFullscreen();late.advance(2000);
+  late.document.emit('keydown',{code:'Escape'});await Promise.resolve();
+  Reflect.set(late.document,'pointerLockElement',lateCanvas);late.document.emit('pointerlockchange');
+  assert.equal(late.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+  await Promise.resolve();
+  assert.equal(Reflect.get(late.document,'pointerLockElement'),null);
+  const clicked=readyEntry(false),clickedCanvas=clicked.get('canvas');
+  clicked.get('fullscreen').emit('click',{detail:0});await clicked.grantFullscreen();clicked.advance(2000);
+  clicked.document.emit('keydown',{code:'Escape'});await Promise.resolve();
+  clicked.setTime(2001);
+  clicked.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:clickedCanvas});
+  Reflect.set(clicked.document,'pointerLockElement',clickedCanvas);clicked.document.emit('pointerlockchange');
+  assert.equal(clicked.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(clicked.calls.some(c=>c[0]==='action'),false);
+});
+
+test('fullscreen granted before capture timeout settles; Escape leaves fullscreen alone',async()=>{
+  const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();f.advance(2000);
+  assert.equal(f.run('entry'),null);
+  assert.match(f.get('fullscreen-status').textContent,/has not responded/);
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,false);
+  await Promise.resolve();
+  assert.equal(Reflect.get(f.document,'fullscreenElement'),null);
+  f.document.emit('keyup',{code:'Escape'});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+});
+
+test('cancelled fullscreen refusal and unanswered lock settle at the lock deadline',async()=>{
+  const f=readyEntry(false);let reject:(reason:Error)=>void=()=>{};
+  Reflect.set(f.get('game'),'requestFullscreen',()=>new Promise<void>((_resolve,refuse)=>{reject=refuse;}));
+  f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('fullscreen').disabled,true);
+  assert.match(f.get('settings-fullscreen-status').textContent,/finishing an earlier request/);
+  reject(new Error('denied'));await Promise.resolve();await Promise.resolve();
+  assert.equal(f.run('entry?.fullscreenSettled'),true);
+  f.advance(2000);
+  assert.equal(f.run('entry'),null);
+  assert.equal(f.get('fullscreen').disabled,false);
+  assert.doesNotMatch(f.get('settings-fullscreen-status').textContent,/finishing an earlier request/);
+  assert.match(f.get('settings-fullscreen-status').textContent,/cancelled/);
+  f.get('fullscreen').emit('click',{detail:0});
+  assert.equal(f.run('entry?.cancelled'),false);
+});
+
+test('capture refusal and timeout give Return-first guidance inside settings',async()=>{
+  for(const answer of ['refused','timeout']) {
+    const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+    await f.grantFullscreen();
+    if(answer==='refused') f.document.emit('pointerlockerror');else f.advance(2000);
+    f.run('openSettings()');
+    assert.match(f.get('settings-fullscreen-status').textContent,/Return to play, then click game to try again/);
+    assert.doesNotMatch(f.get('settings-fullscreen-status').textContent,/Esc for menu|then opens the menu/);
+  }
+});
+
+test('cancelled fullscreen exit refusal leaves an enabled exit retry',async()=>{
+  const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();
+  Reflect.set(f.document,'exitFullscreen',()=>{f.calls.push(['exit-fullscreen']);return Promise.reject(new Error('denied'));});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.get('fullscreen').disabled,false);
+  f.setTime(500);f.get('fullscreen').emit('click',{detail:0});
+  await Promise.resolve();
+  assert.ok(f.calls.filter(c=>c[0]==='exit-fullscreen').length>=2);
+});
+
+test('messages end on return, fullscreen exit, refocus and completion',async()=>{
+  const cancelled=readyEntry(false);cancelled.get('fullscreen').emit('click',{detail:0});
+  cancelled.document.emit('keydown',{code:'Escape'});cancelled.get('resume').emit('click');
+  assert.doesNotMatch(cancelled.get('fullscreen-status').textContent,/cancelled/);
+  const touch=readyEntry();touch.get('fullscreen').emit('pointerdown',{pointerType:'touch'});touch.get('fullscreen').emit('click',{detail:1});
+  await touch.grantFullscreen();
+  assert.match(touch.get('fullscreen-status').textContent,/touch or controller/);
+  Reflect.set(touch.document,'fullscreenElement',null);touch.document.emit('fullscreenchange');
+  assert.equal(touch.get('fullscreen-status').hidden,true);
+  const focus=readyEntry(false);focus.get('fullscreen').emit('click',{detail:0});
+  focus.setFocus(false);focus.window.emit('blur');focus.advance(1200);
+  assert.match(focus.get('fullscreen-status').textContent,/refocus/);
+  focus.setFocus(true);focus.window.emit('focus');assert.doesNotMatch(focus.get('fullscreen-status').textContent,/refocus/);
+  const ending=readyEntry(false);ending.get('fullscreen').emit('click',{detail:0});
+  ending.document.emit('pointerlockerror');
+  ending.run('api.state_json=()=>JSON.stringify(__state({finished:true}));loop(100)');
+  assert.equal(ending.get('fullscreen-status').hidden,true);
+});
+
+test('desktop free fullscreen advertises capture, touch advertises touch, settings owns unavailable guidance',()=>{
+  const desktop=readyEntry(false);desktop.get('settings').close();
+  Reflect.set(desktop.document,'fullscreenElement',desktop.get('game'));desktop.document.emit('fullscreenchange');
+  assert.match(desktop.get('fullscreen-status').textContent,/click game to capture/);
+  assert.equal(desktop.get('browser-f11-help').hidden,false);
+  const touch=readyEntry();touch.get('settings').close();
+  Reflect.set(touch.document,'fullscreenElement',touch.get('game'));touch.document.emit('fullscreenchange');
+  assert.match(touch.get('fullscreen-status').textContent,/touch or controller/);
+  assert.equal(touch.get('browser-f11-help').hidden,true);
+  const unsupported=fixture(false);Reflect.set(unsupported.document,'fullscreenEnabled',false);
+  unsupported.run('renderEntryStatus()');
+  assert.equal(unsupported.get('fullscreen-status').hidden,true);
+  unsupported.run('openSettings()');
+  assert.match(unsupported.get('settings-fullscreen-status').textContent,/unavailable/);
+});
+
+test('opening settings refreshes command and truthful help, and controller notice ends on return',()=>{
+  const f=fixture(false);f.get('boot').hidden=true;f.run('openSettings()');
+  assert.equal(f.get('fullscreen').textContent,'Fullscreen and capture');
+  assert.doesNotMatch(f.get('fullscreen-help').textContent,/Return keeps the menu open/);
+  f.run('controllerActivation=true');f.get('fullscreen').emit('click',{detail:0});
+  assert.match(f.get('settings-fullscreen-status').textContent,/click or keyboard/);
+  f.get('resume').emit('click');
+  assert.doesNotMatch(f.get('fullscreen-status').textContent,/click or keyboard/);
+});
+
+test('visible restoration consults document focus and resumes touch play',()=>{
+  const f=fixture();f.get('boot').hidden=true;f.document.hidden=true;f.document.emit('visibilitychange');
+  f.setFocus(true);f.document.hidden=false;f.document.emit('visibilitychange');
+  assert.equal(f.run('pageFocused'),true);
+  assert.equal(f.run('paused'),false);
+  assert.equal(f.get('touch').hidden,false);
+});
+
+test('visible return rechecks transient focus without resuming hidden or unfocused play',()=>{
+  const restored=fixture(false);restored.get('boot').hidden=true;
+  restored.document.hidden=true;restored.document.emit('visibilitychange');
+  restored.setFocus(false);restored.document.hidden=false;restored.document.emit('visibilitychange');
+  assert.equal(restored.run('paused'),true);
+  restored.setFocus(true);restored.advance(1200);
+  assert.equal(restored.run('paused'),false);
+  const hidden=fixture(false);hidden.get('boot').hidden=true;
+  hidden.document.hidden=true;hidden.document.emit('visibilitychange');
+  hidden.setFocus(false);hidden.document.hidden=false;hidden.document.emit('visibilitychange');
+  hidden.setFocus(true);hidden.document.hidden=true;hidden.advance(1200);
+  assert.equal(hidden.run('paused'),true);
+  const unfocused=fixture(false);unfocused.get('boot').hidden=true;
+  unfocused.document.hidden=true;unfocused.document.emit('visibilitychange');
+  unfocused.setFocus(false);unfocused.document.hidden=false;unfocused.document.emit('visibilitychange');
+  unfocused.advance(1200);
+  assert.equal(unfocused.run('paused'),true);
+});
+
+test('coarse device with lock API labels the button for fullscreen only',()=>{
+  const f=readyEntry(true);
+  assert.equal(f.get('fullscreen').textContent,'Enter fullscreen');
+  f.get('fullscreen').emit('pointerdown',{pointerType:'touch'});
+  f.get('fullscreen').emit('click',{detail:1});
+  assert.equal(f.calls.some(c=>c[0]==='request-lock'),false);
+});
+
+test('free mouse guidance matches the open menu and a pending fullscreen request',async()=>{
+  const open=readyEntry(false);Reflect.set(open.document,'fullscreenElement',open.get('game'));
+  open.document.emit('fullscreenchange');
+  assert.match(open.get('settings-fullscreen-status').textContent,/Return to play, then click game/);
+  assert.doesNotMatch(open.get('settings-fullscreen-status').textContent,/then opens the menu/);
+  const pending=readyEntry(false),canvas=pending.get('canvas');
+  pending.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(pending.document,'pointerLockElement',canvas);pending.document.emit('pointerlockchange');
+  Reflect.set(pending.document,'pointerLockElement',null);pending.document.emit('pointerlockchange');
+  assert.match(pending.get('fullscreen-status').textContent,/Esc cancels fullscreen entry/);
+  const cancelled=readyEntry(false);cancelled.get('fullscreen').emit('click',{detail:0});
+  await cancelled.grantFullscreen();
+  cancelled.document.emit('keydown',{code:'Escape'});
+  cancelled.document.emit('pointerlockerror');
+  await Promise.resolve();
+  assert.equal(cancelled.run('entry'),null);
+  assert.match(cancelled.get('settings-fullscreen-status').textContent,/cancelled/);
+});
+
+test('observed fullscreen exit cancels pending capture and preserves the menu',async()=>{
+  const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();
+  Reflect.set(f.document,'fullscreenElement',null);f.document.emit('fullscreenchange');
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.run('paused'),true);
+  assert.equal(f.run('entry?.cancelled'),true);
+});
+
+test('live status text is written only when it changes',()=>{
+  const f=readyEntry(false);const status=f.get('fullscreen-status');
+  const before=status.textWrites;f.run('renderEntryStatus()');f.run('renderEntryStatus()');
+  assert.equal(status.textWrites,before);
+});
+
+test('a second exit-button click within 500 ms cannot enter again',async()=>{
+  const f=readyEntry(false);Reflect.set(f.document,'fullscreenElement',f.get('game'));
+  f.get('fullscreen').emit('click',{detail:0});
+  await Promise.resolve();
+  f.get('fullscreen').emit('click',{detail:0});
+  assert.equal(f.calls.filter(c=>c[0]==='request-fullscreen').length,0);
+});
+
+test('loading and a stale closed-settings click request neither browser mode',()=>{
+  const loading=readyEntry(false);loading.run('loading=true');
+  loading.get('fullscreen').emit('click',{detail:0});
+  assert.equal(loading.calls.some(c=>String(c[0]).startsWith('request-')),false);
+  const stale=readyEntry(false);stale.get('settings').close();
+  stale.get('fullscreen').emit('click',{detail:0});
+  assert.equal(stale.calls.some(c=>String(c[0]).startsWith('request-')),false);
+});
+
+test('refused fullscreen exit keeps settings and reports the exit failure',async()=>{
+  const f=readyEntry(false);Reflect.set(f.document,'fullscreenElement',f.get('game'));
+  Reflect.set(f.document,'exitFullscreen',()=>Promise.reject(new Error('denied')));
+  f.get('fullscreen').emit('click',{detail:0});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(f.get('settings').open,true);
+  assert.match(f.get('settings-fullscreen-status').textContent,/exit was refused/);
+  assert.equal(f.calls.some(c=>c[0]==='request-fullscreen'),false);
+});
+
+test('a browser lock loss while fullscreen arrives leaves a truthful retry',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  await f.grantFullscreen();
+  Reflect.set(f.document,'pointerLockElement',null);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false);
+  assert.match(f.get('fullscreen-status').textContent,/click game to capture/);
+  assert.doesNotMatch(f.get('fullscreen-status').textContent,/refused/);
+});
+
+test('a voluntary lock loss during entry is not a capture refusal',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');f.get('fullscreen').emit('click',{detail:0});
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  Reflect.set(f.document,'pointerLockElement',null);f.document.emit('pointerlockchange');
+  await f.grantFullscreen();
+  assert.match(f.get('fullscreen-status').textContent,/Mouse free/);
+  assert.doesNotMatch(f.get('fullscreen-status').textContent,/refused/);
+});
+
+test('fullscreen refusal restores settings after either earlier capture outcome',async()=>{
+  for(const outcome of ['granted','refused']) {
+    const f=readyEntry(false),canvas=f.get('canvas');
+    Reflect.set(f.get('game'),'requestFullscreen',()=>Promise.reject(new Error('denied')));
+    f.get('fullscreen').emit('click',{detail:0});
+    if(outcome==='granted') {Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');}
+    else f.document.emit('pointerlockerror');
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+    assert.equal(f.get('settings').open,true,outcome);
+    assert.equal(f.run('paused'),true,outcome);
+    assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),false,outcome);
+    assert.match(f.get('settings-fullscreen-status').textContent,/Fullscreen was refused/,outcome);
+  }
+});
+
+test('the first Escape cancels entry without closing its restored dialog',()=>{
+  const f=readyEntry(false);f.get('fullscreen').emit('click',{detail:0});
+  f.document.emit('keydown',{code:'Escape'});
+  assert.equal(f.get('settings').open,true);
+  assert.equal(f.calls.filter(c=>c[0]==='close-dialog' && c[1]==='settings').length,1);
+  f.document.emit('keydown',{code:'Escape',repeat:true});
+  assert.equal(f.get('settings').open,true);
+});
+
+test('an eligible old grant after capture retry is accepted and still cannot strike',async()=>{
+  const f=readyEntry(false),canvas=f.get('canvas');f.get('fullscreen').emit('click',{detail:0});
+  await f.grantFullscreen();f.advance(2000);f.setTime(2001);
+  f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
+  assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,2);
+  Reflect.set(f.document,'pointerLockElement',canvas);f.document.emit('pointerlockchange');
+  assert.equal(f.run('Reflect.get(globalThis,"__emberPointerLockOwned")'),true);
+  assert.equal(f.calls.some(c=>c[0]==='action'),false);
+});
+
+test('visible return without document focus keeps play suspended',()=>{
+  const f=fixture();f.get('boot').hidden=true;f.document.hidden=true;f.document.emit('visibilitychange');
+  f.setFocus(false);f.document.hidden=false;f.document.emit('visibilitychange');
+  assert.equal(f.run('pageFocused'),false);
+  assert.equal(f.run('paused'),true);
+});
 
 test('right mouse and F hold independently and right click never attacks',()=>{
   const f=fixture(),canvas=f.get('canvas');canvas.tagName='CANVAS';
   Reflect.set(f.document,'pointerLockElement',canvas);
+  f.run('ownLock(true)');
   f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:2,target:canvas});
   f.get('ember-root').emit('mousedown',{pointerType:'mouse',button:2,target:canvas});
   assert.equal(f.held(),4);assert.equal(f.calls.some(c=>c[0]==='action'),false);
@@ -283,6 +1008,7 @@ test('only final castle escape opens completion and stops new strikes',()=>{
 test('R, middle click and the actual touch Heavy button count separate heavy presses',()=>{
   const f=fixture(),canvas=f.get('canvas');canvas.tagName='CANVAS';
   Reflect.set(f.document,'pointerLockElement',canvas);
+  f.run('ownLock(true)');
   assert.equal(f.heavy.dataset['action'],'64');
   f.document.emit('keydown',{code:'KeyR'});
   f.document.emit('keydown',{code:'KeyR',repeat:true});
@@ -509,6 +1235,7 @@ test('the recovery click captures and cannot also strike',()=>{
   assert.equal(f.calls.some(c=>c[0]==='action'),false);
   f.window.emit('pointerup',{pointerType:'mouse',button:0});
   Reflect.set(f.document,'pointerLockElement',canvas);
+  f.document.emit('pointerlockchange');
   f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
   assert.deepEqual(f.calls.filter(c=>c[0]==='action').map(c=>c[1]),[2]);
   f.get('ember-root').emit('mousedown',{pointerType:'mouse',button:2,target:canvas});
@@ -518,7 +1245,7 @@ test('the recovery click captures and cannot also strike',()=>{
   assert.equal(f.held(),0);
 });
 
-test('locked and fullscreen Escape each requests one platform action before any menu',()=>{
+test('locked and fullscreen Escape each requests one platform action before any menu',async()=>{
   const f=fixture(),canvas=f.get('canvas');
   f.run('started=true;paused=false;');
   Reflect.set(f.document,'pointerLockElement',canvas);
@@ -526,10 +1253,12 @@ test('locked and fullscreen Escape each requests one platform action before any 
   f.document.emit('keydown',{code:'Escape'});
   assert.deepEqual(f.calls.filter(c=>String(c[0]).startsWith('exit-')).map(c=>c[0]),['exit-fullscreen']);
   assert.equal(f.get('settings').open,false);
+  await Promise.resolve();
   f.document.emit('keyup',{code:'Escape'});
   f.document.emit('keydown',{code:'Escape'});
   assert.deepEqual(f.calls.filter(c=>String(c[0]).startsWith('exit-')).map(c=>c[0]),['exit-fullscreen','exit-lock']);
   assert.equal(f.get('settings').open,false);
+  await Promise.resolve();
   f.document.emit('keyup',{code:'Escape'});
   f.document.emit('keydown',{code:'Escape'});
   assert.equal(f.get('settings').open,true);
@@ -546,7 +1275,7 @@ test('focus change resets Escape latch without unpausing an open menu',()=>{
   assert.equal(f.run('paused'),false);
 });
 
-test('late lock under a paused menu is released and a lock error offers retry',()=>{
+test('late lock under a paused menu is released and a lock error offers retry',async()=>{
   const f=fixture(),canvas=f.get('canvas');f.run('started=true;paused=false;');
   f.get('ember-root').emit('pointerdown',{pointerType:'mouse',button:0,target:canvas});
   assert.equal(f.calls.filter(c=>c[0]==='request-lock').length,1);
@@ -554,6 +1283,7 @@ test('late lock under a paused menu is released and a lock error offers retry',(
   Reflect.set(f.document,'pointerLockElement',canvas);
   f.document.emit('pointerlockchange');
   assert.equal(f.calls.filter(c=>c[0]==='exit-lock').length,2);
+  await Promise.resolve();
   assert.equal(Reflect.get(f.document,'pointerLockElement'),null);
   assert.equal(f.get('settings').open,true);
   f.run('closeSettings()');

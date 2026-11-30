@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "a00832b5b31e54a747ec1d9ab35a907896552b73ed392c49684cadba0f6bc8d7";
+const TEMPLATE_HASH: &str = "847efea599861c6075211e8e9892708a327c9c6fe0f1427e94ae03eb6689b2d6";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
