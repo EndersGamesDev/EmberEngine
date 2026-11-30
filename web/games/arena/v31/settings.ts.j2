@@ -193,7 +193,7 @@ export const settings = (function (root: ArenaWindow | null) {
     <div class="settings-top"><div><div class="eyebrow">Killshot · Personal setup</div><h2 id="settings-title">Make it feel right.</h2></div></div>
     <p>Display mode, plus mouse sensitivity and controls saved on this browser.</p>
     <div id="settings-notice" class="settings-note">Set up before joining. In multiplayer, opening this menu does not pause the match.</div>
-    <section class="display-card" aria-labelledby="settings-display-title"><div><div class="display-title" id="settings-display-title"><span class="display-icon" aria-hidden="true">⛶</span> Fullscreen mode</div><span id="settings-fullscreen-state" class="display-state" role="status">Windowed</span><p id="settings-fullscreen-help" class="display-help">Fill your screen with the game. F11 is the separate browser shortcut on desktop.</p></div><button type="button" id="settings-fullscreen" aria-describedby="settings-fullscreen-help" aria-pressed="false">Enter fullscreen</button></section>
+    <section class="display-card" aria-labelledby="settings-display-title"><div><div class="display-title" id="settings-display-title"><span class="display-icon" aria-hidden="true">⛶</span> Fullscreen mode</div><span id="settings-fullscreen-state" class="display-state" role="status">Windowed</span><p id="settings-fullscreen-help" class="display-help">Fill your screen with the game. F11 is the separate browser shortcut on desktop.</p></div><button type="button" id="settings-fullscreen" aria-describedby="settings-fullscreen-help">Enter fullscreen</button></section>
     <div class="sensitivity-head"><label for="arena-sensitivity">Mouse sensitivity</label><output id="arena-sensitivity-value" for="arena-sensitivity">1.00×</output></div>
     <input id="arena-sensitivity" type="range" min="0.1" max="3" step="0.05" value="1" aria-describedby="sensitivity-help">
     <div id="sensitivity-help" class="range-labels"><span>0.10× · precise</span><span>1× default</span><span>3× · fast</span></div>
@@ -223,7 +223,7 @@ export const settings = (function (root: ArenaWindow | null) {
   const fullscreenHelp = $('settings-fullscreen-help');
   let fullscreenPending = false, fullscreenExpected: boolean | null = null, fullscreenRequest = 0, fullscreenError = '';
   let fullscreenEntry: { request: number; lockAttempt: number; captureDone: boolean; fullscreenDone: boolean; fromMenu: boolean } | null = null;
-  let cancelledEntryRequest = 0, fullscreenPointerType: string | null = null, transitionFocusGrace = false;
+  let cancelledEntryRequest = 0, cancelledGrantSeen = false, fullscreenPointerType: string | null = null, transitionFocusGrace = false;
   let focusGraceToken = 0, entryClickUntil = 0;
   const ENTRY_DOUBLE_CLICK_MS = 500;
   const browserFullscreen = browser.matchMedia?.('(display-mode: fullscreen)');
@@ -253,8 +253,10 @@ export const settings = (function (root: ArenaWindow | null) {
     return request;
   }
   function refuseFullscreen(request: number): void {
+    if (cancelledEntryRequest === request) {
+      cancelledEntryRequest = 0; cancelledGrantSeen = false; refreshFullscreen(); return;
+    }
     if (request !== fullscreenRequest) return;
-    if (cancelledEntryRequest === request) cancelledEntryRequest = 0;
     fullscreenPending = false; fullscreenExpected = null;
     fullscreenError = `Fullscreen was refused by the browser. Try again, or use ${browserExitHelp}.`;
     if (fullscreenEntry?.request === request) {
@@ -284,13 +286,10 @@ export const settings = (function (root: ArenaWindow | null) {
     const entry = fullscreenEntry;
     if (!entry) return;
     fullscreenEntry = null; cancelledEntryRequest = entry.request;
+    cancelledGrantSeen = Boolean(document.fullscreenElement);
     endFocusGrace();
     fullscreenPending = false; fullscreenExpected = null;
-    browser.setTimeout(() => {
-      if (cancelledEntryRequest === entry.request && !document.fullscreenElement) {
-        cancelledEntryRequest = 0; refreshFullscreen();
-      }
-    }, 1200);
+    fullscreenError = '';
     endCaptureAttempt();
     releasePointer();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -304,9 +303,8 @@ export const settings = (function (root: ArenaWindow | null) {
     fullscreenState.textContent = active ? 'Fullscreen' : browserMode ? 'Fullscreen · browser' : 'Windowed';
     fullscreenButton.textContent = active ? 'Exit fullscreen' : browserMode ? `Use ${browserExitHelp} to exit`
       : playing ? 'Fullscreen and capture' : 'Enter fullscreen';
-    fullscreenButton.setAttribute('aria-pressed', String(active || browserMode));
-    fullscreenButton.disabled = fullscreenPending || fullscreenEntry !== null || cancelledEntryRequest !== 0 || browserMode || (!active && !supported);
-    fullscreenHelp.textContent = fullscreenError || (browserMode
+    fullscreenButton.disabled = fullscreenPending || fullscreenEntry !== null || (cancelledEntryRequest !== 0 && !active) || browserMode || (!active && !supported);
+    fullscreenHelp.textContent = cancelledEntryRequest && !active && !browserMode ? 'Fullscreen is finishing an earlier request' : fullscreenError || (browserMode
       ? `Browser fullscreen is controlled by ${browserExitHelp}.`
       : !supported && !active ? 'Fullscreen is unavailable here. Try your browser’s fullscreen option on desktop.'
     : `During a match, enter fullscreen and capture in one press; a refused capture can be retried on the game. ${f11Available ? 'F11 is a separate browser shortcut.' : 'Browser fullscreen uses browser controls.'}`);
@@ -315,7 +313,7 @@ export const settings = (function (root: ArenaWindow | null) {
       quickButton.textContent = active ? '⛶ Exit fullscreen' : browserMode ? `Use ${browserExitHelp} to exit`
         : playing ? '⛶ Fullscreen and capture' : '⛶ Fullscreen';
       quickButton.disabled = fullscreenButton.disabled;
-      quickButton.setAttribute('aria-pressed', String(active || browserMode));
+      quickButton.title = cancelledEntryRequest && !active && !browserMode ? 'Fullscreen is finishing an earlier request' : quickButton.textContent;
     }
     refreshPointerPrompt();
   }
@@ -390,9 +388,10 @@ export const settings = (function (root: ArenaWindow | null) {
           fullscreenEntry.fullscreenDone = true; finishFullscreenEntry();
         }
         if (cancelledEntryRequest === request && document.fullscreenElement) {
+          cancelledGrantSeen = true;
           void document.exitFullscreen().catch(() => {});
         } else if (cancelledEntryRequest === request) {
-          cancelledEntryRequest = 0;
+          cancelledEntryRequest = 0; cancelledGrantSeen = false;
         }
         refreshFullscreen();
       }).catch(() => {
@@ -412,9 +411,10 @@ export const settings = (function (root: ArenaWindow | null) {
       fullscreenEntry.fullscreenDone = true; finishFullscreenEntry();
     }
     if (cancelledEntryRequest && document.fullscreenElement) {
+      cancelledGrantSeen = true;
       void document.exitFullscreen().catch(() => {});
-    } else if (cancelledEntryRequest && !document.fullscreenElement) {
-      cancelledEntryRequest = 0;
+    } else if (cancelledEntryRequest && cancelledGrantSeen) {
+      cancelledEntryRequest = 0; cancelledGrantSeen = false;
     }
     if (!cancelledEntryRequest) fullscreenError = '';
     refreshFullscreen();
