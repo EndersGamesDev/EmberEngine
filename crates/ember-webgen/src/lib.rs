@@ -155,6 +155,10 @@ const V24_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v24/network-smok
 const V24_NETWORK_TEST_TEMPLATE: &str =
     include_str!("../../../tools/v24/network-tools.test.mts.j2");
 const V25_NETWORK_TEMPLATE: &str = include_str!("../../../tools/v25/network-harbor.cts.j2");
+const V25_HARBOR_TEMPLATE: &str = include_str!("../../../tools/v25/browser-harbor.cts.j2");
+const V25_HARBOR_BROWSER_TEMPLATE: &str =
+    include_str!("../../../tools/v25/browser-harbor.browser.ts.j2");
+const V25_HARBOR_TEST_TEMPLATE: &str = include_str!("../../../tools/v25/browser-harbor.test.mts.j2");
 const V22_ENVIRONMENT_TEMPLATE: &str =
     include_str!("../../../tools/v22/browser-environment-smoke.cts.j2");
 const V22_ENVIRONMENT_BROWSER_TEMPLATE: &str =
@@ -187,7 +191,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 103] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 106] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -1323,6 +1327,31 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 103] = [
         source_path: "tools/trailer/probe-look.test.mts.j2",
         output_path: "node-ts/tools/trailer/probe-look.test.mts",
         source: TRAILER_PROBE_TEST_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor",
+        source_path: "tools/v25/browser-harbor.cts.j2",
+        output_path: "node-ts/tools/v25/browser-harbor.cts",
+        source: V25_HARBOR_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor-browser",
+        source_path: "tools/v25/browser-harbor.browser.ts.j2",
+        output_path: "ts/tools/v25/browser-harbor.browser.ts",
+        source: V25_HARBOR_BROWSER_TEMPLATE,
+        imports: &[BoundaryImport {
+            module: "arena",
+            specifier: "../../arena.js",
+            names: &["OnlineConfigInput"],
+        }],
+    },
+    BehaviourTemplate {
+        name: "v25-browser-harbor-test",
+        source_path: "tools/v25/browser-harbor.test.mts.j2",
+        output_path: "node-ts/tools/v25/browser-harbor.test.mts",
+        source: V25_HARBOR_TEST_TEMPLATE,
         imports: &[],
     },
 ];

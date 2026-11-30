@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+test('harbor callbacks survive page serialization, including setup', async () => {
+  const source = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../../js/tools/v25/browser-harbor.browser.js')).href;
+  const callbacks: unknown = await import(source);
+  if (!callbacks || typeof callbacks !== 'object') throw new Error('Missing emitted callbacks');
+  class Element {focus(): void {} requestPointerLock(): Promise<void> {return Promise.resolve();}}
+  class Canvas {getContext(): null {return null;}}
+  class Gl {
+    drawArrays(): void {} drawElements(): void {}
+    drawArraysInstanced(): void {} drawElementsInstanced(): void {}
+  }
+  class Socket {send(): void {} dispatchEvent(): void {}}
+  const window: Record<string, unknown> = {WebSocket: Socket, requestAnimationFrame: () => 1};
+  const page = vm.createContext({window, navigator: {}, performance: {now: () => 0},
+    HTMLElement: Element, Element, HTMLCanvasElement: Canvas, WebGL2RenderingContext: Gl,
+    document: {querySelector: () => ({textContent: 'Sidearm'})}});
+  const serialized: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const [name, callback] of Object.entries(callbacks)) {
+    if (typeof callback === 'function')
+      serialized[name] = vm.runInContext(`(${callback.toString()})`, page) as (...args: unknown[]) => unknown;
+  }
+  assert.ok(Object.keys(serialized).includes('installFixture'));
+  serialized['installFixture']!({shadowDiagnostic: '', timingEnabled: false});
+  window['__qaDraws'] = 101;
+  assert.equal(serialized['isReady']!(), true);
+  assert.equal(serialized['draws']!(), 101);
+  serialized['freeze']!();
+  assert.equal(typeof window['__qaClock'], 'object');
+});

@@ -20,13 +20,13 @@ In the FFA lobby, the first player follows the authored northern spawn-pocket ex
 
 ## Real WASM rendering fixture
 
-Build Arena WASM and run `wasm-bindgen` separately. `browser-harbor.cjs` serves existing files from `web` on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
+Build Arena WASM and run `wasm-bindgen` separately. Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` to render and compile the checked template before invoking the emitted `target/web-generated/node-js/tools/v25/browser-harbor.cjs`. It serves existing files from `web` on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
 $env:EMBER_QA_PLAYWRIGHT = 'C:/path/to/node_modules/playwright'
 $env:EMBER_QA_OUTPUT = 'C:/path/to/checkout/target/harbor-after'
-node tools/v25/browser-harbor.cjs
+node target/web-generated/node-js/tools/v25/browser-harbor.cjs
 ```
 
 The default 15 captures cover two overviews, central stacks, the warehouse, quay/ship, cranes, cargo viewed from the quay, and all eight spawn positions. All images are 1600×900; a contact sheet is saved alongside them. `EMBER_QA_VIEWS='overview,quay-ship,west-warehouse'` selects a quick subset. `EMBER_QA_WEB_ROOT` selects another built checkout and `EMBER_QA_BROWSER` selects a Chromium executable; installed Microsoft Edge is the default. `EMBER_QA_MAX_DRAWS` changes the broad safety bound of 2,000 WebGL draw calls in a checkpoint frame. This bound catches runaway rendering; it is not a performance target.

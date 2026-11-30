@@ -1,0 +1,201 @@
+// Historical Arena protocol 21 fixture fields, consumed by the v25 browser client.
+interface HarborPlayer {id: number; x: number; y: number; z: number; ack: number; [key: string]: unknown}
+interface HarborState {t: 'state'; tick: number; players: HarborPlayer[]; [key: string]: unknown}
+interface HarborInput {t: 'input'; seq?: number; ax: number; az: number; pitch: number; [key: string]: unknown}
+interface TimingSample {milliseconds: number; drawsPerFrame: number}
+interface TimingResult {warmupFrames: number; samples: TimingSample[]; virtualClockEnd: number}
+interface Clock {freeze(): void; advance(frames: number): Promise<void>;
+  read(): {paused: boolean; now: number; budget?: number; remainingFrames?: number}}
+interface Timing {warmup(): void; sample(expectedWarmups: number): void; stop(expectedSamples: number): TimingResult}
+interface ShaderRecord {type: unknown; source: string; patched: boolean; originalShadowFunction?: string}
+type HarborWindow = Window & {__qaSocket?: WebSocket; __qaInput?: HarborInput; __qaPacket?: HarborState;
+  __qaClock?: Clock; __qaDraws?: number; __qaShaders?: ShaderRecord[]; __qaGl?: WebGL2RenderingContext;
+  __qaGpu?: {version: unknown; renderer: unknown}; __qaTiming?: Timing};
+export function installFixture({ shadowDiagnostic, timingEnabled }: {shadowDiagnostic: string; timingEnabled: boolean}): void {
+  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true });
+  Reflect.set(HTMLElement.prototype, 'focus', function() {});
+  Reflect.set(Element.prototype, 'requestPointerLock', function() { return Promise.resolve(); });
+  Reflect.set(Element.prototype, 'setPointerCapture', function() {});
+  Reflect.set(Element.prototype, 'releasePointerCapture', function() {});
+  const NativeWebSocket = window.WebSocket;
+  Reflect.set(window, 'WebSocket', class extends NativeWebSocket {
+    constructor(address: string | URL, protocols?: string | string[]) {
+      super(address, ...(protocols === undefined ? [] : [protocols])); (window as HarborWindow).__qaSocket = this;
+    }
+    override send(data: string): void {
+      const value: unknown = JSON.parse(data);
+      if (value && typeof value === 'object' && 't' in value && value.t === 'input')
+        (window as HarborWindow).__qaInput = value as HarborInput;
+      return super.send(data);
+    }
+  });
+  const rawNow = performance.now.bind(performance), rawRaf = window.requestAnimationFrame.bind(window);
+  let paused = false, now = 0, budget = 0, queued = false, next = 1;
+  let finish: (() => void) | undefined;
+  let timingPhase = 'off', timingWarmupFrames = 0, timingSamples: TimingSample[] = [];
+  const pending = new Map<number, FrameRequestCallback>();
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => paused ? now : rawNow() });
+  const schedule = () => {
+    if (queued || !pending.size || (paused && budget === 0)) return;
+    queued = true;
+    rawRaf((timestamp: number) => {
+      queued = false;
+      if (paused && !budget) return;
+      if (paused) {
+        now += 1000 / 60; budget--;
+        const packet = (window as HarborWindow).__qaPacket;
+        if (packet) {
+          packet.tick++; packet.players[0]!.ack = (window as HarborWindow).__qaInput?.seq || 0;
+          (window as HarborWindow).__qaSocket!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(packet) }));
+        }
+      }
+      const callbacks = [...pending.values()]; pending.clear();
+      const timed = timingEnabled && timingPhase !== 'off';
+      const drawsBefore = timed ? (window as HarborWindow).__qaDraws! : 0;
+      const startedAt = timed ? rawNow() : 0;
+      for (const callback of callbacks) callback(paused ? now : timestamp);
+      if (timed) {
+        // Submission alone is asynchronous. Wait for this context's actual
+        // GPU work before stopping the real (never virtual) wall clock.
+        (window as HarborWindow).__qaGl!.finish();
+        const milliseconds = rawNow() - startedAt;
+        const glError = (window as HarborWindow).__qaGl!.getError();
+        if (glError !== 0) throw new Error(`WebGL error during timing: ${glError}`);
+        const drawsPerFrame = (window as HarborWindow).__qaDraws! - drawsBefore;
+        if (drawsPerFrame < 1) throw new Error('Timing callback batch did not render');
+        if (timingPhase === 'sample') timingSamples.push({ milliseconds, drawsPerFrame });
+        else timingWarmupFrames++;
+      }
+      if (paused && budget === 0 && finish) { const resolve = finish; finish = undefined; resolve(); }
+      schedule();
+    });
+  };
+  Reflect.set(window, 'requestAnimationFrame', (callback: FrameRequestCallback) => { const id = next++; pending.set(id, callback); schedule(); return id; });
+  Reflect.set(window, 'cancelAnimationFrame', (id: number) => pending.delete(id));
+  (window as HarborWindow).__qaClock = {
+    freeze() { now = rawNow(); paused = true; },
+    advance(frames: number) {
+      if (!paused || finish || !Number.isInteger(frames) || frames < 1) throw new Error('Invalid frame advance');
+      return new Promise<void>(resolve => { budget = frames; finish = resolve; schedule(); });
+    },
+    read: () => ({ paused, now, budget }),
+  };
+  if (timingEnabled) {
+    const requireIdle = () => {
+      if (!paused || budget !== 0 || finish || !(window as HarborWindow).__qaGl) throw new Error('Timing requires an idle controlled WebGL2 frame');
+    };
+    (window as HarborWindow).__qaTiming = {
+      warmup() {
+        requireIdle();
+        if (timingPhase !== 'off') throw new Error('Timing already active');
+        (window as HarborWindow).__qaGl!.finish();
+        timingWarmupFrames = 0; timingSamples = []; timingPhase = 'warmup';
+      },
+      sample(expectedWarmups: number) {
+        requireIdle();
+        if (timingPhase !== 'warmup' || timingWarmupFrames !== expectedWarmups) throw new Error('Timing warmup count mismatch');
+        timingPhase = 'sample';
+      },
+      stop(expectedSamples: number) {
+        requireIdle();
+        if (timingPhase !== 'sample' || timingSamples.length !== expectedSamples) throw new Error('Timing sample count mismatch');
+        timingPhase = 'off';
+        return { warmupFrames: timingWarmupFrames, samples: timingSamples, virtualClockEnd: now };
+      },
+    };
+  }
+  (window as HarborWindow).__qaDraws = 0;
+  (window as HarborWindow).__qaShaders = [];
+  if (shadowDiagnostic) {
+    const shaderSource = WebGL2RenderingContext.prototype.shaderSource;
+    Reflect.set(WebGL2RenderingContext.prototype, 'shaderSource', function(this: WebGL2RenderingContext, shader: WebGLShader, source: string) {
+      const record = { type: this.getShaderParameter(shader, this.SHADER_TYPE), source, patched: false };
+      if (shadowDiagnostic === 'unshadowed') {
+        const match = /float\s+(shadow_visibility\w*)\s*\(/.exec(source);
+        if (match) {
+          const start = source.indexOf('{', match.index);
+          let depth = 1, end = start + 1;
+          while (end < source.length && depth) {
+            if (source[end] === '{') depth++;
+            if (source[end] === '}') depth--;
+            end++;
+          }
+          if (start < 0 || depth !== 0) throw new Error('Could not isolate shadow function');
+          (record as ShaderRecord).originalShadowFunction = source.slice(match.index, end);
+          source = source.slice(0, start + 1) + '\nreturn 1.0;\n' + source.slice(end - 1);
+          record.patched = true;
+        }
+      }
+      (window as HarborWindow).__qaShaders!.push(record);
+      return shaderSource.call(this, shader, source);
+    });
+  }
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  Reflect.set(HTMLCanvasElement.prototype, 'getContext', function(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+    const gl: unknown = Reflect.apply(getContext, this, [type, ...args]);
+    if (type === 'webgl2' && gl instanceof WebGL2RenderingContext) {
+      (window as HarborWindow).__qaGl = gl;
+      const extension = gl.getExtension('WEBGL_debug_renderer_info');
+      const debugKey: unknown = extension && Reflect.get(extension, 'UNMASKED_RENDERER_WEBGL');
+      (window as HarborWindow).__qaGpu = { version: gl.getParameter(gl.VERSION), renderer: gl.getParameter(typeof debugKey === 'number' ? debugKey : gl.RENDERER) };
+    }
+    return gl;
+  });
+  for (const method of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    const original: unknown = Reflect.get(WebGL2RenderingContext.prototype, method);
+    if (typeof original !== 'function') throw new Error(`Missing WebGL method ${method}`);
+    Reflect.set(WebGL2RenderingContext.prototype, method, function(this: WebGL2RenderingContext, ...args: unknown[]) {
+      (window as HarborWindow).__qaDraws!++; return Reflect.apply(original, this, args);
+    });
+  }
+}
+
+type ArenaWasm = Pick<typeof import('../../wasm/arena/arena.js'), 'start_online'>;
+export async function startArena(origin: string): Promise<void> {
+  const specifier: string = '/pkg/arena.js';
+  const module: unknown = await import(specifier);
+  if (!module || typeof module !== 'object' || typeof Reflect.get(module, 'default') !== 'function'
+      || typeof Reflect.get(module, 'start_online') !== 'function') throw new Error('Arena WASM exports are missing');
+  const initialize = Reflect.get(module, 'default') as () => Promise<unknown>;
+  await initialize();
+  const config: OnlineConfigInput = {url: origin.replace('http:', 'ws:') + '/harbor-fixture',
+    action: 'create', lobby: 'harbor-fixture', handle: 'harbor-camera', map: 'harbor', mode: 'ffa'};
+  (module as ArenaWasm).start_online(JSON.stringify(config));
+}
+export function isReady(): boolean {
+  return (window as HarborWindow).__qaDraws! > 100 && /Sidearm/.test(document.querySelector('#status')!.textContent ?? '');
+}
+export function freeze(): void {(window as HarborWindow).__qaClock!.freeze();}
+export function setPacket(packet: HarborState): void {(window as HarborWindow).__qaPacket = packet;}
+export function draws(): number {return (window as HarborWindow).__qaDraws!;}
+export function input(): HarborInput | undefined {return (window as HarborWindow).__qaInput;}
+export function cameraMotion({deltaYaw, deltaPitch}: {deltaYaw: number; deltaPitch: number}): void {
+  const canvas = document.querySelector('canvas')!;
+  canvas.dispatchEvent(new FocusEvent('focus'));
+  const motion = new PointerEvent('pointermove', {bubbles: true, pointerId: 1,
+    pointerType: 'mouse', isPrimary: true, button: -1, buttons: 0,
+    movementX: Math.round(deltaYaw / 0.0026), movementY: Math.round(-deltaPitch / 0.0026)});
+  Object.defineProperty(motion, 'getCoalescedEvents', {value: () => [motion]});
+  window.dispatchEvent(motion);
+}
+export async function advance(frames: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([(window as HarborWindow).__qaClock!.advance(frames), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Controlled frames stalled')), 20000);
+    })]);
+  } finally {if (timer) clearTimeout(timer);}
+}
+export function timingWarmup(): void {(window as HarborWindow).__qaTiming!.warmup();}
+export function timingSample(expected: number): void {(window as HarborWindow).__qaTiming!.sample(expected);}
+export function timingStop(expected: number): TimingResult {return (window as HarborWindow).__qaTiming!.stop(expected);}
+export function detail(): {status: string | null; draws: number; gpu: {version: unknown; renderer: unknown} | undefined;
+  glError: number; viewport: number[]; clock: {paused: boolean; now: number; budget: number}; packet: HarborState | undefined} {
+  const time = (window as HarborWindow).__qaClock!.read();
+  return {status: document.querySelector('#status')!.textContent, draws: (window as HarborWindow).__qaDraws!,
+    gpu: (window as HarborWindow).__qaGpu, glError: (window as HarborWindow).__qaGl!.getError(),
+    viewport: [...(window as HarborWindow).__qaGl!.getParameter((window as HarborWindow).__qaGl!.VIEWPORT)] as number[],
+    clock: {paused: time.paused, now: time.now, budget: time.budget!}, packet: (window as HarborWindow).__qaPacket};
+}
+export function shaders(): ShaderRecord[] {return (window as HarborWindow).__qaShaders!;}
