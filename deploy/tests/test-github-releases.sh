@@ -145,6 +145,10 @@ write_fixture_changelog() {
         printf '### v1 — 2026-09-08\n\n'
         printf 'no proto · stamp — · source `%s` · tag `fixture-1.0.0`\n\n' "$commit"
         printf 'Fixture release prose, retained verbatim.\n'
+        printf '\n## Ember\n\n### 1.0.0 — 2026-09-11\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `ember-1.0.0` (pending)\n\n' "$commit"
+        printf '**Shared engine.** One site archive carries the release.\n\n'
+        printf '**Fixture Game.** Its own version remains independent.\n'
     } > "$path"
 }
 
@@ -263,6 +267,10 @@ self_test() {
     derive_release ember-1.0.0 "$notes"
     [ "$RELEASE_TITLE" = "Ember 1.0.0" ] && ok "Ember title derives without a launcher row" || bad "Ember title is '$RELEASE_TITLE'"
     [ "$RELEASE_PATH" = "./" ] && ok "Ember release points at the hub" || bad "Ember path is '$RELEASE_PATH'"
+    grep -Fqx '**Shared engine.** One site archive carries the release.' "$notes" && ok "Ember entry carries shared notes" || bad "Ember shared notes are absent"
+    grep -Fqx '**Fixture Game.** Its own version remains independent.' "$notes" && ok "Ember entry carries game notes" || bad "Ember game notes are absent"
+    if grep -Fq 'Fixture release prose, retained verbatim.' "$notes"; then bad "Ember notes selected another entry"; else ok "Ember notes select only their entry"; fi
+    assert_pending_notes ember-1.0.0 "$notes" && ok "Ember pending provenance is normalized" || bad "Ember pending provenance is not normalized"
 
     notes="$fixture/notes/heap-0.1.0.md"
     derive_release heap-0.1.0 "$notes"

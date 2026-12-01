@@ -1,6 +1,6 @@
 # Changelog
 
-Every version the launcher (`web/games.json`) lists, in one place: what a player or a host operator would notice, and what changed the protocol. One section per game in launcher order, newest release first within each game.
+Every version the launcher (`web/games.json`) lists, and every Ember whole-site release, in one place: what a player or a host operator would notice, and what changed the protocol. Game sections follow launcher order; the Ember section follows them, with newest releases first within each section.
 
 **A release's source commit is the commit its build stamp names**, and each entry names the publication that establishes it, so the claim can be checked rather than taken. `deploy/deploy-pages.sh` runs `deploy/stamp-version.sh` before publishing, writing `web/version.json` — `rCOMMIT-COUNT`, the deploy's short sha and that commit's subject — and those bytes travel to the published branch with the build. A stamp reading `+dirty` means the published bytes correspond to no commit at all, and the entry says so.
 
@@ -14,7 +14,7 @@ The full evidence for every row, including the freeze commits and every publicat
 
 ## Pending
 
-This is the repository's only ledger for finished work that has not yet been assigned to a launcher release; living plans keep their open work and replace completed-work narrative with a pointer here. Entries are grouped by game or area, newest first within each subsection, and every paragraph names the merge or source commit that establishes the change.
+This is the repository's only ledger for finished work that has not yet been assigned to a launcher or Ember release; living plans keep their open work and replace completed-work narrative with a pointer here. An Ember entry takes the Pending paragraphs it releases. Entries are grouped by game or area, newest first within each subsection, and every paragraph names the merge or source commit that establishes the change.
 
 ### End Game
 
