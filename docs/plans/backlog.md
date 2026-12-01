@@ -446,6 +446,9 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## end-game
 
+- Restore the original label of a reused progress bar from the helper's timer path when the page itself hides that bar during a pending transfer; keep the page's visibility choice and leave byte delivery running (`web/wasm-progress.ts.j2`, `viewFor`).
+- Exercise the archived initializer glue for every cared slot in `deploy/cared-pages.txt`, beyond the existing End Game fixture, including path, default and automatic initialization and unchanged error propagation.
+- The corrected retained-page helper lacks browser evidence across all cared layouts; needs: a staged browser check of warm cache, WebKit, blocked helper, failed download, speech and 200% zoom, verifying visible placement without moving controls and one announcement source. The narrower End Game checks below retain their specific questions and prior evidence.
 - The counted download adapter on retained End Game v4, v10 and v11 passed a staged browser check for counted bytes, one request, streaming compilation, startup and cut-download retry; compare Chrome's second-visit time to first usable frame against the archived page to settle whether a script-built Response loses compiled-wasm cache reuse.
 - Run retained End Game v4, v10 and v11 on WebKit with streaming compilation and MIME fallback; a browser rejection of the built Response outside the MIME fallback path would reach the page's retry unchanged.
 - Block the root `wasm-progress.js` helper on a staged retained End Game page and decide whether the dead Begin button requires a separately declared fallback form; placement proof alone does not settle this startup dependency.
