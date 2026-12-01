@@ -8,7 +8,7 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## release-governance
 
-- Implement the refusal-only retirement guard in `docs/plans/download-progress.md`, “Retention of a retired live version”; add verified previous-release copying and its preservation proof before permitting a planned retirement, keeping seed authority for earlier historical slots.
+- Add verified previous-release copying and its preservation proof before permitting a planned retirement, keeping seed authority for earlier historical slots (`docs/plans/download-progress.md`, “Retention of a retired live version”).
 - The release procedure checks the branch, archive and stamp but has no served user-path verification after publication; needs: define a public-site or browser walkthrough and record its outcome for a release.
 - As read on 2026-11-29, fork pull-request workflows require approval for first-time contributors only, the default workflow token is read-only, and workflows cannot approve pull requests; needs: decide whether first-time-only approval should be stricter and record where this external setting is governed.
 - The tracked ruleset payloads other than `deploy/rulesets/develop.json` have not been compared parameter by parameter with their live counterparts; needs: read each live ruleset through repository administration, compare every parameter with its tracked body, and update any incomplete payload before a replacement call.

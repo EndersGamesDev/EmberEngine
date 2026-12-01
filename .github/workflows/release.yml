@@ -33,6 +33,7 @@ jobs:
       series: ${{ steps.tag.outputs.series }}
       version: ${{ steps.tag.outputs.version }}
       sha: ${{ steps.provenance.outputs.sha }}
+      main_sha: ${{ steps.provenance.outputs.main_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,7 +101,7 @@ jobs:
           fi
           gpg --batch --import "${keys[@]}"
           git verify-tag "$TAG"
-      - name: verify develop provenance and fast-forward room
+      - name: verify develop provenance and retained live paths
         id: provenance
         env:
           TAG: ${{ steps.tag.outputs.tag }}
@@ -112,22 +113,15 @@ jobs:
             echo "release: $TARGET_SHA is not an ancestor of origin/develop" >&2
             exit 1
           fi
-          if main_ref="$(git ls-remote --exit-code --heads origin refs/heads/main)"; then
-            [ -n "$main_ref" ] || { echo "release: origin/main lookup returned no ref" >&2; exit 1; }
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            if ! git merge-base --is-ancestor refs/remotes/origin/main "$TARGET_SHA"; then
-              echo "release: origin/main cannot fast-forward to $TARGET_SHA" >&2
-              exit 1
-            fi
-          else
-            status=$?
-            if [ "$status" -ne 2 ]; then
-              echo "release: origin/main lookup failed with status $status" >&2
-              exit "$status"
-            fi
-            echo "release: origin/main does not exist yet; the first promotion may create it"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main || { echo "release: origin/main is absent or its fetch failed" >&2; exit 1; }
+          MAIN_SHA="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+          if ! git merge-base --is-ancestor "$MAIN_SHA" "$TARGET_SHA"; then
+            echo "release: origin/main cannot fast-forward to $TARGET_SHA" >&2
+            exit 1
           fi
+          python3 deploy/check-retirement.py "$MAIN_SHA" "$TARGET_SHA"
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
       - name: require a successful ci workflow run at the tag commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -369,11 +363,20 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ needs.validate.outputs.tag }}
+          VALIDATED_MAIN: ${{ needs.validate.outputs.main_sha }}
         run: |
           set -euo pipefail
           git remote add release-main "git@github.com:$REPOSITORY.git"
-          GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/release-ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/release-ssh/known_hosts" \
-            git push release-main "$TAG^{commit}:refs/heads/main"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/release-ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/release-ssh/known_hosts"
+          if ! main_ref="$(git ls-remote --exit-code release-main refs/heads/main | awk '$2 == "refs/heads/main"')"; then
+            echo "release: main lookup failed; re-run all jobs to refresh validation" >&2
+            exit 1
+          fi
+          if [ "$main_ref" != "$VALIDATED_MAIN"$'\trefs/heads/main' ]; then
+            echo "release: main moved after validation; re-run all jobs to refresh validation" >&2
+            exit 1
+          fi
+          git push release-main "$TAG^{commit}:refs/heads/main"
 
   discard-failed-draft:
     name: discard draft after failed promotion

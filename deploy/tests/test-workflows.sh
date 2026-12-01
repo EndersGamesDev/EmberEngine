@@ -1294,4 +1294,218 @@ else
     bad "branching.md does not state the host gate between extraction and deployment"
 fi
 
+echo "== retired live paths =="
+if python3 - "$TEST_WORK" "$ROOT" <<'PY'
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import textwrap
+
+work = pathlib.Path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+workflow = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+procedure = (root / "docs/branching.md").read_text(encoding="utf-8")
+script = root / "deploy/check-retirement.py"
+
+
+def section(source, first, last):
+    return source.split(first, 1)[1].split(last, 1)[0]
+
+
+def step(job, name):
+    return job.split("      - name: " + name, 1)[1].split("\n      - ", 1)[0]
+
+
+def run(step_text):
+    return textwrap.dedent(step_text.split("        run: |\n", 1)[1])
+
+
+def ordered(source, *parts):
+    positions = [source.find(part) for part in parts]
+    return all(position >= 0 for position in positions) and positions == sorted(positions)
+
+
+def blocking(source, marker):
+    if marker not in source:
+        return False
+    block = source.split(marker, 1)[1].split("\nfi", 1)[0]
+    return "exit 1" in block
+
+
+def contract(source):
+    validate = section(source, "\n  validate:\n", "\n  build:\n")
+    promote = section(source, "\n  promote:\n", "\n  discard-failed-draft:\n")
+    provenance = run(step(validate, "verify develop provenance and retained live paths"))
+    pushing = step(promote, "push the peeled tag commit to main")
+    promotion = run(pushing)
+    fetch = 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main'
+    lookup = 'git ls-remote --exit-code release-main refs/heads/main | awk \'$2 == "refs/heads/main"\''
+    compare = 'if [ "$main_ref" != "$VALIDATED_MAIN"$\'\\trefs/heads/main\' ]; then'
+    return (
+        'main_sha: ${{ steps.provenance.outputs.main_sha }}' in validate
+        and 'VALIDATED_MAIN: ${{ needs.validate.outputs.main_sha }}' in pushing
+        and ordered(provenance, 'TARGET_SHA="$(git rev-parse "$TAG^{commit}")"',
+                    fetch, 'MAIN_SHA="$(git rev-parse --verify',
+                    'git merge-base --is-ancestor "$MAIN_SHA" "$TARGET_SHA"',
+                    'python3 deploy/check-retirement.py "$MAIN_SHA" "$TARGET_SHA"',
+                    'echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"')
+        and fetch + ' || { echo "release: origin/main is absent or its fetch failed" >&2; exit 1; }' in provenance
+        and ordered(promote, "configure the release deploy key", "push the peeled tag commit to main")
+        and ordered(promotion, 'export GIT_SSH_COMMAND=', lookup, compare,
+                    'git push release-main "$TAG^{commit}:refs/heads/main"')
+        and blocking(promotion, 'if ! main_ref="$(git ls-remote')
+        and blocking(promotion, compare)
+        and "re-run all jobs" in promotion
+    )
+
+
+if not contract(workflow):
+    raise SystemExit("retirement workflow contract failed")
+for label, old, new in (
+    ("missing guard", 'python3 deploy/check-retirement.py "$MAIN_SHA" "$TARGET_SHA"', "true"),
+    ("missing captured output", 'echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"', "true"),
+    ("missing promotion input", 'VALIDATED_MAIN: ${{ needs.validate.outputs.main_sha }}', "VALIDATED_MAIN: wrong"),
+    ("missing exact-ref filter", " | awk '$2 == \"refs/heads/main\"'", ""),
+    ("missing comparison", 'if [ "$main_ref" != "$VALIDATED_MAIN"', 'if [ "$main_ref" != "$TAG"'),
+):
+    if workflow.count(old) != 1 or contract(workflow.replace(old, new, 1)):
+        raise SystemExit(f"retirement workflow accepted {label}")
+for label, marker in (
+    ("absent main", "origin/main is absent or its fetch failed"),
+    ("failed promotion lookup", "main lookup failed; re-run all jobs"),
+    ("moved main", "main moved after validation; re-run all jobs"),
+):
+    start = workflow.index(marker)
+    exit_at = workflow.index("exit 1", start)
+    if contract(workflow[:exit_at] + "true" + workflow[exit_at + len("exit 1"):]):
+        raise SystemExit(f"retirement workflow accepted a soft {label} refusal")
+print("fixture: workflow removals refuse")
+
+cut = section(procedure, "### Cutting a release", "\n## ")
+commands = [
+    'SHA="$(gh pr view NUMBER --json mergeCommit --jq .mergeCommit.oid)" &&',
+    'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main &&',
+    'MAIN_SHA="$(git rev-parse --verify \'refs/remotes/origin/main^{commit}\')" &&',
+    'python3 deploy/check-retirement.py "$MAIN_SHA" "$SHA"',
+    "git tag -s",
+]
+if not ordered(cut, *commands) or ordered(cut.replace(commands[3], "", 1), *commands):
+    raise SystemExit("pre-tag retirement check is missing or out of order")
+print("fixture: pre-tag removal refuses")
+
+env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+repo = work / "catalog-repo"
+bare = work / "remote.git"
+repo.mkdir()
+
+
+def git(*args, cwd=repo):
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+git("init", "-q")
+git("init", "-q", "--bare", str(bare))
+git("config", "--local", "user.name", "Workflow Fixture")
+git("config", "--local", "user.email", "workflow-fixture@example.invalid")
+git("remote", "add", "release-main", str(bare))
+catalog = repo / "web/games.json"
+catalog.parent.mkdir()
+
+
+def commit(value):
+    if value is None:
+        catalog.unlink(missing_ok=True)
+    elif isinstance(value, bytes):
+        catalog.write_bytes(value)
+    else:
+        catalog.write_text(json.dumps(value), encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "fixture", "--allow-empty")
+    return git("rev-parse", "HEAD")
+
+
+def book(arena=True, lab=True):
+    games = []
+    if arena:
+        games.append({"versions": [{"path": "games/arena/v31/", "live": arena is True}]})
+    if lab:
+        games.append({"versions": [{"path": "labs/julibrot/", "live": True}]})
+    return {"games": games}
+
+
+def check(base, candidate):
+    return subprocess.run([sys.executable, str(script), base, candidate], cwd=repo,
+                          env=env, capture_output=True, text=True)
+
+
+base = commit(book())
+expanded = commit({"games": book()["games"] + [{"versions": [{"path": "games/new/v1/", "live": True}]}]})
+good = check(base, expanded)
+if good.returncode or good.stdout != f"retirement: {base} {expanded} 2 live paths\n":
+    raise SystemExit("expanded live set refused")
+for label, value, reason in (
+    ("non-live", book(arena="non-live"), "games/arena/v31/"),
+    ("removed row", {"games": [{"versions": []}, book()["games"][1]]}, "games/arena/v31/"),
+    ("removed game", book(arena=False), "games/arena/v31/"),
+    ("renamed path", {"games": [
+        {"versions": [{"path": "games/arena/renamed/", "live": True}]},
+        book()["games"][1],
+    ]}, "games/arena/v31/"),
+    ("lab retirement", book(lab=False), "labs/julibrot/"),
+    ("malformed", b"{", "malformed web/games.json"),
+    ("wrong shape", {"games": {}}, "wrongly shaped web/games.json"),
+    ("missing catalog", None, "cannot read web/games.json"),
+):
+    result = check(base, commit(value))
+    if result.returncode == 0 or reason not in result.stderr:
+        raise SystemExit(f"{label} accepted: {result}")
+for bad in (base[:12], base.upper(), "0" * 40):
+    if check(bad, expanded).returncode == 0:
+        raise SystemExit("bad commit id accepted")
+print("fixture: catalog and argument refusals pass")
+none_live = commit({"games": []})
+missing = check(base, none_live)
+if f"base {base} has retired live paths: games/arena/v31/, labs/julibrot/" not in missing.stderr:
+    raise SystemExit("retired paths are not sorted or base is unnamed")
+print("fixture: retirement names base and sorted missing paths")
+
+retired = commit(book(arena=False))
+git("replace", retired, base)
+if check(base, retired).returncode == 0:
+    raise SystemExit("replacement ref hid a retirement")
+git("replace", "-d", retired)
+print("fixture: replacement ref cannot hide retirement")
+
+git("push", "-q", "release-main", f"{base}:refs/heads/main")
+git("push", "-q", "release-main", f"{expanded}:refs/heads/feature/refs/heads/main")
+promotion = run(step(section(workflow, "\n  promote:\n", "\n  discard-failed-draft:\n"),
+                     "push the peeled tag commit to main"))
+comparison = promotion[promotion.index('if ! main_ref='):promotion.index('git push release-main')]
+
+
+def compare(expected):
+    return subprocess.run(["bash", "-c", "set -euo pipefail\n" + comparison], cwd=repo,
+                          env=dict(env, VALIDATED_MAIN=expected), capture_output=True, text=True)
+
+
+if compare(base).returncode:
+    raise SystemExit("equal main refused with a similarly named branch present")
+git("push", "-q", "release-main", f"{expanded}:refs/heads/main")
+moved = compare(base)
+if moved.returncode == 0 or "re-run all jobs" not in moved.stderr:
+    raise SystemExit("moved main accepted")
+git("--git-dir=" + str(bare), "update-ref", "-d", "refs/heads/main")
+if compare(base).returncode == 0:
+    raise SystemExit("absent main accepted")
+print("fixture: executed promotion comparison accepts equal and refuses moved or absent main")
+PY
+then
+    ok "retirement script, workflow, procedure and promotion fixtures"
+else
+    bad "retirement guard fixtures failed"
+fi
+
 summary workflows

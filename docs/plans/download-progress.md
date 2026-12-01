@@ -251,15 +251,7 @@ The refusal needs only the main source catalog. No preparatory artifact is neede
 
 ### First implementation and focused checks
 
-Put the comparison in `deploy/check-retirement.py`, called as `python3 deploy/check-retirement.py BASE_COMMIT CANDIDATE_COMMIT` with two explicit full commit IDs. It reads each commit's `web/games.json` with `git show` and requires the old live-path set to be a subset of the new one. Two commit arguments avoid temporary catalog files and dependence on the caller's checkout; the script neither fetches nor selects the base. Missing commits and read/parse/shape failures refuse; report the base commit and sorted missing paths for a retirement. This comparison adds no path schema, ancestor check or game-id-to-directory assumption: the assembler already validates the candidate, and historical Arena rows can use Pong paths. Preserve the literal catalog paths and do not silently default missing catalog structure to an empty collection.
-
-In `release.yml`'s `validate` job, beside the existing main fetch and ancestor check, refuse absent main, capture its fetched full commit ID and call that script with the captured ID and the candidate SHA before build. Add the same call to step 2 of `docs/branching.md`, “Cutting a release”, after fetching main and before creating or pushing the tag, so a known retirement refusal costs no immutable version name. The release run repeats the comparison because main can advance after this preflight.
-
-Expose the captured commit as a validate output. In `promote`, require remote main still to equal it before the existing fast-forward push; the refusal message tells the operator to “re-run all jobs” to refresh validation. A failed build can be rerun using old validate outputs after another release advances main; that intermediate release could add a live path absent from the rerun's candidate, even though its push would fast-forward. Comparing main identities catches that missed transition.
-
-No input or new check is added to local, staging or CI assembly callers, `deploy-pages.sh` or `pages.yml`. A full rerun after promotion compares the candidate with itself, which is safe because that candidate already passed the refusal. Keep existing release serialization and provenance checks.
-
-Extend `deploy/tests/test-workflows.sh` with structure/order assertions and a fixture that runs `deploy/check-retirement.py` directly against catalog commits in a temporary Git repository. Cover unchanged and expanded live sets, a path made non-live, a removed row/game, a renamed path, missing commits and unreadable/malformed catalogs; check absent-main refusal and a moved main at promotion in the workflow fixtures. Include the stale-validate-output rerun case and its “re-run all jobs” diagnostic, and check that the cutting procedure calls the same script before tagging. These checks need no archive, YAML script extraction or Pages Git-shim extension.
+The refusal-only guard and its focused checks are recorded in the [pending integration and release process entry](../../CHANGELOG.md#integration-and-release-process). The copying work below remains planned.
 
 ### Binding conditions for later copying
 
