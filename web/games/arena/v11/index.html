@@ -104,6 +104,7 @@
     <div>
       <label>open games <button id="btn-refresh" class="small">refresh</button></label>
       <div id="lobby-rows"><span id="list-note">loading…</span></div>
+      <div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>
     </div>
   </div>
 
@@ -123,6 +124,7 @@
   </div>
 
   <script type="module">
+    import { emberWasm } from '../../../wasm-progress.js?api=1';
     const $ = (id) => document.getElementById(id);
     const ROOT = new URL('../../../', location);
 
@@ -181,7 +183,7 @@
 
     const V = serverCfg.v || '0';
     const { default: init, start_online, proto_version } = await import(`./pkg/pong.js?v=${V}`);
-    let ready = init({ module_or_path: `./pkg/pong_bg.wasm?v=${V}` })
+    let ready = init({ module_or_path: emberWasm(`./pkg/pong_bg.wasm?v=${V}`, 17650853, 'download-progress') })
       .catch((e) => { fail(e); console.error(e); });
 
     // Handle of the lobby-list poll, cleared the moment we go online.

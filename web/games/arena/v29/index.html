@@ -172,6 +172,7 @@
     <div>
       <label>open games <button id="btn-refresh" class="small">refresh</button></label>
       <div id="lobby-rows"><span id="list-note">loading…</span></div>
+      <div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>
     </div>
     <div id="menu-note"></div>
   </div>
@@ -191,7 +192,7 @@
     </div>
   </div>
 
-  <script src="./settings.js?v=1"></script>
+  <script src="./settings.js?v=6d2606d6ae56"></script>
   <script>
     // Rumble (v18). The engine's web build cannot reach the Gamepad haptics
     // API itself: `GamepadHapticActuator::play_effect` is behind
@@ -229,6 +230,7 @@
   </script>
 
   <script type="module">
+    import { emberWasm } from '../../../wasm-progress.js?api=1';
     import { chooseHost, listLobbies, loadBook, probeHost, rankHosts, renderChip }
       from '../../../hosts.js';
 
@@ -292,7 +294,7 @@
     const { book } = await loadBook(ROOT.href);
     const V = book.v || '0';
     const { default: init, start_online, proto_version } = await import(`./pkg/arena.js?v=${V}`);
-    let ready = init({ module_or_path: `./pkg/arena_bg.wasm?v=${V}` })
+    let ready = init({ module_or_path: emberWasm(`./pkg/arena_bg.wasm?v=${V}`, 43202283, 'download-progress') })
       .catch((e) => { fail(e); console.error(e); });
     // The bundle's exports call into the wasm module, which does not exist
     // until init has resolved: asking for the protocol before that threw

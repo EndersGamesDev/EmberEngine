@@ -1,5 +1,7 @@
 # End Game 9.0.0 — Beyond the Dungeon
 
+The retained game bundle is unchanged. Pages assembly cares for `main.js` only: it imports the shared typed download helper and passes a counted response to the original wasm glue. The archived page remains the baseline for the exact-edits proof.
+
 Escape the basement, take the greatsword, defeat the warden and break the exit chain. The gate opens onto a lower passage and a monumental great hall. Climb the grand stair to the backyard garden, enter the tower and use its landings to reach the castle walls and summit. The castle stays open for exploration and backtracking. Location and discovery cues accompany the route; no new inhabitants are added in this version.
 
 Generated stone supports, a dry fountain and a tower portal come from the SDXL/TRELLIS asset workers. Their measured bounds sit in a shared layout with floors, stair treads, landings and walls; that layout drives both rendering and collision. Source jobs, conversion settings and texture provenance are in `assets/end-game/v9/`.
@@ -12,7 +14,7 @@ Mouse, keyboard and touch holds are tracked independently. Pointer release, canc
 
 The V7 generated, textured jailer and articulated motion remain, including the scarred face, high collar, worn coat and boots. V6's four prerecorded voice reactions and subtitles remain: audible cell footsteps, unlocking the gate, claiming the sword and death. Movement barks have a twelve-second cooldown; crouching is quiet. One voice plays at a time, pause preserves its clip offset, and respawning clears old dialogue. Missing or blocked audio still displays subtitles.
 
-Build with `tools/end-game/build.ps1`, serve `web/`, and open this directory. The scoped publisher writes V9 and preserves the frozen V1–V8 releases. Generated character provenance is under `assets/end-game/v7/`; retained speech assets are under `assets/end-game/v6/`.
+Build with `tools/end-game/build.ps1`, serve `web/`, and open this directory. The V9 publication preserved the V1–V8 releases at the time; their pages are now on ice, while their bundles remain unchanged. Generated character provenance is under `assets/end-game/v7/`; retained speech assets are under `assets/end-game/v6/`.
 
 Passive native guard captures use `END_GAME_SCENE=guard` with `END_GAME_GUARD_PHASE=raise`, `held`, `lower`, `recoil` or `break`. `END_GAME_ACTION_TIME` specifies seconds within that pose; it defaults to 0.06. Set the normal `EMBER_CAPTURE_PATH` and capture dimensions through the native harness. These frozen fixtures do not drive workstation input. Client tests cover device equivalence, guard release after pause, committed-combo preservation and contact feedback. `node --test tools/end-game/guard.test.mjs` executes the actual V9 shell handlers against passive DOM/API doubles for pointer cancellation, independent holds, pause clearing and event polling. These checks do not substitute for browser gameplay, physical device or measured frame-pacing validation.
 

@@ -148,6 +148,7 @@
     <div id="lobby-note" class="note"></div>
   </div>
   <div id="engine-note" class="note" role="status">Loading game...</div>
+  <div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>
 </div>
 
 <div id="draft" class="col">
@@ -208,6 +209,7 @@
 </div>
 
 <script type="module">
+import { emberWasm } from '../../../wasm-progress.js?api=1';
 import { chooseHost, listLobbies, renderChip } from '../../../hosts.js';
 
 const ROOT = new URL('../../../', location);
@@ -232,7 +234,7 @@ let launched = false, mode = 3, shopOpen = false, lastPhase = '', local = false,
 
 try {
   const m = await import('./pkg/league.js');
-  await m.default();
+  await m.default({ module_or_path: emberWasm(new URL('./pkg/league_bg.wasm', import.meta.url), 4978466, 'download-progress') });
   wasm = m;
   PROTO = wasm.proto_version();
   DATA = JSON.parse(wasm.data_json());

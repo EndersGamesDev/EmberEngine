@@ -56,6 +56,7 @@
   </div>
   <div id="ember-root"><span id="loading">loading engine…</span></div>
   <script type="module">
+    import { emberWasm } from '../../../wasm-progress.js?api=1';
     const fail = (msg) => {
       const el = document.getElementById('loading');
       if (el) el.textContent = 'failed to start: ' + (msg || 'see browser console');
@@ -71,7 +72,7 @@
       if (r.ok) v = (await r.json()).v || '0';
     } catch {}
     const { default: init, start_local } = await import(`./pkg/fire.js?v=${v}`);
-    await init({ module_or_path: `./pkg/fire_bg.wasm?v=${v}` });
+    await init({ module_or_path: emberWasm(`./pkg/fire_bg.wasm?v=${v}`, 3681937, 'loading') });
     // The engine removes #loading itself once the GPU is actually up.
     start_local();
   </script>

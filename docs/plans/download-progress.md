@@ -1,6 +1,86 @@
 # Download progress on every game version
 
-Give each old page two checked source edits: import one small typed helper and pass its counted response to the page's existing initializer. Keep the glue responsible for compilation and startup. Begin with End Game v11, v10 and v4; retain the six live pages' existing progress path. This is a design for implementation, not a claim that the site has changed.
+Give each old page checked source edits: import one small typed helper and pass its counted response to the page's existing initializer. Keep the glue responsible for compilation and startup. The visible-menu correction below adds one reserved HTML line on 31 pages whose original wait is hidden; the other 15 keep the two-line form. Retain the six live pages' existing progress path. The original inventory describes the first design; the correction specifies the next implementation.
+
+## Visible progress in retained menus
+
+This section corrects placement for 31 retained pages and supersedes their target IDs and the whole-markup promise in the original inventory below. B/S citations in later sections remain historical evidence. The helper paints inside the supplied ID (`web/wasm-progress.ts.j2`, `viewFor`), so the existence proof alone cannot establish visible progress (`deploy/deploy-pages.sh`, cared-page proof). Arena's `loading` lies in hidden `game`, and League's lies in hidden `stage` (`web/games/arena/v3/index.html`, game and menu markup; `web/games/league/v1/index.html`, stage markup; `web/games/league/v2/index.html` and `v3/index.html`, stage markup). The table checks all 31 source pages, not just representative layouts. The old placement hid the line in a browser; browser verification of this correction remains open.
+
+### One target rule, with space present from the first layout
+
+Keep the helper's existing rule: paint inside the element named by its third argument. On these 31 pages only, change `'loading'` to `'download-progress'`, and insert this exact empty element on a new line immediately after the complete anchor element in the table, preserving that line's indentation:
+
+```html
+<div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>
+```
+
+This is a reserved sibling after Arena's `lobby-rows` or League's `engine-note`, still inside the visible menu. The anchor itself is unchanged. Every Arena anchor is a complete single-line div; its parent survives lobby refresh. League's three anchors are complete single-line status divs. The new target and its ancestors are not live regions. It contains no initial loading claim before a fetch begins. No new helper argument, per-family painter, target search or relocation rule is needed. The 15 already-visible call sites stay exactly as they are: End Game v1–v11, Arena v0, Fire v1 and Pong v1/v2.
+
+The fixed reservation must be in initial HTML, not injected after the response arrives. Otherwise even appending below controls can shift a vertically arranged menu. Keep the reservation through success/failure and removal of the helper's bar; never collapse it on a timer. Within it, use a full-width bar bounded to the container, block text with normal wrapping and no margins, and the existing clipped speech span. Five em allows the bar and several short text lines; at unusually narrow widths or enlarged fonts the reservation scrolls instead of expanding, truncating text or covering buttons. Do not add a focus call, tabindex, pointer capture or overlay. The fixed sizing is a proposal based on [CSS sizing](https://www.w3.org/TR/css-sizing-3/#preferred-size-properties), not a measured browser guarantee: validate it at 320 CSS pixels and 200% zoom. This prevents layout movement caused by download updates, completion and failure; it does not promise to stop pre-existing lobby-list or image layout changes.
+
+All table paths are under `web/games/<version>/index.html`, except the indicated `ui.js` call lines. The line numbers describe the inspected page before the reservation is added; `deploy/cared-pages.txt` pins each exact initializer and archived page blob. Each row uses the same new ID. Arena's last column identifies both replacement sites whose child lists must not own the progress line, and the first explicit `await ready`; League's top-level await is its call line.
+
+|Version|New helper ID|Stable visible sibling anchor|Initializer call before reservation|Concurrent page work / ordering|
+|---|---|---|---|---|
+|arena/v3|`download-progress`|After `lobby-rows`, HTML:102; menu:84|HTML:171|Rows replaced at 203, 220; first await at 180|
+|arena/v4|`download-progress`|After `lobby-rows`, HTML:103; menu:84|HTML:177|Rows replaced at 209, 226; first await at 186|
+|arena/v5|`download-progress`|After `lobby-rows`, HTML:103; menu:84|HTML:177|Rows replaced at 209, 226; first await at 186|
+|arena/v6|`download-progress`|After `lobby-rows`, HTML:104; menu:84|HTML:183|Rows replaced at 215, 232; first await at 192|
+|arena/v7|`download-progress`|After `lobby-rows`, HTML:104; menu:84|HTML:183|Rows replaced at 215, 232; first await at 192|
+|arena/v8|`download-progress`|After `lobby-rows`, HTML:104; menu:84|HTML:183|Rows replaced at 215, 232; first await at 192|
+|arena/v9|`download-progress`|After `lobby-rows`, HTML:104; menu:84|HTML:183|Rows replaced at 215, 232; first await at 192|
+|arena/v10|`download-progress`|After `lobby-rows`, HTML:105; menu:84|HTML:184|Rows replaced at 216, 233; first await at 193|
+|arena/v11|`download-progress`|After `lobby-rows`, HTML:106; menu:84|HTML:185|Rows replaced at 221, 238; first await at 198|
+|arena/v12|`download-progress`|After `lobby-rows`, HTML:126; menu:102|HTML:202|Rows replaced at 344, 357; first await at 208|
+|arena/v13|`download-progress`|After `lobby-rows`, HTML:140; menu:102|HTML:216|Rows replaced at 358, 371; first await at 222|
+|arena/v14|`download-progress`|After `lobby-rows`, HTML:160; menu:122|HTML:237|Rows replaced at 399, 412; first await at 243|
+|arena/v15|`download-progress`|After `lobby-rows`, HTML:160; menu:122|HTML:237|Rows replaced at 399, 412; first await at 243|
+|arena/v16|`download-progress`|After `lobby-rows`, HTML:160; menu:122|HTML:237|Rows replaced at 399, 412; first await at 243|
+|arena/v17|`download-progress`|After `lobby-rows`, HTML:160; menu:122|HTML:237|Rows replaced at 399, 412; first await at 243|
+|arena/v18|`download-progress`|After `lobby-rows`, HTML:183; menu:122|HTML:298|Rows replaced at 462, 475; first await at 304|
+|arena/v19|`download-progress`|After `lobby-rows`, HTML:202; menu:122|HTML:320|Rows replaced at 485, 498; first await at 326|
+|arena/v20|`download-progress`|After `lobby-rows`, HTML:221; menu:122|HTML:339|Rows replaced at 504, 517; first await at 345|
+|arena/v21|`download-progress`|After `lobby-rows`, HTML:230; menu:122|HTML:348|Rows replaced at 513, 526; first await at 354|
+|arena/v22|`download-progress`|After `lobby-rows`, HTML:231; menu:122|HTML:349|Rows replaced at 514, 527; first await at 355|
+|arena/v23|`download-progress`|After `lobby-rows`, HTML:231; menu:122|HTML:349|Rows replaced at 514, 527; first await at 355|
+|arena/v24|`download-progress`|After `lobby-rows`, HTML:231; menu:122|HTML:347|Rows replaced at 512, 525; first await at 353|
+|arena/v25|`download-progress`|After `lobby-rows`, HTML:232; menu:122|HTML:348|Rows replaced at 513, 526; first await at 354|
+|arena/v26|`download-progress`|After `lobby-rows`, HTML:232; menu:122|HTML:348|Rows replaced at 513, 526; first await at 354|
+|arena/v27|`download-progress`|After `lobby-rows`, HTML:232; menu:122|HTML:348|Rows replaced at 513, 526; first await at 354|
+|arena/v28|`download-progress`|After `lobby-rows`, HTML:173; menu:130|HTML:295|Rows replaced at 443, 456; first await at 301|
+|arena/v29|`download-progress`|After `lobby-rows`, HTML:174; menu:130|HTML:296|Rows replaced at 444, 457; first await at 302|
+|arena/v30|`download-progress`|After `lobby-rows`, HTML:210; menu:160|HTML:350|Rows replaced at 501, 514; first await at 356|
+|league/v1|`download-progress`|After `engine-note`, HTML:150; menu:128|HTML:236|Top-level await; status sibling, not child|
+|league/v2|`download-progress`|After `engine-note`, HTML:53; menu:17|ui.js:29|Top-level await; status sibling, not child|
+|league/v3|`download-progress`|After `engine-note`, HTML:54; menu:17|ui.js:29|Top-level await; status sibling, not child|
+
+Arena v3–v11 can install handlers before init settles, but every `goOnline` waits before `showGame` (`web/games/arena/v3/index.html` and `v11/index.html`, `goOnline`; every first-await line above). Versions v12–v30 also await at module level before discovery (table). Their refresh routines replace the children of `lobby-rows`, including `list-note`, without replacing the anchor or its parent. A refresh during a slow transfer therefore cannot erase the new sibling. League clears or replaces `engine-note` text, not its parent (`web/games/league/v1/index.html`, `web/games/league/v2/ui.js` and `v3/ui.js`, load and failure handlers). The adjacent target survives both and is outside that status region.
+
+### End, failure and speech
+
+At EOF, paint the existing `downloadedLine` once, stop the view timer and remove a helper-created bar. Keep the final static line and empty reserved height while the menu remains visible; it means bytes arrived, not that compilation or the renderer is ready. On cancellation or observer failure, remove the helper's visual line and speech node as well as an owned bar: neither outcome proves a failed download, and no in-progress line may remain. Keep the page's own elements under page control. A reused End Game bar is not owned: restore its original label and let the page hide it. These terminal paths are in `web/wasm-progress.ts.j2`, `viewFor` and `counted`. Apply the cleanup to all 46 units without changing the 15 visible units' source forms.
+
+On a failed counted download, the reserved line must not remain “downloading” forever. Show one static failure line using the existing download-failure wording owner (`crates/ember-loader/src/text.rs:86`): `the download failed: reload the page to try again`. The helper removes its bar and stops timers, then passes the original fetch/reader rejection or non-ok response to the existing glue and page unchanged. Establish the optional view when the lazy fetch starts so a request that rejects before headers also has a visible terminal line; a used/bodyless/unsupported-stream response must not be labelled a completed download, and must leave no helper animation running. No automatic retry, extra fetch or new control is added. A painting failure merely removes whatever owned presentation can safely be removed; bytes still reach the engine. A compile/start failure after EOF remains the page's responsibility; the static “downloaded” line does not claim that later work succeeded.
+
+Keep exactly one helper speech node, polite and atomic, separate from the visual line and bar. It sits inside `download-progress`, not inside League's `engine-note`; do not give the new outer div a status role. Update it once per announced transition: delayed Begin, first stall, first recovery, completion or download failure. No periodic percentage announcements and no repeated stall messages; the view's visual repaint never updates it. This follows the bounded transition scheme in `web/wasm-progress.ts.j2`, `counted`, rather than the earlier proposed periodic announcements. Fast completion skips Begin. Original League status messages remain owned by the page: the helper never copies them into its speech node, so each helper line has one announcement source, although a failed load can also produce the page's distinct actionable error. These are [ARIA status semantics](https://www.w3.org/TR/wai-aria-1.2/#status); actual speech delivery is browser/assistive-technology evidence still required.
+
+When the menu is deliberately hidden before completion, its reserved child disappears with it. Do not expose the menu, move the line into the game, claim completion, cancel the request or delay the page's action. Suppress speech while the target has no rendered box; continue counting, and display the latest state if the same menu returns, without replaying missed announcements. Detachment or replacement ends that view permanently. The normal Arena v3–v11 join path actually waits before hiding, so changing that order to manufacture an early exit would be a regression. Test forced hiding during a pending transfer as a helper lifecycle case; ordinary navigation away simply leaves the document. The hidden-view lifecycle test lives in `web/wasm-progress.test.mts.j2`.
+
+### Proof, interface and focused implementation
+
+Keep `?api=1`. Its three-argument signature and inside-ID meaning do not change; the new ID is a page-owned value, not a new interface. Removing owned terminal bars and suppressing hidden speech are compatible corrections. Unreleased code on develop is not a reason to gratuitously break the 15 callers or restamp their source. A query change would not solve cache freshness; a staged cached-helper check must verify publication behavior. No historical game version or per-slot record changes; implementation integration advances the affected current Arena, League and shared Ember patches under the existing merge policy.
+
+Extend the existing care proof and list, not a new registry. The 31 initializer records in `deploy/cared-pages.txt` change their expected ID only. In `deploy/deploy-pages.sh`, cared-page proof, derive `download-progress` only for Arena v3–v30 and League v1–v3; keep all five initializer/glue forms, original URLs, sizes, seed blobs and api=1 import checks. Derive and check the one exact HTML insertion for those slots, after the exact archived anchor line, with exactly one unique new ID, outside any live-region ancestor and within the menu. The new ID is absent in the archived seed by design: replace the old “ID must already exist in archived markup” test with “expected assembled markup contains the prescribed ID at the prescribed position” for this one declared form. Recompute the module-start offset after the HTML insertion, rather than testing the helper import at the original byte offset. Stripping the insertion, helper import and initializer substitution must recover the archived bytes exactly.
+
+Arena and League v1 put the reservation in their already-cared HTML units. League v2/v3 need their `index.html` copied and proved too, alongside `ui.js`: derive that companion path from the same existing slot entry, read its pinned seed object, build its exact expected bytes and add it to `expected_units` before the complete-slot comparison (`deploy/deploy-pages.sh`, cared-page proof). Copy only that declared companion in the existing overlay (`deploy/deploy-pages.sh`, retained-page overlay); do not broaden runtime-tree copying or exempt HTML from equality. Keep the list's six fields and all other sibling/package/record proofs. There remain 46 initializer units; the two companion HTML files make 48 cared files.
+
+One implementation change can include the helper and its tests, the 31 target substitutions, 31 one-line reservations, the existing care-proof/overlay changes, affected READMEs and a truthful pending changelog entry. Minimal checks in existing owners:
+
+- `web/wasm-progress.test.mts.j2`: a delayed stream beside a rebuilt Arena list; a League sibling outside `role=status`; one speech source and bounded transitions; hide/show/detach without cancelled or duplicated bytes; EOF/error/cancellation remove an owned bar and timers, while End Game's reused bar survives; pre-header rejection and non-ok failure remain visible without swallowing the original error.
+- `deploy/tests/test-pages.sh`: check all 31 exact placements and all 15 unchanged forms; accept both League companion files and reject a missing/extra insertion, insertion inside the anchor or a live region, wrong ID, wrong companion path and an unrelated HTML edit. Retain the existing URL/size/glue/package negatives. Assert new refusals by their own diagnostic.
+- On a staged site, slow-load every one of the 31 menus, refresh Arena lobbies during the transfer, and click Join/Create while v3–v11 are pending. Confirm waits still occur in the original order. Check League loading/error text separately from helper speech; check all three League layouts. At narrow width and zoom, hold a pointer over a button while numbers change and the bar disappears: its rectangle must not move because of the helper. Exercise failure, cache-fast completion and menu hiding, and smoke the 15 unchanged visible forms for owned-bar cleanup. No browser run in this design step establishes these results.
+
+Do not paint inside `list-note` or `lobby-rows`: refresh can remove those children. Do not paint inside `engine-note`: every visual change could join its existing live announcements. A dynamically inserted sibling without reserved space saves one HTML line but cannot meet the no-jump requirement; an absolutely positioned overlay avoids flow changes at the cost of covering controls or requiring page-specific geometry. Moving all 46 targets to a new mode adds edits without helping the 15 visible pages. The reserved sibling plus unchanged helper targeting is the smallest bounded form that addresses all three constraints: visible placement, one speech source, and stable download layout.
 
 ## Evidence and inventory
 

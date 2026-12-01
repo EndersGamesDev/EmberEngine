@@ -2,7 +2,7 @@
 
 This directory is the source tree for ember's GitHub Pages site: the launcher, developer landing page, shared host selection, game catalogue, versioned game pages and browser labs.
 
-Retained End Game v4, v10 and v11 pages use the root `wasm-progress.js` helper for decoded wasm download progress. Their historical page script receives only a checked import and initializer argument; the helper is typed generated source, while the retained glue and wasm remain archive bytes.
+Forty-six retained initializer units use the root `wasm-progress.js` helper for decoded wasm download progress. Thirty-one Arena and League pages reserve a visible menu sibling for the line; the other fifteen keep their existing wait target. The helper is typed generated source, while retained glue and wasm remain archive bytes.
 
 Players depend on `index.html` and `games.json` for the active-lobby showcase, browser-local generated handles, version picker and one wasm bundle for the selected game or lab; lobby listing happens before any game bundle loads. Each live page depends on `deploy/deploy-pages.sh` to assemble its matching generated bindings and wasm binary.
 
