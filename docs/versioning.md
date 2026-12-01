@@ -64,13 +64,13 @@ Release tags are created only from a `develop` commit whose exact-SHA `push` run
 
 ## GitHub releases
 
-Every major and minor tag has a GitHub release generated from its `CHANGELOG.md` entry by `deploy/github-releases.sh`; the release workflow runs the script for the validated tag, and reruns edit the existing release in place when that changelog entry changes. The release page is where a player reads the shipped history, so the changelog remains its single source rather than asking an operator to maintain a second history.
+Every major and minor tag has a GitHub release generated from its `CHANGELOG.md` entry by `deploy/github-releases.sh`; the release workflow runs the script for the validated tag, while bulk reconciliation can update historical releases after their entries change. The release page is where a player reads the shipped history, so the changelog remains its single source rather than asking an operator to maintain a second history. Single-tag publication nominates its stable tag for the forge's Latest label when it points at promoted `main`, regardless of series; bulk reconciliation requires one eligible tag there and nominates it last.
 
 ### Ember releases
 
 Ember entries live under `## Ember` only, headed `### MAJOR.MINOR.PATCH — DATE`; their release line is exactly ``no proto · stamp S · source `SHA` · tag `ember-V` `` with an optional ` (pending)`, and an `ember-` tag anywhere else is refused. `V` equals the heading version and the root `[workspace.package].version` at `SHA`; this check replaces the launcher comparison for Ember rows only. Notes are prose under that one heading, with bold labels, because a further heading ends the entry the release publisher reads.
 
-Games keep their own versions and launcher slots. An Ember release is titled `Ember MAJOR.MINOR.PATCH` and publishes the whole site at `./`. If a tag is burned after a failed release, remove its pending row, record the burned name under Pending's integration and release process notes, and use the next deliberate version, as with the Julibrot precedent in `CHANGELOG.md`.
+Games keep their own versions and launcher slots. An Ember release is titled `Ember MAJOR.MINOR.PATCH` and publishes the whole site at `./`; game and lab releases also build and promote that whole site. If a tag is burned after a failed release, remove its pending row, record the burned name under Pending's integration and release process notes, and use the next deliberate version, as with the Julibrot precedent in `CHANGELOG.md`.
 
 ## Display and catalog data
 

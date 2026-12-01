@@ -3,7 +3,10 @@
 # Dry-run by default. Bulk apply runs from clean main and may use the historical
 # annotation and series-path fallback; --tag requires an exact CHANGELOG.md
 # entry and applies one tag from a clean checkout at its target, which is the
-# release workflow's path. Use --replace-drafts only in bulk mode for the
+# release workflow's path. Single-tag publication nominates its stable tag
+# only when it points at origin/main; drafts nominate no latest release. Bulk
+# apply requires a unique eligible tag there and places it last. Use
+# --replace-drafts only in bulk mode for the
 # superseded v20/v22 drafts.
 #
 #   bash deploy/github-releases.sh [--tag TAG] [--draft] [--replace-drafts]
@@ -24,6 +27,7 @@ usage() {
     echo "usage: bash deploy/github-releases.sh [--apply] [--tag TAG] [--draft] [--replace-drafts]"
     echo "       --tag requires an exact CHANGELOG.md entry; only bulk backfill uses annotation and series-path fallback"
     echo "       --draft keeps the selected single-tag release unpublished until a later explicit edit"
+    echo "       single-tag publication nominates its stable tag only at origin/main; bulk apply requires one eligible tag there"
 }
 
 die() {
@@ -48,14 +52,6 @@ release_tags() {
     while IFS= read -r tag; do
         valid_tag "$tag" && printf '%s\n' "$tag"
     done < <(git -C "$REPO" tag -l --sort=version:refname)
-}
-
-latest_arena_tag() {
-    local tag newest=""
-    while IFS= read -r tag; do
-        valid_tag "$tag" && newest="$tag"
-    done < <(git -C "$REPO" tag -l 'arena-*' --sort=version:refname)
-    printf '%s\n' "$newest"
 }
 
 launcher_title_for() {
@@ -197,6 +193,29 @@ changelog_entry_for() {
             }
         }
     ' "$CHANGELOG"
+}
+
+promoted_latest_tag() {
+    local main_sha tag target entry
+    local -a eligible=()
+    main_sha="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null)" || {
+        echo "github-releases: origin/main is missing or does not resolve to a commit" >&2
+        return 1
+    }
+    while IFS= read -r tag; do
+        [ "$(git -C "$REPO" cat-file -t "refs/tags/$tag" 2>/dev/null)" = tag ] || continue
+        target="$(git -C "$REPO" rev-parse "refs/tags/$tag^{commit}" 2>/dev/null)" || continue
+        [ "$target" = "$main_sha" ] || continue
+        [[ "${tag##*-}" =~ ^0\. ]] && continue
+        entry="$(changelog_entry_for "$tag" 2>/dev/null)" || continue
+        [ -n "$entry" ] || continue
+        eligible+=("$tag")
+    done < <(release_tags)
+    case "${#eligible[@]}" in
+        1) printf '%s\n' "${eligible[0]}" ;;
+        0) echo "github-releases: no eligible annotated stable release tag with an exact CHANGELOG.md entry points at origin/main $main_sha" >&2; return 1 ;;
+        *) echo "github-releases: several eligible release tags point at origin/main $main_sha: ${eligible[*]}" >&2; return 1 ;;
+    esac
 }
 
 tag_annotation_for() {
@@ -368,8 +387,8 @@ main() {
     local started=$SECONDS apply="" draft="" replace_drafts="" selected_tag="" tag notes target
     local draft_state=false release_latest
     local creates=0 updates=0 release_count=0
-    local work selected_entry
-    local -a tags create_args edit_args
+    local work selected_entry main_sha
+    local -a tags ordered create_args edit_args
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -415,14 +434,39 @@ main() {
         fi
     fi
 
+    LATEST_TAG=""
+    if [ "$draft_state" = false ]; then
+        if [ -n "$selected_tag" ]; then
+            main_sha="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null || true)"
+            target="$(git -C "$REPO" rev-parse "refs/tags/$selected_tag^{commit}" 2>/dev/null || true)"
+            if [ -n "$main_sha" ] && [ "$target" = "$main_sha" ] \
+                    && [[ ! "${selected_tag##*-}" =~ ^0\. ]]; then
+                LATEST_TAG="$selected_tag"
+            fi
+        elif ! LATEST_TAG="$(promoted_latest_tag)"; then
+            [ -z "$apply" ] || die "cannot publish without a unique eligible release at origin/main"
+            echo "github-releases: dry-run has no latest nomination" >&2
+        fi
+    fi
+    if [ -n "$apply" ] && [ -z "$selected_tag" ]; then
+        main_sha="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+        [ "$(git -C "$REPO" rev-parse HEAD)" = "$main_sha" ] \
+            || die "bulk --apply requires HEAD at refreshed origin/main $main_sha"
+    fi
+
     if [ -n "$selected_tag" ]; then
         tags=("$selected_tag")
     else
         mapfile -t tags < <(release_tags)
+        if [ -n "$LATEST_TAG" ]; then
+            ordered=()
+            for tag in "${tags[@]}"; do
+                [ "$tag" = "$LATEST_TAG" ] || ordered+=("$tag")
+            done
+            tags=("${ordered[@]}" "$LATEST_TAG")
+        fi
     fi
     [ "${#tags[@]}" -gt 0 ] || die "no series-prefixed release tags found"
-    LATEST_TAG="$(latest_arena_tag)"
-    [ -n "$LATEST_TAG" ] || die "no arena release tag found to mark latest"
 
     work="$(mktemp -d -t ember-github-releases-XXXXXX)" \
         || die "unable to create temporary directory"
