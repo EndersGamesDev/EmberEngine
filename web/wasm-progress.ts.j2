@@ -45,14 +45,19 @@ interface View {
   begin(): boolean;
   paint(loaded: number, total: number | null, stalledMs: number, announce: boolean): boolean;
   finish(loaded: number, elapsedMs: number): void;
+  fail(): void;
+  abort(): void;
   stop(): void;
 }
 
 function viewFor(id: string): View | null {
-  const target = document.getElementById(id);
-  if (!target || !target.isConnected) return null;
+  const found = document.getElementById(id);
+  if (!found || !found.isConnected) return null;
+  const target = found;
   const visual = document.createElement('span');
   visual.style.display = 'block';
+  visual.style.overflowWrap = 'anywhere';
+  visual.style.margin = '0';
   const status = document.createElement('span');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
@@ -64,16 +69,34 @@ function viewFor(id: string): View | null {
   status.style.clipPath = 'inset(50%)';
   status.style.whiteSpace = 'nowrap';
   const sibling = target.parentElement?.querySelectorAll<HTMLProgressElement>(':scope > progress');
-  const bar = sibling?.length === 1 ? sibling[0] : document.createElement('progress');
-  if (!bar) return null;
+  const selectedBar = sibling?.length === 1 ? sibling[0] : document.createElement('progress');
+  if (!selectedBar) return null;
+  const bar = selectedBar;
   const ownedBar = sibling?.length !== 1;
   const originalLabel = bar.getAttribute('aria-label');
-  if (ownedBar) target.append(bar);
+  if (ownedBar) {
+    bar.style.display = 'block';
+    bar.style.width = '100%';
+    bar.style.maxWidth = '100%';
+    bar.style.margin = '0';
+    target.append(bar);
+  }
   target.append(visual, status);
   bar.max = 100;
   bar.removeAttribute('value');
   bar.setAttribute('aria-label', 'downloading the game');
   let active = true;
+  function rendered(): boolean {
+    return target.getClientRects().length > 0;
+  }
+  function cleanBar(): void {
+    if (ownedBar) bar.remove();
+    else {
+      bar.removeAttribute('value');
+      if (originalLabel === null) bar.removeAttribute('aria-label');
+      else bar.setAttribute('aria-label', originalLabel);
+    }
+  }
   function present(): boolean {
     if (!active || !target?.isConnected || !target.contains(visual) || !target.contains(status) || !bar?.isConnected) {
       active = false;
@@ -84,7 +107,7 @@ function viewFor(id: string): View | null {
   return {
     begin() {
       if (!present()) return false;
-      status.textContent = 'downloading the game';
+      if (rendered()) status.textContent = 'downloading the game';
       return true;
     },
     paint(loaded, total, stalledMs, announce) {
@@ -93,29 +116,53 @@ function viewFor(id: string): View | null {
       visual.textContent = line;
       if (total === null) bar.removeAttribute('value');
       else bar.value = Math.floor(Math.min(loaded, total) * 100 / total);
-      if (announce) status.textContent = line;
+      if (announce && rendered()) status.textContent = line;
       return true;
     },
     finish(loaded, elapsedMs) {
       if (!present()) return;
       const line = downloadedLine(loaded, elapsedMs);
       visual.textContent = line;
-      status.textContent = line;
-      bar.removeAttribute('value');
-      if (originalLabel === null) bar.removeAttribute('aria-label');
-      else bar.setAttribute('aria-label', originalLabel);
+      if (rendered()) status.textContent = line;
+      cleanBar();
+      active = false;
+    },
+    fail() {
+      if (present()) {
+        const line = 'the download failed: reload the page to try again';
+        visual.textContent = line;
+        if (rendered()) status.textContent = line;
+      }
+      cleanBar();
+      active = false;
+    },
+    abort() {
+      visual.remove();
+      status.remove();
+      cleanBar();
       active = false;
     },
     stop() {
+      cleanBar();
       active = false;
     },
   };
 }
 
-function counted(response: Response, expected: number, id: string): Response {
-  if (!response.ok || !response.body || response.bodyUsed || response.body.locked || typeof ReadableStream !== 'function') return response;
+function counted(response: Response, expected: number, view: View | null): Response {
+  if (!response.ok) {
+    try { view?.fail(); } catch {
+      try { view?.abort(); } catch {
+        try { view?.stop(); } catch { /* presentation is optional */ }
+      }
+    }
+    return response;
+  }
+  if (!response.body || response.bodyUsed || response.body.locked || typeof ReadableStream !== 'function') {
+    try { view?.stop(); } catch { /* presentation is optional */ }
+    return response;
+  }
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let view: View | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
   let loaded = 0;
@@ -130,7 +177,15 @@ function counted(response: Response, expected: number, id: string): Response {
   function stopView(): void {
     if (timer !== null) clearInterval(timer);
     timer = null;
-    view?.stop();
+    try { view?.stop(); } catch { /* presentation is optional */ }
+    view = null;
+  }
+  function abortView(): void {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    try { view?.abort(); } catch {
+      try { view?.stop(); } catch { /* presentation is optional */ }
+    }
     view = null;
   }
   function stop(): void {
@@ -147,7 +202,7 @@ function counted(response: Response, expected: number, id: string): Response {
       if (!view.paint(loaded, total, nextStall ? now - lastByte : 0, announce)) { stopView(); return; }
       if (announce && nextStall) stallAnnounced = true;
       if (announce && !nextStall) recoveryAnnounced = true;
-    } catch { stopView(); return; }
+    } catch { abortView(); return; }
     stalled = nextStall;
     lastPaint = now;
   }
@@ -162,7 +217,7 @@ function counted(response: Response, expected: number, id: string): Response {
           if (item.done) {
             if (timer !== null) clearInterval(timer);
             timer = null;
-            try { view?.finish(loaded, performance.now() - start); } catch { /* presentation is optional */ }
+            try { view?.finish(loaded, performance.now() - start); } catch { abortView(); }
             stop();
             controller.close();
             source.releaseLock();
@@ -174,10 +229,11 @@ function counted(response: Response, expected: number, id: string): Response {
             if (!Number.isSafeInteger(loaded) || (total !== null && loaded > total)) total = null;
             lastByte = performance.now();
             safePaint(stalled);
-          } catch { stopView(); total = null; }
+          } catch { abortView(); total = null; }
           controller.enqueue(item.value);
         } catch (error) {
           if (!stopped) {
+            try { view?.fail(); } catch { abortView(); }
             stop();
             controller.error(error);
           }
@@ -185,6 +241,7 @@ function counted(response: Response, expected: number, id: string): Response {
         }
       },
       async cancel(reason) {
+        abortView();
         stop();
         try { await source.cancel(reason); } finally {
           try { source.releaseLock(); } catch { /* reader settles after cancellation */ }
@@ -192,19 +249,19 @@ function counted(response: Response, expected: number, id: string): Response {
       },
     }, { highWaterMark: 0 });
     const wrapped = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
-    try { view = viewFor(id); } catch { view = null; }
     try {
       if (view && view.paint(0, total, 0, false)) timer = setInterval(() => {
         if (beginPending) {
           beginPending = false;
-          try { if (!view?.begin()) { stopView(); return; } } catch { stopView(); return; }
+          try { if (!view?.begin()) { stopView(); return; } } catch { abortView(); return; }
         }
         safePaint();
       }, PAINT_MS);
       else stopView();
-    } catch { stopView(); }
+    } catch { abortView(); }
     return wrapped;
   } catch {
+    try { view?.abort(); } catch { /* presentation is optional */ }
     stop();
     try { reader?.releaseLock(); } catch { /* no read started */ }
     return response;
@@ -220,7 +277,26 @@ export function emberWasm(url: string | URL | Request, expected: number, id: str
       fulfilled?: ((value: Response) => TResult1 | PromiseLike<TResult1>) | null,
       rejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
     ): Promise<TResult1 | TResult2> {
-      memo ??= fetch(url).then(response => counted(response, expected, id));
+      if (memo === null) {
+        let view: View | null = null;
+        try { view = viewFor(id); } catch { /* presentation is optional */ }
+        try {
+          memo = fetch(url).then(
+            response => counted(response, expected, view),
+            error => {
+              try { view?.fail(); } catch {
+                try { view?.abort(); } catch { /* presentation is optional */ }
+              }
+              throw error;
+            },
+          );
+        } catch (error) {
+          try { view?.fail(); } catch {
+            try { view?.abort(); } catch { /* presentation is optional */ }
+          }
+          memo = Promise.reject(error);
+        }
+      }
       return memo.then(fulfilled, rejected);
     },
   };
