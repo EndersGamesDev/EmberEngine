@@ -535,7 +535,7 @@ fi
 # retained shared-art copy. Paths are checked before a source can be copied.
 while IFS='|' read -r unit baseline wasm bytes before after; do
     [ -n "$unit" ] || continue
-    [[ "$unit" =~ ^games/[a-z-]+/v[0-9]+/[^/]+\.js$ ]] || die "invalid cared unit path: $unit"
+    [[ "$unit" =~ ^games/[a-z-]+/v[0-9]+/[^/]+\.(js|html)$ ]] || die "invalid cared unit path: $unit"
     slot="${unit%/*}"
     case "$slot" in
         "$ARENA_LIVE"|"$FIRE_LIVE"|"$KINGS_LIVE"|"$LEAGUE_LIVE"|"$WHAT_LIVE"|"$END_GAME_LIVE") die "cared unit is live: $unit" ;;
@@ -544,6 +544,13 @@ while IFS='|' read -r unit baseline wasm bytes before after; do
     [ -f "$PAGES_DIR/$unit" ] || die "missing cared archive unit: $unit"
     cp "web/$unit" "$PAGES_DIR/$unit"
     printf '%s\n' "$unit" >> "$PLACED_PATHS"
+    if [[ "$unit" == games/league/v2/ui.js || "$unit" == games/league/v3/ui.js ]]; then
+        companion="$slot/index.html"
+        [ -f "web/$companion" ] || die "missing cared companion: web/$companion"
+        [ -f "$PAGES_DIR/$companion" ] || die "missing cared archive companion: $companion"
+        cp "web/$companion" "$PAGES_DIR/$companion"
+        printf '%s\n' "$companion" >> "$PLACED_PATHS"
+    fi
 done < deploy/cared-pages.txt
 
 # The catalog is the hub's promise. Refuse to archive a live link unless this
@@ -1042,15 +1049,72 @@ PY
 timed_step care-proof "$PY" - "$PAGES_DIR" deploy/cared-pages.txt "$PLACED_PATHS" "$SEED_COMMIT" \
     "$ARENA_LIVE" "$FIRE_LIVE" "$KINGS_LIVE" "$LEAGUE_LIVE" "$WHAT_LIVE" "$END_GAME_LIVE" <<'PY'
 import hashlib, pathlib, re, subprocess, sys
+from html.parser import HTMLParser
 
 served, data, placed_file = map(pathlib.Path, sys.argv[1:4])
 archive_ref = sys.argv[4]
 live = set(sys.argv[5:])
 import_line = b"import { emberWasm } from '../../../wasm-progress.js?api=1';\n"
-unit_pattern = re.compile(r"games/[a-z-]+/v[0-9]+/[^/]+\.js")
+reservation = b'<div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>'
+unit_pattern = re.compile(r"games/[a-z-]+/v[0-9]+/[^/]+\.(?:js|html)")
 size_pattern = re.compile(r"[1-9][0-9]*")
 bundle_pattern = re.compile(r"[a-z0-9_]+\.wasm")
-initializer_line = re.compile(rb"(?m)^[ \t]*await api\.default\(\);[ \t]*$")
+path_call = re.compile(r"(await init|let ready = init)\(\{ module_or_path: `\./pkg/(arena|pong|fire)_bg\.wasm\?v=\$\{([vV])\}` \}\)(;?)")
+
+class WaitIds(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+        self.stack = []
+        self.reservation_places = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        self.ids.extend(value for name, value in attrs if name == "id")
+        if fields.get("id") == "download-progress":
+            in_menu = any(parent.get("id") == "menu" for parent in self.stack)
+            in_live = any(parent.get("role") in ("status", "alert", "log") or parent.get("aria-live") not in (None, "off") for parent in self.stack)
+            self.reservation_places.append(tag == "div" and in_menu and not in_live and "role" not in fields and "aria-live" not in fields)
+        if tag not in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
+            self.stack.append(fields | {"_tag": tag})
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index]["_tag"] == tag:
+                del self.stack[index:]
+                return
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+def reserved_markup(slot, original):
+    anchor = b'lobby-rows' if slot.startswith('games/arena/') else b'engine-note'
+    if b'id="download-progress"' in original:
+        raise SystemExit(f"FAILED: {slot} archive already has a reservation ID")
+    matches = [line for line in original.splitlines(keepends=True) if b'id="' + anchor + b'"' in line]
+    if len(matches) != 1:
+        raise SystemExit(f"FAILED: {slot} reservation anchor differs")
+    line = matches[0]
+    body = line.rstrip(b'\r\n')
+    if not line.endswith(b'\n') or not body.lstrip().startswith(b'<div id="' + anchor + b'"') or not body.endswith(b'</div>'):
+        raise SystemExit(f"FAILED: {slot} reservation anchor is not a complete line")
+    indent = body[:len(body) - len(body.lstrip(b' \t'))]
+    newline = b'\r\n' if line.endswith(b'\r\n') else b'\n'
+    return original.replace(line, line + indent + reservation + newline, 1)
+
+def check_reservation(unit, actual, expected):
+    if reservation not in actual:
+        if b'height:5em;min-height:5em' in actual:
+            raise SystemExit(f"FAILED: {unit} reservation ID or markup differs")
+        raise SystemExit(f"FAILED: {unit} reservation is missing")
+    if actual.count(reservation) != 1:
+        raise SystemExit(f"FAILED: {unit} reservation is duplicated")
+    if actual.index(reservation) != expected.index(reservation):
+        raise SystemExit(f"FAILED: {unit} reservation is misplaced")
+    expected_line = next(line for line in expected.splitlines(keepends=True) if reservation in line)
+    if expected_line not in actual:
+        raise SystemExit(f"FAILED: {unit} reservation markup differs")
 
 def blob_id(path):
     digest = hashlib.sha1()
@@ -1072,25 +1136,98 @@ for line in data.read_text(encoding="utf-8").splitlines():
     if not unit_pattern.fullmatch(unit) or unit in expected_units:
         raise SystemExit(f"FAILED: invalid or repeated cared unit path: {unit}")
     slot = unit.rsplit("/", 1)[0]
+    reserved = bool(re.fullmatch(r"games/arena/v(?:[3-9]|[12][0-9]|30)|games/league/v[123]", slot))
     if slot in live:
         raise SystemExit(f"FAILED: cared unit is live: {unit}")
-    if not size_pattern.fullmatch(size):
+    if not size_pattern.fullmatch(size) or int(size) > 2**53 - 1:
         raise SystemExit(f"FAILED: {unit} selected size is not a positive decimal integer")
     prefix = f"{slot}/pkg/"
     if not wasm.startswith(prefix) or not bundle_pattern.fullmatch(wasm[len(prefix):]):
         raise SystemExit(f"FAILED: {unit} selected wasm is outside its own slot: {wasm}")
     bundle = wasm[len(prefix):]
-    wanted = f"await api.default({{ module_or_path: emberWasm(new URL('./pkg/{bundle}', import.meta.url), {size}, 'boot-detail') }});"
-    if before != "await api.default();" or after != wanted:
-        raise SystemExit(f"FAILED: {unit} unsupported cared initializer form")
+    stem = bundle.removesuffix("_bg.wasm")
+    if bundle != f"{stem}_bg.wasm":
+        raise SystemExit(f"FAILED: {unit} selected wasm has unsupported bundle name")
     original = subprocess.check_output(["git", "show", f"{archive_ref}:{unit}"])
     actual_blob = hashlib.sha1(b"blob " + str(len(original)).encode() + b"\0" + original).hexdigest()
     if actual_blob != blob:
         raise SystemExit(f"FAILED: {unit} archive baseline blob differs: {actual_blob}")
+    archived_position = 0
+    if unit.endswith(".html"):
+        marker = b'<script type="module">\n'
+        if original.count(marker) != 1:
+            raise SystemExit(f"FAILED: {unit} requires one inline module script")
+        archived_position = original.index(marker) + len(marker)
+    if re.match(rb"([ \t]*)\S", original[archived_position:]) is None:
+        raise SystemExit(f"FAILED: {unit} has no first module line")
+    glue_stem = stem
+    if before in ("await api.default();", "await m.default();"):
+        form = "default"
+        variable = "api" if before.startswith("await api") else "m"
+        if (variable, stem) not in (("api", "end_game"), ("m", "league")):
+            raise SystemExit(f"FAILED: {unit} unsupported default initializer form")
+        wait_id = "boot-detail" if stem == "end_game" else "download-progress" if reserved else "loading"
+        wanted = f"await {variable}.default({{ module_or_path: emberWasm(new URL('./pkg/{bundle}', import.meta.url), {size}, '{wait_id}') }});"
+        glue = f"{variable} = await import('./pkg/{stem}.js')".encode()
+        glue_imports = re.findall(rb"(?:api|m) = await import\('\./pkg/([a-z0-9_]+)\.js'\)", original)
+    elif before == "init()":
+        form = "static"
+        if stem != "pong" or unit.endswith(".js"):
+            raise SystemExit(f"FAILED: {unit} unsupported static initializer form")
+        wanted = f"init({{ module_or_path: emberWasm(new URL('./pkg/{bundle}', import.meta.url), {size}, 'loading') }})"
+        glue = b"import init from './pkg/pong.js';"
+        glue_imports = re.findall(rb"import init from '\./pkg/([a-z0-9_]+)\.js';", original)
+        wait_id = "loading"
+    else:
+        form = "path"
+        call = path_call.fullmatch(before)
+        if (call is None or unit.endswith(".js")
+                or (call.group(1), call.group(3), call.group(4))
+                not in (("await init", "v", ";"), ("let ready = init", "V", ""))):
+            raise SystemExit(f"FAILED: {unit} unsupported path initializer form")
+        if call.group(2) != stem:
+            raise SystemExit(f"FAILED: {unit} selected wasm differs from path initializer bundle")
+        glue_stem = call.group(2)
+        source_url = f"`./pkg/{call.group(2)}_bg.wasm?v=${{{call.group(3)}}}`"
+        wait_id = "download-progress" if reserved else "loading"
+        wanted = before.replace(source_url, f"emberWasm({source_url}, {size}, '{wait_id}')")
+        glue = f"await import(`./pkg/{call.group(2)}.js?v=${{{call.group(3)}}}`)".encode()
+        glue_imports = re.findall(rb"await import\(`\./pkg/([a-z0-9_]+)\.js\?v=\$\{[vV]\}`\)", original)
+    if reserved and not ((slot.startswith("games/arena/") and before.startswith("let ready = init(")) or (slot.startswith("games/league/") and before == "await m.default();")):
+        raise SystemExit(f"FAILED: {unit} reservation initializer form differs")
+    if glue not in original or glue_imports != [glue_stem.encode()]:
+        raise SystemExit(f"FAILED: {unit} {form} initializer glue differs")
+    markup = original if unit.endswith(".html") else subprocess.check_output(["git", "show", f"{archive_ref}:{slot}/index.html"])
+    expected_markup = reserved_markup(slot, markup) if reserved else markup
+    wait_ids = WaitIds()
+    wait_ids.feed(expected_markup.decode("utf-8", "replace"))
+    if wait_ids.ids.count(wait_id) != 1:
+        raise SystemExit(f"FAILED: {unit} wait id is absent from page markup: {wait_id}")
+    if reserved and wait_ids.reservation_places != [True]:
+        raise SystemExit(f"FAILED: {unit} reservation is outside the visible menu or inside a live region")
+    if after != wanted:
+        raise SystemExit(f"FAILED: {unit} unsupported {form} initializer edit")
+    initializer_line = re.compile(rb"(?m)^[ \t]*" + re.escape(before.encode()) + rb"[ \t]*$")
     if original.count(before.encode()) != 1 or len(initializer_line.findall(original)) != 1 or import_line in original:
         raise SystemExit(f"FAILED: {unit} archive initializer form differs")
-    expected = import_line + original.replace(before.encode(), after.encode(), 1)
-    if (served / unit).read_bytes() != expected:
+    expected_source = expected_markup if unit.endswith(".html") else original
+    if unit.endswith(".html"):
+        marker = b'<script type="module">\n'
+        position = expected_source.index(marker) + len(marker)
+    else:
+        position = 0
+    following = re.match(rb"([ \t]*)\S", expected_source[position:])
+    if following is None:
+        raise SystemExit(f"FAILED: {unit} has no first module line")
+    indent = following.group(1)
+    expected = expected_source[:position] + indent + import_line + expected_source[position:]
+    expected = expected.replace(before.encode(), after.encode(), 1)
+    actual_unit = (served / unit).read_bytes()
+    if reserved and unit.endswith(".html"):
+        check_reservation(unit, actual_unit, expected)
+    if not actual_unit.startswith(indent + import_line, position):
+        raise SystemExit(f"FAILED: {unit} helper import is not the first module line")
+    if actual_unit != expected:
         raise SystemExit(f"FAILED: {unit} has an extra edit or missing declared care")
     selected = served / wasm
     if not selected.is_file():
@@ -1098,6 +1235,15 @@ for line in data.read_text(encoding="utf-8").splitlines():
     if selected.stat().st_size != int(size):
         raise SystemExit(f"FAILED: {unit} selected wasm has wrong decoded size")
     expected_units[unit] = expected
+    if slot in ("games/league/v2", "games/league/v3"):
+        companion = f"{slot}/index.html"
+        if companion not in placed_file.read_text(encoding="utf-8").splitlines():
+            raise SystemExit(f"FAILED: {unit} companion was not placed: {companion}")
+        actual_companion = (served / companion).read_bytes()
+        check_reservation(companion, actual_companion, expected_markup)
+        if actual_companion != expected_markup:
+            raise SystemExit(f"FAILED: {unit} companion reservation differs: {companion}")
+        expected_units[companion] = expected_markup
     slots.add(slot)
     print(f"   cared {unit}: pinned {blob}, selected {size} bytes, only declared edits")
 
@@ -1113,6 +1259,20 @@ for slot in sorted(slots):
             raise SystemExit(f"FAILED: {slot} archive contains a non-file entry")
         archived[path.decode()] = blob.decode()
     actual = {p.relative_to(served).as_posix(): p for p in (served / slot).rglob("*") if p.is_file() or p.is_symlink()}
+    # League v2 art has a pre-existing, tracked overlay used by the live page.
+    # Check that overlay against its source before comparing retained siblings.
+    if slot == "games/league/v2":
+        art_root = pathlib.Path("web") / slot / "art"
+        art_prefix = f"{slot}/art/"
+        art_paths = {path for path in actual if path.startswith(art_prefix)}
+        source_paths = {f"{slot}/art/{p.relative_to(art_root).as_posix()}" for p in art_root.rglob("*") if p.is_file() and p.name != "README.md"}
+        if art_paths != source_paths:
+            raise SystemExit(f"FAILED: {slot} changed tracked art overlay: path set differs")
+        for path in art_paths:
+            if actual[path].is_symlink() or actual[path].read_bytes() != (pathlib.Path("web") / path).read_bytes():
+                raise SystemExit(f"FAILED: {slot} changed tracked art overlay: {path}")
+            actual.pop(path)
+            archived.pop(path, None)
     if archived.keys() != actual.keys():
         raise SystemExit(f"FAILED: {slot} changed another retained file: path set differs")
     for path, old_blob in archived.items():

@@ -60,6 +60,16 @@ export SHIM_PUBLISHED="$TMP/published"
 export SHIM_GIT_INDEX="$TMP/git-index"
 export SHIM_GIT_TRACKED="$TMP/git-tracked"
 export SHIM_LOG="$TMP/argv.log"
+retained_siblings_equal() {
+    local slot="$1" unit baseline wasm bytes before after
+    local excludes=()
+    while IFS='|' read -r unit baseline wasm bytes before after; do
+        case "$unit" in
+            "$slot"/*) excludes+=("--exclude=${unit##*/}") ;;
+        esac
+    done < "$REPO/deploy/cared-pages.txt"
+    diff -r "${excludes[@]}" "$SEED/$slot" "$SHIM_PUBLISHED/$slot"
+}
 # Carries a loader import of its own, so the stamp pass accepts it and the copy
 # order is the only thing that can keep it out of the publication.
 # The mark is what the assembled bytes are searched for, and it carries no
@@ -144,6 +154,7 @@ printf '{"source":"fleet"}\n' > "$REPO/web/$LEAGUE_LIVE/art/nested/manifest.json
 for name in arena.webp swarm.webp emberknight.webp hallow.webp bogmaw.webp tessera.webp icons.svg; do
     printf "shared League art fixture %s\n" "$name" > "$REPO/web/games/league/v2/art/$name"
 done
+printf 'League art source notes\n' > "$REPO/web/games/league/v2/art/README.md"
 printf 'stale source bundle\n' > "$REPO/web/$LEAGUE_LIVE/pkg/arena.js"
 printf 'stale source stamp\n' > "$REPO/web/$LEAGUE_LIVE/version.json"
 printf 'what is this v1<script type="module">import "./main.js?v=1";</script>\n' > "$REPO/web/games/what-is-this/v1/index.html"
@@ -190,18 +201,12 @@ for spec in '4 17' '10 18' '11 19'; do
     slot="$1"
     bytes="$2"
     mkdir -p "$REPO/web/games/end-game/v$slot" "$SEED/games/end-game/v$slot/pkg"
-    printf 'await api.default();\n' > "$SEED/games/end-game/v$slot/main.js"
-    printf 'retained page %s\n' "$slot" > "$SEED/games/end-game/v$slot/index.html"
+    printf "api = await import('./pkg/end_game.js');\nawait api.default();\n" > "$SEED/games/end-game/v$slot/main.js"
+    printf '<p id="boot-detail">retained page %s</p>\n' "$slot" > "$SEED/games/end-game/v$slot/index.html"
     truncate -s "$bytes" "$SEED/games/end-game/v$slot/pkg/end_game_bg.wasm"
-    printf "import { emberWasm } from '../../../wasm-progress.js?api=1';\nawait api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$bytes" > "$REPO/web/games/end-game/v$slot/main.js"
-    printf "games/end-game/v%s/main.js|7f446d628a9aaa2b92537309062eddb4957990a8|games/end-game/v%s/pkg/end_game_bg.wasm|%s|await api.default();|await api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$slot" "$slot" "$bytes" "$bytes" >> "$REPO/deploy/cared-pages.txt"
+    printf "import { emberWasm } from '../../../wasm-progress.js?api=1';\napi = await import('./pkg/end_game.js');\nawait api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$bytes" > "$REPO/web/games/end-game/v$slot/main.js"
+    printf "games/end-game/v%s/main.js|e89e1410ab544c32cd9123be0dd2822f9e46baeb|games/end-game/v%s/pkg/end_game_bg.wasm|%s|await api.default();|await api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$slot" "$slot" "$bytes" "$bytes" >> "$REPO/deploy/cared-pages.txt"
 done
-
-# Snapshot the fixture's tracked files before adding scratch state. The git
-# shim answers ls-files from this manifest, so source-copy tests distinguish
-# repository inputs from merely present files.
-(cd "$REPO" && find . -type f -printf '%P\n' | LC_ALL=C sort) > "$SHIM_GIT_TRACKED"
-printf 'untracked scratch\n' > "$REPO/web/$END_GAME_LIVE/untracked.tmp"
 
 mkdir -p "$SEED/games/arena/v0/pkg" "$SEED/games/arena/v17" "$SEED/games/fire/v1" "$SEED/games/kings/old" "$SEED/games/pong/v1/pkg"
 mkdir -p "$SEED/games/league/old" "$SEED/games/league/v1/pkg" "$SEED/$LEAGUE_LIVE/pkg"
@@ -223,6 +228,88 @@ printf 'stale live asset\n' > "$SEED/$LEAGUE_LIVE/obsolete.css"
 printf 'frozen pong\n' > "$SEED/games/pong/v1/index.html"
 printf 'frozen pong js\n' > "$SEED/games/pong/v1/pkg/pong.js"
 printf 'frozen pong wasm\n' > "$SEED/games/pong/v1/pkg/pong_bg.wasm"
+# Exercise every retained initializer shape through the real overlay and
+# archive proof. The two League v1 units share one slot; Arena v3 lacks EOF LF.
+"$PY" - "$REPO" "$SEED" <<'PY'
+import hashlib, pathlib, sys
+
+repo, seed = map(pathlib.Path, sys.argv[1:])
+reservation = '<div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>'
+cases = [
+    ("games/arena/v0/index.html", "arena", 11,
+     "await init({ module_or_path: `./pkg/arena_bg.wasm?v=${v}` });",
+     "    const { default: init } = await import(`./pkg/arena.js?v=${v}`);", "loading", False),
+    ("games/arena/v3/index.html", "pong", 12,
+     "let ready = init({ module_or_path: `./pkg/pong_bg.wasm?v=${V}` })",
+     "    const { default: init } = await import(`./pkg/pong.js?v=${V}`);", "download-progress", True),
+    ("games/fire/v1/index.html", "fire", 13,
+     "await init({ module_or_path: `./pkg/fire_bg.wasm?v=${v}` });",
+     "    const { default: init } = await import(`./pkg/fire.js?v=${v}`);", "loading", False),
+    ("games/pong/v1/index.html", "pong", 14, "init()",
+     "    import init from './pkg/pong.js';", "loading", False),
+    ("games/pong/v2/index.html", "pong", 15,
+     "await init({ module_or_path: `./pkg/pong_bg.wasm?v=${v}` });",
+     "    const { default: init } = await import(`./pkg/pong.js?v=${v}`);", "loading", False),
+    ("games/league/v1/index.html", "league", 16, "await m.default();",
+     "const m = await import('./pkg/league.js');", "download-progress", False),
+    ("games/league/v1/ui.js", "league", 16, "await m.default();",
+     "const m = await import('./pkg/league.js');", "download-progress", False),
+    ("games/league/v2/ui.js", "league", 16, "await m.default();",
+     "const m = await import('./pkg/league.js');", "download-progress", False),
+    ("games/league/v3/ui.js", "league", 16, "await m.default();",
+     "const m = await import('./pkg/league.js');", "download-progress", False),
+]
+with (repo / "deploy/cared-pages.txt").open("a", encoding="utf-8") as listing:
+    for unit, stem, size, before, glue, wait_id, no_lf in cases:
+        path = pathlib.Path(unit)
+        inline = path.suffix == ".html"
+        reserved = wait_id == 'download-progress'
+        anchor = 'lobby-rows' if stem == 'pong' and unit.startswith('games/arena/') else 'engine-note'
+        anchor_line = f'  <div id="{anchor}"></div>\n'
+        menu = f'<div id="menu">\n{anchor_line}</div>\n' if reserved else ''
+        original = (f"{menu}<p id=\"{'loading' if reserved else wait_id}\"></p>\n<script type=\"module\">\n{glue}\n    {before}\n</script>"
+                    if inline else f"{glue}\n{before}")
+        if not inline and not (seed / path.parent / "index.html").exists():
+            (seed / path.parent).mkdir(parents=True, exist_ok=True)
+            (seed / path.parent / "index.html").write_text(f'{menu}<p id="{"loading" if reserved else wait_id}"></p>\n')
+        if not no_lf:
+            original += "\n"
+        old = original.encode()
+        archived = seed / path
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        archived.write_bytes(old)
+        wasm = path.parent / "pkg" / f"{stem}_bg.wasm"
+        selected = seed / wasm
+        selected.parent.mkdir(parents=True, exist_ok=True)
+        selected.write_bytes(b"w" * size)
+        if unit == "games/fire/v1/index.html":
+            (seed / path.parent / "pkg/pong_bg.wasm").write_bytes(b"p" * size)
+            (seed / path.parent / "pkg/pong.js").write_bytes(b"unused pong glue\n")
+        url = f"`./pkg/{stem}_bg.wasm?v=${{{'V' if 'let ready' in before else 'v'}}}`"
+        if before == "init()" or before == "await m.default();":
+            after = before.replace("()", f"({{ module_or_path: emberWasm(new URL('./pkg/{stem}_bg.wasm', import.meta.url), {size}, '{wait_id}') }})")
+        else:
+            after = before.replace(url, f"emberWasm({url}, {size}, '{wait_id}')")
+        marker = '<script type="module">\n' if inline else ''
+        new = original.replace(marker, marker + ("" if not inline else ("    " if glue.startswith("    ") else ""))
+                               + "import { emberWasm } from '../../../wasm-progress.js?api=1';\n", 1)
+        new = new.replace(before, after, 1)
+        if reserved and inline:
+            new = new.replace(anchor_line, anchor_line + f'  {reservation}\n', 1)
+        source = repo / "web" / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(new.encode())
+        blob = hashlib.sha1(b"blob " + str(len(old)).encode() + b"\0" + old).hexdigest()
+        listing.write(f"{unit}|{blob}|{wasm.as_posix()}|{size}|{before}|{after}\n")
+for slot in ('games/league/v2', 'games/league/v3'):
+    original = (seed / slot / 'index.html').read_text(encoding='utf-8')
+    (repo / 'web' / slot / 'index.html').write_text(original.replace('  <div id="engine-note"></div>\n',
+        '  <div id="engine-note"></div>\n  ' + reservation + '\n', 1), encoding='utf-8')
+PY
+# Snapshot tracked fixture source after importing seed-only page units. Scratch
+# state added below must remain invisible to the git shim.
+(cd "$REPO" && find . -type f -printf '%P\n' | LC_ALL=C sort) > "$SHIM_GIT_TRACKED"
+printf 'untracked scratch\n' > "$REPO/web/$END_GAME_LIVE/untracked.tmp"
 printf '{"v":"seed","proto":%s,"ws":"wss://old.example","league_proto":%s,"league_ws":"wss://old-league.example","mirrors":[{"url":"https://seed.example/quiet-egret.json","name":"quiet-egret"},{"url":"https://stale.example/lundi.json","name":"lundi"}],"hosts":[{"name":"new-host","ws":"wss://new.example","proto":%s,"version":"r2","league_ws":"wss://new-league.example","league_proto":%s},{"name":"lundi","ws":"wss://stale-lundi.example","proto":%s,"version":"r1"},{"name":"quiet-egret","ws":"wss://stale-egret.example","proto":%s,"version":"r1"}]}\n' \
     "$ARENA_WAS" "$LEAGUE_WAS" "$ARENA_PROTO" "$LEAGUE_PROTO" "$ARENA_PROTO" "$ARENA_PROTO" > "$SEED/server.json"
 mkdir -p "$SEED/games/end-game/v1/pkg"
@@ -276,6 +363,26 @@ else
 fi
 mkdir -p "$SHIM_PUBLISHED"
 tar -xzf "$ARCHIVE" -C "$SHIM_PUBLISHED"
+while IFS='|' read -r unit baseline wasm bytes before after; do
+    [ -n "$unit" ] || continue
+    if cmp -s "$REPO/web/$unit" "$SHIM_PUBLISHED/$unit"; then
+        ok "$unit serves its declared source unit"
+    else
+        bad "$unit was not overlaid from tracked source"
+    fi
+done < "$REPO/deploy/cared-pages.txt"
+for companion in games/league/v2/index.html games/league/v3/index.html; do
+    if cmp -s "$REPO/web/$companion" "$SHIM_PUBLISHED/$companion"; then
+        ok "$companion serves its declared reservation"
+    else
+        bad "$companion was not overlaid from tracked source"
+    fi
+done
+if [ "$(tail -c 1 "$SHIM_PUBLISHED/games/arena/v3/index.html" | od -An -tu1 | tr -d ' ')" != 10 ]; then
+    ok "Arena v3 care preserves the archived page's missing final newline"
+else
+    bad "Arena v3 care added a final newline"
+fi
 for spec in '4 17' '10 18' '11 19'; do
     set -- $spec
     slot="$1"
@@ -303,7 +410,7 @@ cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
 sed -i 's@./pkg/end_game_bg.wasm@./pkg/wrong_bg.wasm@' "$REPO/web/games/end-game/v4/main.js"
 sed -i '/^games\/end-game\/v4\//s@end_game_bg.wasm@wrong_bg.wasm@g' "$REPO/deploy/cared-pages.txt"
 if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-bundle.log" 2>&1; then bad "a wrong cared bundle was accepted"; else ok "a wrong cared bundle was refused"; fi
-contains "$(cat "$TMP/care-bundle.log")" "selected wasm is missing" "the wrong bundle names the missing selected wasm"
+contains "$(cat "$TMP/care-bundle.log")" "unsupported default initializer form" "the agreed wrong bundle reaches the default-form proof"
 cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
 cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
 sed -i '/^games\/end-game\/v4\//s@games/end-game/v4/pkg/end_game_bg.wasm@games/end-game/v10/pkg/end_game_bg.wasm@' "$REPO/deploy/cared-pages.txt"
@@ -316,12 +423,12 @@ contains "$(cat "$TMP/care-traversal.log")" "invalid cared unit path" "the path 
 cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
 sed "1s@games/end-game/v4/main.js@$END_GAME_LIVE/main.js@" "$TMP/cared-list.saved" > "$REPO/deploy/cared-pages.txt"
 if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-live-assembly.log" 2>&1; then bad "a live cared unit was accepted by assembly"; else ok "assembly refused a live cared unit"; fi
-contains "$(cat "$TMP/care-live-assembly.log")" "cared unit is live" "the assembly live-slot guard names its failure"
+contains "$(cat "$TMP/care-live-assembly.log")" "deploy-pages: cared unit is live" "the shell live-slot guard names its failure before the Python proof"
 cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
 sed -i '/^games\/end-game\/v4\//s@boot-detail@other-detail@' "$REPO/deploy/cared-pages.txt"
 sed -i 's@boot-detail@other-detail@' "$REPO/web/games/end-game/v4/main.js"
 if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-id.log" 2>&1; then bad "a changed helper id was accepted"; else ok "a changed helper id was refused"; fi
-contains "$(cat "$TMP/care-id.log")" "unsupported cared initializer form" "the changed id reaches the form proof"
+contains "$(cat "$TMP/care-id.log")" "unsupported default initializer edit" "the changed id reaches the default-form proof"
 cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
 cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
 cp "$SEED/games/end-game/v4/main.js" "$TMP/cared-seed-main.saved"
@@ -345,7 +452,7 @@ start = source.index("<<'PY'\n", start) + len("<<'PY'\n")
 end = source.index("\nPY\n", start)
 Path(sys.argv[2]).write_text(source[start:end] + "\n")
 PY
-printf 'wasm-progress.js\n' > "$TMP/care-placed.txt"
+printf 'wasm-progress.js\ngames/league/v2/index.html\ngames/league/v3/index.html\n' > "$TMP/care-placed.txt"
 run_care_proof() {
     (cd "$REPO" && python3 "$TMP/care-proof.py" "$SHIM_PUBLISHED" "$1" "$2" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12)
 }
@@ -369,6 +476,56 @@ contains "$(cat "$TMP/care-proof-live.log")" "cared unit is live" "the live-slot
 sed '1s/|17|/|0|/' "$TMP/cared-list.saved" > "$TMP/care-direct.txt"
 if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-zero.log" 2>&1; then bad "the proof accepted a zero selected size"; else ok "the proof refused a zero selected size"; fi
 contains "$(cat "$TMP/care-proof-zero.log")" "selected size is not a positive decimal integer" "the positive-size guard names its failure"
+"$PY" - "$REPO/deploy/cared-pages.txt" "$TMP/care-direct.txt" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+lines = source.read_text().splitlines()
+fields = lines[0].split('|')
+fields[3] = str(2**53)
+lines[0] = '|'.join(fields)
+dest.write_text('\n'.join(lines) + '\n')
+PY
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-unsafe-size.log" 2>&1; then bad "an unsafe selected size was accepted"; else ok "an unsafe selected size was refused"; fi
+contains "$(cat "$TMP/care-unsafe-size.log")" "selected size is not a positive decimal integer" "the safe-integer size bound names its failure"
+"$PY" - "$REPO/deploy/cared-pages.txt" "$TMP/care-direct.txt" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+lines = source.read_text().splitlines()
+fields = lines[0].split('|')
+fields[2] = 'games/end-game/v4/pkg/end_game.wasm'
+lines[0] = '|'.join(fields)
+dest.write_text('\n'.join(lines) + '\n')
+PY
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-bundle-name.log" 2>&1; then bad "an unsupported bundle name was accepted"; else ok "an unsupported bundle name was refused"; fi
+contains "$(cat "$TMP/care-bundle-name.log")" "selected wasm has unsupported bundle name" "the unsupported-bundle diagnostic names its failure"
+"$PY" - "$REPO/deploy/cared-pages.txt" "$TMP/care-direct.txt" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+lines = source.read_text().splitlines()
+for index, line in enumerate(lines):
+    fields = line.split('|')
+    if fields[0] == 'games/arena/v0/index.html':
+        fields[4] = 'init()'
+        lines[index] = '|'.join(fields)
+        break
+dest.write_text('\n'.join(lines) + '\n')
+PY
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-static-form.log" 2>&1; then bad "an unsupported static initializer was accepted"; else ok "an unsupported static initializer was refused"; fi
+contains "$(cat "$TMP/care-static-form.log")" "unsupported static initializer form" "the static-form diagnostic names its failure"
+cp "$SEED/games/end-game/v4/main.js" "$TMP/care-first-line.before"
+: > "$SEED/games/end-game/v4/main.js"
+"$PY" - "$REPO/deploy/cared-pages.txt" "$TMP/care-direct.txt" <<'PY'
+import hashlib, pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+lines = source.read_text().splitlines()
+fields = lines[0].split('|')
+fields[1] = hashlib.sha1(b'blob 0\0').hexdigest()
+lines[0] = '|'.join(fields)
+dest.write_text('\n'.join(lines) + '\n')
+PY
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-first-line.log" 2>&1; then bad "a missing first module line was accepted"; else ok "a missing first module line was refused"; fi
+contains "$(cat "$TMP/care-first-line.log")" "has no first module line" "the missing-first-line diagnostic names its failure"
+cp "$TMP/care-first-line.before" "$SEED/games/end-game/v4/main.js"
 mv "$SHIM_PUBLISHED/games/end-game/v4/pkg/end_game_bg.wasm" "$TMP/care-selected-wasm.saved"
 if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/care-proof-missing-wasm.log" 2>&1; then bad "the proof accepted a missing selected wasm"; else ok "the proof refused a missing selected wasm"; fi
 contains "$(cat "$TMP/care-proof-missing-wasm.log")" "selected wasm is missing" "the missing selected wasm is diagnosed distinctly"
@@ -392,6 +549,256 @@ PY
 if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-original.log" 2>&1; then bad "the proof accepted a commented archive initializer"; else ok "the proof refused a commented archive initializer"; fi
 contains "$(cat "$TMP/care-proof-original.log")" "archive initializer form differs" "the original-initializer guard names its failure"
 cp "$TMP/care-seed-original.txt" "$SEED/games/end-game/v4/main.js"
+# Mutate an agreed page and declaration together, then remove only the guard
+# under test from a scratch copy of the real proof. Each normal refusal must
+# become an acceptance when its guard is absent.
+probe_care_rule() {
+    local name="$1" mode="$2" unit="$3" old="$4" new="$5" rule="$6" diagnostic="$7"
+    local served="$SHIM_PUBLISHED/$unit" archive="$SEED/$unit"
+    if [ "$mode" = markup-wait ]; then
+        served="$SHIM_PUBLISHED/${unit%/*}/index.html"
+        archive="$SEED/${unit%/*}/index.html"
+    fi
+    cp "$served" "$TMP/care-served.before"
+    if [ "$mode" != art ]; then cp "$archive" "$TMP/care-archive.before"; fi
+    cp "$REPO/deploy/cared-pages.txt" "$TMP/care-list.before"
+    "$PY" - "$mode" "$unit" "$old" "$new" "$SEED" "$SHIM_PUBLISHED" "$TMP/care-list.before" "$TMP/care-direct.txt" <<'PY'
+import hashlib, pathlib, sys
+
+mode, unit, old, new = sys.argv[1:5]
+seed, served, source_list, changed_list = map(pathlib.Path, sys.argv[5:9])
+target = f"{unit.rsplit('/', 1)[0]}/index.html" if mode == "markup-wait" else unit
+actual = served / target
+if mode == "art":
+    actual.write_bytes(actual.read_bytes() + b"wrong art\n")
+else:
+    archive = seed / target
+    if mode == "inline":
+        addition = b'<script type="module">\nconst extra = true;\n</script>\n'
+        archive.write_bytes(archive.read_bytes() + addition)
+        actual.write_bytes(actual.read_bytes() + addition)
+    elif mode in ("glue", "shape", "wait", "markup-wait", "menu-live"):
+        for path in (archive, actual):
+            data = path.read_bytes()
+            assert data.count(old.encode()) == (2 if mode == "shape" else 1)
+            path.write_bytes(data.replace(old.encode(), new.encode()))
+    elif mode == "glue-extra":
+        for path in (archive, actual):
+            data = path.read_bytes()
+            assert data.count(old.encode()) == 1
+            path.write_bytes(data.replace(old.encode(), old.encode() + b"\n" + new.encode()))
+    elif mode == "bundle":
+        pass
+    else:
+        data = actual.read_bytes()
+        assert data.count(old.encode()) == 1
+        actual.write_bytes(data.replace(old.encode(), new.encode()))
+    lines = source_list.read_text().splitlines()
+    for index, line in enumerate(lines):
+        fields = line.split("|")
+        if fields[0] != unit:
+            continue
+        if mode == "edit":
+            assert fields[5].count(old) == 1
+            fields[5] = fields[5].replace(old, new)
+        elif mode == "shape":
+            assert fields[4].count(old) == fields[5].count(old) == 1
+            fields[4] = fields[4].replace(old, new)
+            fields[5] = fields[5].replace(old, new)
+            data = archive.read_bytes()
+            fields[1] = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        elif mode == "bundle":
+            assert fields[2].count(old) == 1
+            fields[2] = fields[2].replace(old, new)
+        elif mode == "markup-wait":
+            pass
+        else:
+            data = archive.read_bytes()
+            fields[1] = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        lines[index] = "|".join(fields)
+        break
+    else:
+        raise AssertionError(unit)
+    changed_list.write_text("\n".join(lines) + "\n")
+if mode == "art":
+    changed_list.write_bytes(source_list.read_bytes())
+PY
+    if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-$name.log" 2>&1; then
+        bad "$name was accepted by the intact proof"
+    else
+        ok "$name was refused by the intact proof"
+    fi
+    contains "$(cat "$TMP/care-$name.log")" "$diagnostic" "$name names its own proof failure"
+    "$PY" - "$TMP/care-proof.py" "$TMP/care-removed.py" "$rule" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:3])
+rule = sys.argv[3]
+guards = {
+    "edit": "if after != wanted:",
+    "glue": "if glue not in original or glue_imports != [glue_stem.encode()]:",
+    "static-glue": "if glue not in original or glue_imports != [glue_stem.encode()]:",
+    "inline": "if original.count(marker) != 1:",
+    "art": 'if actual[path].is_symlink() or actual[path].read_bytes() != (pathlib.Path("web") / path).read_bytes():',
+    "shape": 'if (call is None or unit.endswith(".js")\n                or (call.group(1), call.group(3), call.group(4))\n                not in (("await init", "v", ";"), ("let ready = init", "V", ""))):',
+    "bundle": 'if call.group(2) != stem:',
+    "glue-extra": 'if glue not in original or glue_imports != [glue_stem.encode()]:',
+    "wait": 'if wait_ids.ids.count(wait_id) != 1:',
+    "reservation-place": 'if reserved and wait_ids.reservation_places != [True]:',
+}
+guard = guards[rule]
+text = source.read_text()
+assert guard in text
+dest.write_text(text.replace(guard, "if False:"))
+PY
+    if (cd "$REPO" && "$PY" "$TMP/care-removed.py" "$SHIM_PUBLISHED" "$TMP/care-direct.txt" "$TMP/care-placed.txt" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12) > "$TMP/care-$name-removed.log" 2>&1; then
+        ok "$name goes red when its rule is removed"
+    else
+        bad "$name still fails after its rule was removed"
+        tail -10 "$TMP/care-$name-removed.log" >&2
+    fi
+    cp "$TMP/care-served.before" "$served"
+    if [ "$mode" != art ]; then cp "$TMP/care-archive.before" "$archive"; fi
+}
+probe_care_rule path-edit edit games/arena/v3/index.html "'download-progress'" "'boot-detail'" edit "unsupported path initializer edit"
+probe_care_rule static-edit edit games/pong/v1/index.html "'loading'" "'boot-detail'" edit "unsupported static initializer edit"
+probe_care_rule league-edit edit games/league/v1/index.html "'download-progress'" "'boot-detail'" edit "unsupported default initializer edit"
+probe_care_rule path-glue glue games/arena/v3/index.html ./pkg/pong.js ./pkg/foreign.js glue "path initializer glue differs"
+probe_care_rule static-glue glue games/pong/v1/index.html ./pkg/pong.js ./pkg/foreign.js static-glue "static initializer glue differs"
+probe_care_rule default-glue glue games/end-game/v4/main.js ./pkg/end_game.js ./pkg/foreign.js glue "default initializer glue differs"
+probe_care_rule inline-module inline games/pong/v1/index.html ignored ignored inline "requires one inline module script"
+probe_care_rule league-art art games/league/v2/art/arena.webp ignored ignored art "changed tracked art overlay"
+probe_care_rule path-shape shape games/arena/v3/index.html '${V}' '${v}' shape "unsupported path initializer form"
+probe_care_rule fire-bundle bundle games/fire/v1/index.html fire_bg.wasm pong_bg.wasm bundle "selected wasm differs from path initializer bundle"
+probe_care_rule default-glue-bundle glue-extra games/league/v1/index.html "m = await import('./pkg/league.js')" "m = await import('./pkg/foreign.js')" glue-extra "default initializer glue differs"
+probe_care_rule path-glue-bundle glue-extra games/arena/v3/index.html 'await import(`./pkg/pong.js?v=${V}`)' 'await import(`./pkg/foreign.js?v=${V}`)' glue-extra "path initializer glue differs"
+probe_care_rule static-glue-bundle glue-extra games/pong/v1/index.html "import init from './pkg/pong.js';" "import init from './pkg/foreign.js';" glue-extra "static initializer glue differs"
+probe_care_rule default-wait markup-wait games/end-game/v4/main.js 'id="boot-detail"' 'id="other"' wait "wait id is absent from page markup"
+probe_care_rule path-wait wait games/arena/v0/index.html 'id="loading"' 'id="other"' wait "wait id is absent from page markup"
+probe_care_rule static-wait wait games/pong/v1/index.html 'id="loading"' 'id="other"' wait "wait id is absent from page markup"
+probe_care_rule reservation-live menu-live games/arena/v3/index.html '<div id="menu">' '<div id="menu" role="status">' reservation-place "reservation is outside the visible menu or inside a live region"
+probe_reservation() {
+    local name="$1" unit="$2" mode="$3" diagnostic="$4"
+    local served="$SHIM_PUBLISHED/$unit"
+    cp "$served" "$TMP/reservation-before"
+    "$PY" - "$served" "$mode" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+mode = sys.argv[2]
+source = path.read_bytes()
+line = next(line for line in source.splitlines(keepends=True) if b'id="download-progress"' in line)
+if mode == 'missing':
+    changed = source.replace(line, b'', 1)
+elif mode == 'wrong':
+    changed = source.replace(b'id="download-progress"', b'id="wrong-progress"', 1)
+elif mode == 'duplicate':
+    changed = source.replace(line, line + line, 1)
+elif mode == 'misplaced':
+    anchor = b'lobby-rows' if b'games/arena/' in str(path).encode() else b'engine-note'
+    anchor_line = next(item for item in source.splitlines(keepends=True) if b'id="' + anchor + b'"' in item)
+    changed = source.replace(line, b'', 1).replace(anchor_line, line + anchor_line, 1)
+elif mode == 'extra':
+    changed = source + b'unrelated edit\n'
+else:
+    raise AssertionError(mode)
+path.write_bytes(changed)
+PY
+    if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/reservation-$name.log" 2>&1; then
+        bad "$name was accepted by the proof"
+    else
+        ok "$name was refused by the proof"
+    fi
+    contains "$(cat "$TMP/reservation-$name.log")" "$diagnostic" "$name names its own refusal"
+    "$PY" - "$TMP/care-proof.py" "$TMP/care-removed.py" "$unit" "$mode" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:3])
+guard = ('if actual_companion != expected_markup:' if sys.argv[4] == 'extra'
+         else 'check_reservation(companion, actual_companion, expected_markup)' if sys.argv[3].startswith('games/league/v')
+         else 'check_reservation(unit, actual_unit, expected)')
+text = source.read_text()
+assert text.count(guard) == 1
+dest.write_text(text.replace(guard, 'if False:' if sys.argv[4] == 'extra' else 'pass', 1))
+PY
+    if (cd "$REPO" && "$PY" "$TMP/care-removed.py" "$SHIM_PUBLISHED" deploy/cared-pages.txt "$TMP/care-placed.txt" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12) > "$TMP/reservation-$name-removed.log" 2>&1; then
+        ok "$name goes red when its reservation check is removed"
+    elif grep -Fq "$diagnostic" "$TMP/reservation-$name-removed.log"; then
+        bad "$name still has its diagnostic without the reservation check"
+    else
+        ok "$name goes red when its reservation check is removed"
+    fi
+    cp "$TMP/reservation-before" "$served"
+}
+probe_reservation reservation-missing games/arena/v3/index.html missing "reservation is missing"
+probe_reservation reservation-wrong games/arena/v3/index.html wrong "reservation ID or markup differs"
+probe_reservation reservation-misplaced games/arena/v3/index.html misplaced "reservation is misplaced"
+probe_reservation reservation-duplicate games/arena/v3/index.html duplicate "reservation is duplicated"
+probe_reservation companion-missing games/league/v2/index.html missing "reservation is missing"
+probe_reservation companion-misplaced games/league/v3/index.html misplaced "reservation is misplaced"
+probe_reservation companion-extra games/league/v2/index.html extra "companion reservation differs"
+cp "$TMP/care-placed.txt" "$TMP/care-placed-before"
+sed -i '/games\/league\/v2\/index.html/d' "$TMP/care-placed.txt"
+if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/companion-unplaced.log" 2>&1; then bad "an unplaced League companion was accepted"; else ok "an unplaced League companion was refused"; fi
+contains "$(cat "$TMP/companion-unplaced.log")" "companion was not placed" "the companion path names its own refusal"
+"$PY" - "$TMP/care-proof.py" "$TMP/care-removed.py" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+text = source.read_text()
+guard = 'if companion not in placed_file.read_text(encoding="utf-8").splitlines():'
+assert text.count(guard) == 1
+dest.write_text(text.replace(guard, 'if False:', 1))
+PY
+if (cd "$REPO" && "$PY" "$TMP/care-removed.py" "$SHIM_PUBLISHED" deploy/cared-pages.txt "$TMP/care-placed.txt" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12) > "$TMP/companion-unplaced-removed.log" 2>&1; then
+    ok "the companion placement check goes red when removed"
+else
+    bad "the companion placement check still fails without its guard"
+    tail -10 "$TMP/companion-unplaced-removed.log" >&2
+fi
+cp "$TMP/care-placed-before" "$TMP/care-placed.txt"
+probe_import_position() {
+    local name="$1" unit="$2" mode="$3" served="$SHIM_PUBLISHED/$2"
+    cp "$served" "$TMP/care-import.before"
+    "$PY" - "$served" "$mode" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+data = path.read_bytes()
+line = b"import { emberWasm } from '../../../wasm-progress.js?api=1';\n"
+if sys.argv[2] == "external":
+    assert data.startswith(line)
+    rest = data[len(line):]
+    next_line, suffix = rest.split(b"\n", 1)
+    path.write_bytes(next_line + b"\n" + line + suffix)
+else:
+    old = b"    " + line
+    assert data.count(old) == 1
+    path.write_bytes(data.replace(old, line, 1))
+PY
+    if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/care-$name.log" 2>&1; then
+        bad "$name was accepted"
+    else
+        ok "$name was refused"
+    fi
+    contains "$(cat "$TMP/care-$name.log")" "helper import is not the first module line" "$name names the import placement rule"
+    "$PY" - "$TMP/care-proof.py" "$TMP/care-removed.py" <<'PY'
+import pathlib, sys
+source, dest = map(pathlib.Path, sys.argv[1:])
+text = source.read_text()
+guard = "if not actual_unit.startswith(indent + import_line, position):"
+assert guard in text
+dest.write_text(text.replace(guard, "if False:"))
+PY
+    if (cd "$REPO" && "$PY" "$TMP/care-removed.py" "$SHIM_PUBLISHED" deploy/cared-pages.txt "$TMP/care-placed.txt" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12) > "$TMP/care-$name-removed.log" 2>&1; then
+        bad "$name escaped the remaining archive check"
+    else
+        ok "$name still fails the archive check without the placement rule"
+    fi
+    if grep -Fq 'helper import is not the first module line' "$TMP/care-$name-removed.log"; then
+        bad "$name did not go red when its placement rule was removed"
+    else
+        ok "$name goes red when its placement rule is removed"
+    fi
+    cp "$TMP/care-import.before" "$served"
+}
+probe_import_position external-import games/end-game/v4/main.js external
+probe_import_position inline-indent games/pong/v1/index.html inline
 if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "the archive build attempted a branch push"; else ok "the archive build attempted no branch push"; fi
 ARGV="$(cat "$SHIM_LOG")"
 contains "$ARGV" "cargo [build] [--locked] [--target] [wasm32-unknown-unknown] [--release] [-p] [what-is-this] [--lib]" "what-is-this is built as a wasm library by the type-staging owner"
@@ -477,7 +884,7 @@ for module in main dialogue castle-audio castle-ui quality voice-lines; do
 done
 contains "$ARGV" "[-p] [end-game] [--lib]" "End Game is built as an Ember wasm library"
 if [ "$END_GAME_LIVE" != games/end-game/v1 ]; then
-    if diff -r "$SEED/games/end-game/v1" "$SHIM_PUBLISHED/games/end-game/v1" > "$TMP/end-game-v1.diff"; then ok "frozen End Game v1 remains byte-identical"; else bad "frozen End Game v1 changed"; fi
+    if retained_siblings_equal games/end-game/v1 > "$TMP/end-game-v1.diff"; then ok "End Game v1 retains every file except its declared cared units"; else bad "End Game v1 changed beyond its declared care"; fi
 fi
 for f in index.html main.js pkg/what_is_this.js pkg/what_is_this_bg.wasm; do
     if [ -f "$SHIM_PUBLISHED/games/what-is-this/v1/$f" ]; then
@@ -507,8 +914,8 @@ else
     bad "League is missing the source build stamp"
 fi
 if [ "$LEAGUE_LIVE" != games/league/v1 ]; then
-    if diff -r "$SEED/games/league/v1" "$SHIM_PUBLISHED/games/league/v1" > "$TMP/league-v1.diff"; then
-        ok "frozen League v1 is preserved byte-for-byte"
+    if retained_siblings_equal games/league/v1 > "$TMP/league-v1.diff"; then
+        ok "League v1 retains every file except its declared cared units"
     else
         bad "frozen League v1 changed"
         cat "$TMP/league-v1.diff" >&2
@@ -760,29 +1167,28 @@ else
     ok "assembled Arena settings loader has no stale cache key"
 fi
 contains "$(cat "$REPO/web/$ARENA_LIVE/index.html")" 'main.js?v=1' "Arena source bootstrap remains pinned at v=1"
-for f in index.html settings.js; do
-    if cmp -s "$SEED/games/arena/v17/$f" "$SHIM_PUBLISHED/games/arena/v17/$f"; then
-        ok "archived Arena $f is untouched"
-    else
-        bad "archived Arena $f was rewritten"
-    fi
-done
-if diff -r "$SEED/games/arena/v0" "$SHIM_PUBLISHED/games/arena/v0" > "$TMP/arena-v0.diff"; then
-    ok "frozen Arena v0 remains byte-identical to the seed"
+if retained_siblings_equal games/arena/v17 > "$TMP/arena-v17.diff"; then
+    ok "Arena v17 retains every file except its declared cared unit"
+else
+    bad "Arena v17 changed beyond its declared care"
+fi
+if retained_siblings_equal games/arena/v0 > "$TMP/arena-v0.diff"; then
+    ok "Arena v0 retains every file except its declared cared unit"
 else
     bad "frozen Arena v0 changed"
     cat "$TMP/arena-v0.diff" >&2
 fi
 while IFS= read -r seed_file; do
     relative="${seed_file#"$SEED/games/arena/v0/"}"
+    [ "$relative" = index.html ] && continue
     seed_sha="$(sha256sum "$seed_file" | cut -d ' ' -f 1)"
     assembled_sha="$(sha256sum "$SHIM_PUBLISHED/games/arena/v0/$relative" | cut -d ' ' -f 1)"
-    is "$assembled_sha" "$seed_sha" "frozen Arena v0 $relative keeps its seed SHA-256"
+    is "$assembled_sha" "$seed_sha" "Arena v0 retained sibling $relative keeps its seed SHA-256"
 done < <(find "$SEED/games/arena/v0" -type f | sort)
-if grep -Fq "git [ls-files] [-z] [--] [web/games/arena/v0]" "$SHIM_LOG"; then
-    bad "the assembler read Arena v0 source files"
+if cmp -s "$REPO/web/games/arena/v0/index.html" "$SHIM_PUBLISHED/games/arena/v0/index.html"; then
+    ok "Arena v0 serves only its declared source page overlay"
 else
-    ok "the assembler leaves Arena v0 entirely to the seed"
+    bad "Arena v0 failed to serve its cared page"
 fi
 while IFS= read -r f; do
     name="${f#"$SHIM_PUBLISHED/labs/julibrot/"}"
@@ -880,11 +1286,20 @@ done
     --stamped "$ARENA_LIVE/main.js"
 mkdir -p "$EXPECTED/games/league/v2"
 cp -R "$REPO/web/games/league/v2/art" "$EXPECTED/games/league/v2/"
+rm "$EXPECTED/games/league/v2/art/README.md"
 for page in games/kings/v1/index.html "$LEAGUE_LIVE/index.html" "$LEAGUE_LIVE/ui.js"; do
     sed -i "s/loader\\.js?v=1/loader.js?v=$STAMP/" "$EXPECTED/$page"
 done
 sed -i "s/main\\.js?v=1/main.js?v=$STAMP/" "$EXPECTED/games/kings/v1/index.html"
 sed -i "s/ui\\.js?v=1/ui.js?v=$STAMP/" "$EXPECTED/$LEAGUE_LIVE/index.html"
+while IFS='|' read -r unit baseline wasm bytes before after; do
+    [ -n "$unit" ] || continue
+    mkdir -p "$(dirname "$EXPECTED/$unit")"
+    cp "$REPO/web/$unit" "$EXPECTED/$unit"
+done < "$REPO/deploy/cared-pages.txt"
+for companion in games/league/v2/index.html games/league/v3/index.html; do
+    cp "$REPO/web/$companion" "$EXPECTED/$companion"
+done
 for game in arena fire kings league; do
     if diff -r "$EXPECTED/games/$game" "$SHIM_PUBLISHED/games/$game" > "$TMP/$game.diff"; then
         ok "$game Pages tree is unchanged"
