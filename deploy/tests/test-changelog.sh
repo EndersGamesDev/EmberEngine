@@ -56,8 +56,6 @@
 # predate build stamps and have no publication to check. Historical rows with
 # a published field retain their publication-derived stamp checks.
 # The ledger is a flat document with a closed whitelist of nonblank lines:
-# A tag name may occur in only one release row, including during an ordinary
-# check. A release-formatted line is invalid under Pending.
 #
 #   1. exactly `# Changelog`;
 #   2. `## ` plus nonempty heading text that does not start with `#` or end
@@ -70,6 +68,8 @@
 #   5. prose beginning with an ASCII letter, `"` or `**`, where `**` is
 #      immediately followed by a non-asterisk, non-space character.
 #
+# A tag name may occur in only one release row, including during an ordinary
+# check. A release-formatted line is invalid under Pending.
 # Angle brackets are forbidden anywhere, and a line made only from three or
 # more asterisks and whitespace is forbidden. Release-looking text outside
 # the positional line is prose. The line-oriented checker and GitHub's
@@ -130,8 +130,10 @@ check_ember_identity() {
         return 1
     fi
     tag_version="${name#ember-}"
-    if [[ ! "$tag_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-            || [ "$version" != "$tag_version" ]; then
+    if [[ ! "$tag_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+        bad "$section $version: tag $name has a noncanonical version suffix"
+    fi
+    if [ "$version" != "$tag_version" ]; then
         bad "$section $version: heading must equal tag $name suffix"
     fi
     if [ "$pnum" != "-" ] || [ "$plauncher" != "-" ] || [ "$kind" != "sha" ] \
@@ -836,7 +838,7 @@ self_test() {
     printf 'ROW\tEmber\t01.1.0\t-\t-\tstamp %s\tsha\t%s\tember-01.1.0\t-\t-\t-\t2026-09-11\tno proto · stamp %s · source `%s` · tag `ember-01.1.0`\n' \
         "$ember_stamp" "$ember_source" "$ember_stamp" "$ember_source" > "$ember_bad"
     check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
-        "heading must equal tag ember-01.1.0 suffix" "self-test rejects a noncanonical Ember semver"
+        "tag ember-01.1.0 has a noncanonical version suffix" "self-test rejects a noncanonical Ember semver"
 
     printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\tno proto · stamp %s · source `%s` · tag `ember-1.1.0`\n' \
         "$ember_stamp" "$commit" "$ember_stamp" "$commit" > "$ember_bad"
@@ -1362,8 +1364,9 @@ GAMES="$REPO/web/games.json"
 [ -f "$CHANGELOG" ] || { echo "test-changelog: no CHANGELOG.md at $CHANGELOG" >&2; exit 1; }
 [ -f "$GAMES" ] || { echo "test-changelog: no web/games.json at $GAMES" >&2; exit 1; }
 
-PARSED="$(mktemp "$HERE/.changelog-parsed.XXXXXX")" || { echo "test-changelog: cannot create parsed ledger temporary file" >&2; exit 1; }
-LAUNCHER="$(mktemp "$HERE/.changelog-launcher.XXXXXX")" || { rm -f "$PARSED"; echo "test-changelog: cannot create launcher temporary file" >&2; exit 1; }
+TEMP_ROOT="${TMPDIR:-/tmp}"
+PARSED="$(mktemp "$TEMP_ROOT/ember-changelog-parsed.XXXXXX")" || { echo "test-changelog: cannot create parsed ledger temporary file" >&2; exit 1; }
+LAUNCHER="$(mktemp "$TEMP_ROOT/ember-changelog-launcher.XXXXXX")" || { rm -f "$PARSED"; echo "test-changelog: cannot create launcher temporary file" >&2; exit 1; }
 trap 'rm -f "$PARSED" "$LAUNCHER"' EXIT
 
 echo "== the file parses =="

@@ -50,6 +50,20 @@ write_forbidden_gh() {
     chmod +x "$path"
 }
 
+write_recording_gh() {
+    local path="$1"
+    cat > "$path" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG"
+if [ "$1" = release ] && [ "$2" = view ]; then
+    [ "${GH_VIEW_EXISTS:-}" = 1 ]
+    exit $?
+fi
+exit 0
+SH
+    chmod +x "$path"
+}
+
 capture_plan() {
     GH="$TEST_WORK/gh-forbidden" bash "$RELEASE_SCRIPT" \
         > "$TEST_WORK/plan.out" 2> "$TEST_WORK/plan.err"
@@ -65,6 +79,75 @@ capture_selected_draft_plan() {
     local tag="$1"
     GH="$TEST_WORK/gh-forbidden" bash "$RELEASE_SCRIPT" --tag "$tag" --draft \
         > "$TEST_WORK/selected-draft-plan.out" 2> "$TEST_WORK/selected-draft-plan.err"
+}
+
+check_bulk_refusal() {
+    local needle="$1" label="$2" output
+    : > "$TEST_WORK/gh.log"
+    if output="$(GITHUB_RELEASES_REPO="$REPO" GH="$TEST_WORK/gh-record" \
+            GH_LOG="$TEST_WORK/gh.log" bash "$RELEASE_SCRIPT" \
+            --apply 2>&1)"; then
+        bad "$label was accepted"
+    elif [[ "$output" == *"$needle"* ]] && [ ! -s "$TEST_WORK/gh.log" ]; then
+        ok "$label refuses before any release command"
+    else
+        bad "$label returned the wrong result or invoked the release command: $output"
+    fi
+}
+
+check_single_publish() {
+    local tag="$1" latest="$2" label="$3" existing="${4:-}" output
+    : > "$TEST_WORK/gh.log"
+    if output="$(GITHUB_RELEASES_REPO="$REPO" GH="$TEST_WORK/gh-record" \
+            GH_LOG="$TEST_WORK/gh.log" GH_VIEW_EXISTS="$existing" \
+            bash "$RELEASE_SCRIPT" --apply --tag "$tag" 2>&1)" \
+            && awk -v tag="$tag" -v latest="$latest" '
+                $1 == "release" && ($2 == "create" || $2 == "edit") {
+                    count++
+                    if ($3 != tag || $0 !~ "--latest=" latest || $0 ~ "--latest=" (latest == "true" ? "false" : "true")) bad++
+                }
+                END { exit !(count == 1 && bad == 0) }
+            ' "$TEST_WORK/gh.log"; then
+        ok "$label publishes with latest=$latest"
+    else
+        bad "$label failed or recorded the wrong latest value: $output"
+    fi
+}
+
+check_dry_without_latest() {
+    local label="$1"
+    if GITHUB_RELEASES_REPO="$REPO" GH="$TEST_WORK/gh-forbidden" \
+            bash "$RELEASE_SCRIPT" > "$TEST_WORK/dry.out" 2> "$TEST_WORK/dry.err" \
+            && grep -Fq 'dry-run has no latest nomination' "$TEST_WORK/dry.err" \
+            && awk '
+                /^github-releases: plan release / {
+                    count++
+                    if ($0 !~ / latest=false /) bad++
+                }
+                END { exit !(count > 0 && bad == 0) }
+            ' "$TEST_WORK/dry.out"; then
+        ok "$label keeps dry-run usable and nominates none"
+    else
+        bad "$label failed its dry-run or nominated a release"
+    fi
+}
+
+check_recorded_latest() {
+    local kind="$1" selected="$2" label="$3"
+    if awk -v kind="$kind" -v wanted="$selected" '
+        $1 == "release" && $2 == kind {
+            count++
+            if ($0 !~ /--latest=(true|false)/) missing++
+            if ($0 ~ /--latest=true/) { true_count++; true_tag=$3 }
+            last_tag=$3
+        }
+        END { exit !(count > 0 && missing == 0 && true_count == 1 &&
+                     true_tag == wanted && last_tag == wanted) }
+    ' "$TEST_WORK/gh.log"; then
+        ok "$label gives only its final release explicit latest=true"
+    else
+        bad "$label did not record explicit flags and final nomination"
+    fi
 }
 
 derive_repository_releases() {
@@ -125,6 +208,17 @@ write_fixture_games() {
           "path": "games/fixture/v0/"
         }
       ]
+    },
+    {
+      "id": "arena",
+      "title": "Killshot",
+      "versions": [
+        {
+          "v": "v31",
+          "version": "31.0.0",
+          "path": "games/arena/v31/"
+        }
+      ]
     }
   ]
 }
@@ -155,6 +249,8 @@ write_fixture_changelog() {
 self_test() {
     local started=$SECONDS fixture commit pending_commit notes release_line
     local pending_line pending_stamp expected_header output
+    local arena_commit lab_commit ember_commit game_commit untagged_commit selected
+    local fixture_tag_count
     fixture="$(mktemp -d -t ember-github-release-fixture-XXXXXX)" || {
         echo "test-github-releases: unable to create self-test fixture directory" >&2
         exit 1
@@ -225,6 +321,38 @@ self_test() {
 
     cp "$fixture/CHANGELOG.md" "$fixture/CHANGELOG.saved"
     {
+        printf '\n## Pending\n\n### Release preparation\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-1.0.0`\n\n' "$commit"
+        printf 'A note mentions tag `fixture-1.1.0` without owning it.\n\n'
+        printf '### Malformed apparent release\n\n'
+        printf 'no proto · stamp — · source missing · tag `fixture-2.0.0`\n\n'
+        printf '### Six-field apparent release\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.0.0` · extra · extra\n' "$commit"
+    } >> "$fixture/CHANGELOG.md"
+    if output="$(changelog_entry_for fixture-1.0.0)" \
+            && [[ "$output" == *'Fixture release prose, retained verbatim.'* ]]; then
+        ok "Pending release line does not duplicate a real entry"
+    else
+        bad "Pending release line displaced or duplicated the real entry: $output"
+    fi
+    if output="$(changelog_entry_for fixture-2.0.0)" && [ -z "$output" ]; then
+        ok "malformed and six-field Pending lines cannot supply an entry"
+    else
+        bad "Pending apparent release supplied an entry: $output"
+    fi
+    {
+        printf '\n## Pending   \n\n### Trailing spaces\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.2.0`\n' "$commit"
+    } >> "$fixture/CHANGELOG.md"
+    if output="$(changelog_entry_for fixture-2.2.0)" && [ -z "$output" ]; then
+        ok "Pending heading with trailing blanks supplies no entry"
+    else
+        bad "Pending heading with trailing blanks supplied an entry: $output"
+    fi
+    mv "$fixture/CHANGELOG.saved" "$fixture/CHANGELOG.md"
+
+    cp "$fixture/CHANGELOG.md" "$fixture/CHANGELOG.saved"
+    {
         printf '\n### v1 — 2026-09-07\n\n'
         printf 'no proto · stamp — · source `%s` · tag `fixture-1.1.0` (pending)\n' "$commit"
     } >> "$fixture/CHANGELOG.md"
@@ -277,11 +405,160 @@ self_test() {
     [ "$RELEASE_TITLE" = "Heap Lab 0.1.0" ] && ok "lab title derives from its id" || bad "lab title is '$RELEASE_TITLE'"
     [ "$RELEASE_PATH" = "labs/heap/" ] && ok "lab release path derives from its directory" || bad "lab path is '$RELEASE_PATH'"
 
+    write_recording_gh "$fixture/gh-record"
+    git -C "$fixture" config status.showUntrackedFiles no
+    git -C "$fixture" tag -d ember-1.0.0 arena-1.0.0 >/dev/null
+    mkdir -p "$fixture/web/labs/julibrot"
+    {
+        printf '\n## Killshot (arena)\n\n### v31 — 2026-09-11\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `arena-31.0.0`\n\n' "$commit"
+        printf '### v32 — 2026-09-12\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `arena-32.0.0`\n\n' "$commit"
+        printf '## Julibrot Lab\n\n### v1 — 2026-09-11\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `julibrot-1.3.0`\n\n' "$commit"
+        printf '## Ember\n\n### 1.1.0 — 2026-09-12\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `ember-1.1.0`\n\n' "$commit"
+        printf '## Fixture Game\n\n### v2 — 2026-09-13\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.2.0`\n\n' "$commit"
+        printf '### v0 — 2026-09-14\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-0.2.0`\n' "$commit"
+        printf '\n### v3 — 2026-09-15\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-3.0.0`\n' "$commit"
+    } >> "$fixture/CHANGELOG.md"
+    git -C "$fixture" add CHANGELOG.md
+    git -C "$fixture" commit -qm 'fixture latest entries'
+    arena_commit="$(git -C "$fixture" rev-parse HEAD)"
+    git -C "$fixture" tag -a arena-31.0.0 -m 'fixture higher Arena tag' "$arena_commit"
+    git -C "$fixture" commit --allow-empty -qm 'fixture lab promotion'
+    lab_commit="$(git -C "$fixture" rev-parse HEAD)"
+    git -C "$fixture" tag -a julibrot-1.3.0 -m 'fixture lab tag' "$lab_commit"
+    git -C "$fixture" update-ref refs/remotes/origin/main "$lab_commit"
+    if selected="$(promoted_latest_tag)" && [ "$selected" = julibrot-1.3.0 ]; then
+        ok "lab at main wins without an Ember tag despite higher Arena version"
+    else
+        bad "lab at main was not selected: $selected"
+    fi
+
+    git -C "$fixture" commit --allow-empty -qm 'fixture Ember ahead of main'
+    ember_commit="$(git -C "$fixture" rev-parse HEAD)"
+    git -C "$fixture" tag -a ember-1.1.0 -m 'fixture unpromoted Ember tag' "$ember_commit"
+    if selected="$(promoted_latest_tag)" && [ "$selected" = julibrot-1.3.0 ]; then
+        ok "Ember tag ahead of main cannot displace the promoted lab"
+    else
+        bad "unpromoted Ember displaced the lab: $selected"
+    fi
+    if output="$(GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-forbidden" \
+            bash "$RELEASE_SCRIPT" --tag ember-1.1.0 --draft 2>&1)" \
+            && [[ "$output" == *'plan release ember-1.1.0'* \
+            && "$output" == *'--draft=true'* && "$output" == *'--latest=false'* ]]; then
+        ok "unpromoted Ember draft nominates no latest release"
+    else
+        bad "unpromoted Ember draft planned a latest nomination or failed: $output"
+    fi
+
+    git -C "$fixture" commit --allow-empty -qm 'fixture later game promotion'
+    game_commit="$(git -C "$fixture" rev-parse HEAD)"
+    git -C "$fixture" tag -a fixture-2.2.0 -m 'fixture later game tag' "$game_commit"
+    git -C "$fixture" branch -M main
+    git -C "$fixture" update-ref refs/remotes/origin/main "$game_commit"
+    if selected="$(promoted_latest_tag)" && [ "$selected" = fixture-2.2.0 ]; then
+        ok "later game promotion replaces Ember as latest"
+    else
+        bad "later game was not selected: $selected"
+    fi
+    git -C "$fixture" update-ref refs/remotes/origin/main "$lab_commit"
+    check_bulk_refusal "bulk --apply requires HEAD at refreshed origin/main" "bulk HEAD outside promoted main"
+    git -C "$fixture" update-ref refs/remotes/origin/main "$game_commit"
+    if GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-forbidden" \
+            bash "$RELEASE_SCRIPT" > "$fixture/plan.out" 2> "$fixture/plan.err" \
+            && awk '
+                /^github-releases: plan release / {
+                    count++
+                    if ($0 !~ / latest=(true|false) /) missing++
+                    if ($0 ~ / latest=true /) { true_count++; true_tag=$4 }
+                    last_tag=$4
+                }
+                END { exit !(count > 1 && missing == 0 && true_count == 1 &&
+                             true_tag == "fixture-2.2.0" && last_tag == true_tag) }
+            ' "$fixture/plan.out"; then
+        ok "bulk dry-run places the promoted game last with one latest nomination"
+    else
+        bad "bulk dry-run order or latest flags differ"
+    fi
+
+    : > "$fixture/gh.log"
+    if GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-record" \
+            GH_LOG="$fixture/gh.log" bash "$RELEASE_SCRIPT" --apply \
+            > "$fixture/apply.out" 2> "$fixture/apply.err"; then
+        check_recorded_latest create fixture-2.2.0 "bulk create"
+    else
+        bad "bulk create with recording release command failed"
+    fi
+    : > "$fixture/gh.log"
+    if GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-record" \
+            GH_LOG="$fixture/gh.log" GH_VIEW_EXISTS=1 bash "$RELEASE_SCRIPT" --apply \
+            > "$fixture/apply.out" 2> "$fixture/apply.err"; then
+        check_recorded_latest edit fixture-2.2.0 "bulk edit"
+    else
+        bad "bulk edit with recording release command failed"
+    fi
+    check_single_publish fixture-2.2.0 true "single-tag promoted game"
+    git -C "$fixture" checkout -q --detach "$arena_commit"
+    check_single_publish arena-31.0.0 false "older single-tag release"
+    git -C "$fixture" checkout -q --detach "$ember_commit"
+    check_single_publish ember-1.1.0 false "unpromoted Ember release"
+    git -C "$fixture" switch -q main
+
+    git -C "$fixture" update-ref -d refs/remotes/origin/main
+    : > "$fixture/gh.log"
+    if GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-record" \
+            GH_LOG="$fixture/gh.log" bash "$RELEASE_SCRIPT" --apply --tag fixture-2.2.0 --draft \
+            > "$fixture/apply.out" 2> "$fixture/apply.err" \
+            && grep -Fq -- '--draft=true' "$fixture/gh.log" \
+            && grep -Fq -- '--latest=false' "$fixture/gh.log" \
+            && ! grep -Fq -- '--latest=true' "$fixture/gh.log"; then
+        ok "draft needs no main identity and nominates none"
+    else
+        bad "draft required main or nominated latest"
+    fi
+    check_single_publish fixture-2.2.0 false "missing main ref"
+    check_bulk_refusal "origin/main is missing" "bulk missing main ref"
+    check_dry_without_latest "missing main ref"
+
+    git -C "$fixture" commit --allow-empty -qm 'fixture untagged tip'
+    untagged_commit="$(git -C "$fixture" rev-parse HEAD)"
+    git -C "$fixture" reset -q --hard "$game_commit"
+    git -C "$fixture" update-ref refs/remotes/origin/main "$untagged_commit"
+    check_single_publish fixture-2.2.0 false "rerun after main moved" 1
+    check_bulk_refusal "no eligible annotated stable release tag" "bulk main without a release tag"
+    check_dry_without_latest "main without a release tag"
+    git -C "$fixture" tag -a fixture-0.2.0 -m 'fixture prerelease only' "$untagged_commit"
+    git -C "$fixture" checkout -q --detach "$untagged_commit"
+    check_single_publish fixture-0.2.0 false "prerelease at main"
+    git -C "$fixture" switch -q main
+    check_bulk_refusal "no eligible annotated stable release tag" "bulk prerelease-only main tip"
+    git -C "$fixture" tag -d fixture-0.2.0 >/dev/null
+    git -C "$fixture" tag fixture-3.0.0 "$untagged_commit"
+    check_bulk_refusal "no eligible annotated stable release tag" "bulk lightweight-only main tip"
+    git -C "$fixture" tag -d fixture-3.0.0 >/dev/null
+    git -C "$fixture" tag -a fixture-3.1.0 -m 'fixture without ledger entry' "$untagged_commit"
+    check_bulk_refusal "no eligible annotated stable release tag" "bulk tag without exact ledger entry"
+    git -C "$fixture" tag -d fixture-3.1.0 >/dev/null
+
+    git -C "$fixture" update-ref refs/remotes/origin/main "$game_commit"
+    git -C "$fixture" tag -d ember-1.1.0 >/dev/null
+    git -C "$fixture" tag -a ember-1.1.0 -m 'fixture second eligible tag' "$game_commit"
+    check_single_publish fixture-2.2.0 true "first tag at shared promoted commit"
+    check_single_publish ember-1.1.0 true "second tag at shared promoted commit"
+    check_bulk_refusal "several eligible release tags" "bulk two eligible tags at main"
+    git -C "$fixture" tag -d ember-1.1.0 >/dev/null
+
+    fixture_tag_count="$(git -C "$fixture" tag -l | wc -l)"
     if [ "$FAILURES" -eq 0 ]; then
-        echo "SELF-TEST PASS: $CHECKS checks, 7 tags, 0 failures, $((SECONDS - started))s wall"
+        echo "SELF-TEST PASS: $CHECKS checks, $fixture_tag_count tags, 0 failures, $((SECONDS - started))s wall"
         return 0
     fi
-    echo "SELF-TEST FAIL: $CHECKS checks, 7 tags, $FAILURES failure(s), $((SECONDS - started))s wall" >&2
+    echo "SELF-TEST FAIL: $CHECKS checks, $fixture_tag_count tags, $FAILURES failure(s), $((SECONDS - started))s wall" >&2
     return 1
 }
 
@@ -303,7 +580,13 @@ write_forbidden_gh "$TEST_WORK/gh-forbidden"
 REPO="$ROOT"
 CHANGELOG="$ROOT/CHANGELOG.md"
 GAMES="$ROOT/web/games.json"
-LATEST_TAG="$(latest_arena_tag)"
+LATEST_TAG=""
+if LATEST_TAG="$(promoted_latest_tag 2> "$TEST_WORK/selection.err")"; then
+    SELECTED_AT_MAIN=true
+else
+    LATEST_TAG=""
+    SELECTED_AT_MAIN=false
+fi
 release_tags > "$TEST_WORK/tags"
 tag_count="$(wc -l < "$TEST_WORK/tags")"
 DERIVED_COUNT=0
@@ -329,7 +612,7 @@ else
     sed -n '1,20p' "$TEST_WORK/selected-plan.err" >&2
 fi
 
-if test_timed "latest-tag draft plan" capture_selected_draft_plan "$LATEST_TAG"; then
+if test_timed "selected-tag draft plan" capture_selected_draft_plan "$selected_tag"; then
     if grep -Fq -- '--draft=true' "$TEST_WORK/selected-draft-plan.out" \
         && grep -Fq -- '--latest=false' "$TEST_WORK/selected-draft-plan.out"; then
         ok "--draft keeps the selected release unpublished and not latest"
@@ -360,7 +643,6 @@ else
     bad "planned set differs from the repository tag set"
     diff -u "$TEST_WORK/tags.sorted" "$TEST_WORK/planned.sorted" >&2 || true
 fi
-
 test_timed "derive repository releases" derive_repository_releases
 
 if [ "$DERIVED_COUNT" -eq "$tag_count" ]; then
@@ -368,10 +650,28 @@ if [ "$DERIVED_COUNT" -eq "$tag_count" ]; then
 else
     bad "derived $DERIVED_COUNT of $tag_count repository tags"
 fi
-if [ "$LATEST_COUNT" -eq 1 ]; then
-    ok "exactly one release is latest ($LATEST_TAG)"
+if [ "$SELECTED_AT_MAIN" = true ] && [ "$LATEST_COUNT" -eq 1 ] \
+        && awk -v wanted="$LATEST_TAG" '
+            /^github-releases: plan release / {
+                if ($0 !~ / latest=(true|false) /) missing++
+                if ($0 ~ / latest=true /) { true_count++; true_tag=$4 }
+                last_tag=$4
+            }
+            END { exit !(missing == 0 && true_count == 1 &&
+                         true_tag == wanted && last_tag == wanted) }
+        ' "$TEST_WORK/plan.out"; then
+    ok "promoted $LATEST_TAG is the final planned latest release"
+elif [ "$SELECTED_AT_MAIN" = false ] && [ "$LATEST_COUNT" -eq 0 ] \
+        && grep -Eq 'origin/main is missing|no eligible annotated stable release tag|several eligible release tags' "$TEST_WORK/selection.err" \
+        && awk '
+            /^github-releases: plan release / {
+                if ($0 !~ / latest=false /) bad++
+            }
+            END { exit bad != 0 }
+        ' "$TEST_WORK/plan.out"; then
+    ok "repository dry-run stays usable without an eligible origin/main and nominates none"
 else
-    bad "$LATEST_COUNT releases are latest, expected one"
+    bad "repository dry-run nomination does not match origin/main: $LATEST_COUNT marked latest"
 fi
 
 if [ "$FAILURES" -eq 0 ]; then
