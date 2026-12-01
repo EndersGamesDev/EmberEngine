@@ -55,8 +55,9 @@
     needs WebGPU or WebGL2
   </div>
   <script type="module">
+    import { emberWasm } from '../../../wasm-progress.js?api=1';
     import init from './pkg/pong.js';
-    init()
+    init({ module_or_path: emberWasm(new URL('./pkg/pong_bg.wasm', import.meta.url), 3624099, 'loading') })
       .then(() => document.getElementById('loading')?.remove())
       .catch((e) => {
         const el = document.getElementById('loading');
