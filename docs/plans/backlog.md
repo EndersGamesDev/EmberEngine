@@ -8,6 +8,7 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## release-governance
 
+- The release publisher can apply `--draft` to an already public release and can select a bulk Latest candidate without checking that candidate is already public; inspect release state before either action and refuse a draft withdrawal or nomination of a nonpublic release (`deploy/github-releases.sh`).
 - Add verified previous-release copying and its preservation proof before permitting a planned retirement, keeping seed authority for earlier historical slots (`docs/plans/download-progress.md`, “Retention of a retired live version”).
 - The release procedure now names a served player-path walkthrough, but no release has recorded its outcome; needs: load and start every live page after publication, join each hosted game through its published host, and record the results.
 - Julibrot, Heap and Layer sources changed after `a322c11f` while their dedicated package versions remain `1.3.0`, `0.1.0` and `0.1.0`; reconcile the missed per-merge patch accounting required by `docs/versioning.md` §Grades.
