@@ -1,1 +1,3 @@
-This directory holds the archived UltimateLegue v3 page and UI for right-click orders, attack move, animation takeover, settings and the new-player guide; [`web/games.json`](../../../games.json) preserves its protocol entry, Pages leaves the published release frozen, and repairs follow [`docs/versioning.md`](../../../../docs/versioning.md).
+This directory holds the on-ice UltimateLegue v3 page and UI for right-click orders, attack move, animation takeover, settings and the new-player guide; [`web/games.json`](../../../games.json) preserves its protocol entry, the retained game bundle stays unchanged, the archived publication remains readable in history, and page care follows [`docs/versioning.md`](../../../../docs/versioning.md).
+
+Pages assembly cares for `ui.js` only: it imports the shared typed download helper and passes a counted response to the original wasm glue. The archived page unit remains the baseline for the exact-edits proof.

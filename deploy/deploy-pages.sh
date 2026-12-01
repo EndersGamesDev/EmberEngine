@@ -33,18 +33,17 @@
 #   index.html            games hub (lobby showcase + catalog)
 #   games.json            catalog — the newest version of each game is "live"
 #   server.json           {ws, v} — current tunnel domain + deploy stamp
-#   games/arena/v31/      live Killshot build — Breach-12 shotgun (page + frozen pkg)
-#   games/arena/v0/       frozen arena v0 pong classic, retained from the seed
+#   games/arena/v31/      live Killshot build — Breach-12 shotgun (page + package)
+#   games/arena/v0/       on-ice arena v0 pong classic, retained from the seed
 #   games/fire/v2/        live fire racer build (castle circuit, online)
 #   games/kings/v1/       live four kings build (2D page board + 3D wasm view, online)
 #   games/league/v4/      live UltimateLegue build (selected from games.json)
-#   games/league/v1/      frozen first UltimateLegue build
+#   games/league/v1/      on-ice first UltimateLegue build
 #   games/what-is-this/v1/ live browser and hardware diagnostic
 #   labs/julibrot/        live four-dimensional slice viewer lab
 #   games/pong/v1/        archived first web build (materialized from history)
-#   games/fire/v1/        archived first fire build; already on the branch and
-#                         deliberately never touched again — only $FIRE_LIVE is
-#                         removed and rewritten below
+#   games/fire/v1/        on-ice first fire build; its declared page care is
+#                         overlaid while the archived bundle stays unchanged
 #   loader.js             the shared loader every live page imports first
 #   pkg/                  legacy root bundle plus the shared loader bundle,
 #                         kept fresh for old cached pages

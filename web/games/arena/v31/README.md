@@ -6,4 +6,4 @@ This directory holds the live v31 page and settings source for the Breach-12 sho
 
 [`web/games.json`](../../../games.json) sends launcher traffic here, and [`deploy/deploy-pages.sh`](../../../../deploy/deploy-pages.sh) combines these sources with only the generated Arena wasm bundle.
 
-Protocol, frozen-page and `arena-31.1.0`-style tag rules live in [`docs/versioning.md`](../../../../docs/versioning.md); shipped changes are recorded in [`CHANGELOG.md`](../../../../CHANGELOG.md).
+Protocol, on-ice page-care and `arena-31.1.0`-style tag rules live in [`docs/versioning.md`](../../../../docs/versioning.md); shipped changes are recorded in [`CHANGELOG.md`](../../../../CHANGELOG.md).

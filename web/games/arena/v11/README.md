@@ -1,1 +1,3 @@
-This directory holds the archived Killshot v11 reflecting-shield page source; [`web/games.json`](../../../games.json) preserves its protocol entry, published bytes stay frozen under [`deploy/deploy-pages.sh`](../../../../deploy/deploy-pages.sh), and historical repair follows [`docs/versioning.md`](../../../../docs/versioning.md).
+This directory holds the on-ice Killshot v11 reflecting-shield page source; [`web/games.json`](../../../games.json) preserves its protocol entry, the retained game bundle stays unchanged, and page care follows [`docs/versioning.md`](../../../../docs/versioning.md).
+
+Pages assembly cares for `index.html` only: it imports the shared typed download helper and passes a counted response to the original wasm glue. The archived publication remains the baseline for the exact-edits proof in [`deploy/deploy-pages.sh`](../../../../deploy/deploy-pages.sh).
