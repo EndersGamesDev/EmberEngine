@@ -169,7 +169,11 @@ changelog_entry_for() {
             entry = ""
             matched = 0
             saw_release = 0
-            if ($0 ~ /^### /) {
+            if ($0 ~ /^## /) {
+                section = substr($0, 4)
+                sub(/[[:space:]]+$/, "", section)
+            }
+            if ($0 ~ /^### / && section != "Pending") {
                 entry = $0 ORS
             }
             next

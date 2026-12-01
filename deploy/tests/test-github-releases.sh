@@ -225,6 +225,38 @@ self_test() {
 
     cp "$fixture/CHANGELOG.md" "$fixture/CHANGELOG.saved"
     {
+        printf '\n## Pending\n\n### Release preparation\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-1.0.0`\n\n' "$commit"
+        printf 'A note mentions tag `fixture-1.1.0` without owning it.\n\n'
+        printf '### Malformed apparent release\n\n'
+        printf 'no proto · stamp — · source missing · tag `fixture-2.0.0`\n\n'
+        printf '### Six-field apparent release\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.0.0` · extra · extra\n' "$commit"
+    } >> "$fixture/CHANGELOG.md"
+    if output="$(changelog_entry_for fixture-1.0.0)" \
+            && [[ "$output" == *'Fixture release prose, retained verbatim.'* ]]; then
+        ok "Pending release line does not duplicate a real entry"
+    else
+        bad "Pending release line displaced or duplicated the real entry: $output"
+    fi
+    if output="$(changelog_entry_for fixture-2.0.0)" && [ -z "$output" ]; then
+        ok "malformed and six-field Pending lines cannot supply an entry"
+    else
+        bad "Pending apparent release supplied an entry: $output"
+    fi
+    {
+        printf '\n## Pending   \n\n### Trailing spaces\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.2.0`\n' "$commit"
+    } >> "$fixture/CHANGELOG.md"
+    if output="$(changelog_entry_for fixture-2.2.0)" && [ -z "$output" ]; then
+        ok "Pending heading with trailing blanks supplies no entry"
+    else
+        bad "Pending heading with trailing blanks supplied an entry: $output"
+    fi
+    mv "$fixture/CHANGELOG.saved" "$fixture/CHANGELOG.md"
+
+    cp "$fixture/CHANGELOG.md" "$fixture/CHANGELOG.saved"
+    {
         printf '\n### v1 — 2026-09-07\n\n'
         printf 'no proto · stamp — · source `%s` · tag `fixture-1.1.0` (pending)\n' "$commit"
     } >> "$fixture/CHANGELOG.md"
