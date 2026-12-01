@@ -41,6 +41,10 @@
 #               tag `<series>-MAJOR.MINOR.PATCH` (points at `<sha>`)
 #               tag `<series>-MAJOR.MINOR.PATCH` (pending)
 #               no tag
+# Ember uses `## Ember` and `### MAJOR.MINOR.PATCH — DATE`; its line is
+# exactly `no proto · stamp S · source SHA · tag ember-V`, with the source
+# and tag quoted as above and only the optional pending suffix. Its heading,
+# tag suffix and workspace version at the recorded source must agree.
 # A pending row names the authored version commit because the GitHub merge
 # commit does not exist yet and must carry stamp —. Once its tag exists, that
 # tag must target the two-parent merge commit that integrated the row: the
@@ -52,6 +56,8 @@
 # predate build stamps and have no publication to check. Historical rows with
 # a published field retain their publication-derived stamp checks.
 # The ledger is a flat document with a closed whitelist of nonblank lines:
+# A tag name may occur in only one release row, including during an ordinary
+# check. A release-formatted line is invalid under Pending.
 #
 #   1. exactly `# Changelog`;
 #   2. `## ` plus nonempty heading text that does not start with `#` or end
@@ -95,6 +101,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 # game whose section nobody named, which is itself a failure.
 section_for() {
     case "$1" in
+        ember)        echo "Ember" ;;
         arena)        echo "Killshot (arena)" ;;
         end-game)     echo "End Game" ;;
         league)       echo "UltimateLegue (league)" ;;
@@ -104,6 +111,54 @@ section_for() {
         julibrot)     echo "Julibrot Lab" ;;
         *)            echo "" ;;
     esac
+}
+
+# Only a fully identified Ember row may stand without a launcher slot.
+# Run this for either an Ember section or an Ember tag, including in --tag.
+check_ember_identity() {
+    local repo="$1" section="$2" version="$3" pnum="$4" plauncher="$5"
+    local stamp="$6" kind="$7" sha="$8" name="$9" target="${10}"
+    local pubsha="${11}" release="${12}" tag_version source_version expected series
+    local failures_before="$TESTS_FAILED"
+
+    series="${name%-*}"
+    if [ "$section" != "Ember" ] && [ "$series" != "ember" ]; then
+        return 2
+    fi
+    if [ "$section" != "Ember" ] || [ "$series" != "ember" ]; then
+        bad "$section $version: Ember section and ember- tag must agree"
+        return 1
+    fi
+    tag_version="${name#ember-}"
+    if [[ ! "$tag_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || [ "$version" != "$tag_version" ]; then
+        bad "$section $version: heading must equal tag $name suffix"
+    fi
+    if [ "$pnum" != "-" ] || [ "$plauncher" != "-" ] || [ "$kind" != "sha" ] \
+            || [ "$pubsha" != "-" ] || { [ "$target" != "-" ] && [ "$target" != "pending" ]; }; then
+        bad "$section $version: Ember needs no proto, a recorded source, no publication and no target override"
+    fi
+    if [ "$target" = "pending" ]; then
+        expected="no proto · stamp — · source \`$sha\` · tag \`$name\` (pending)"
+    else
+        expected="no proto · $stamp · source \`$sha\` · tag \`$name\`"
+    fi
+    if [ "$release" != "$expected" ] || { [ "$target" != "pending" ] && [[ ! "$stamp" =~ ^stamp\ r[0-9]+$ ]]; }; then
+        bad "$section $version: release line does not have the exact Ember form"
+    fi
+    if [ "$kind" = "sha" ]; then
+        if source_version="$(git -C "$repo" show "$sha:Cargo.toml" 2>/dev/null \
+                | "$PY" -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])' 2>/dev/null)"; then
+            if [ "$source_version" = "$tag_version" ]; then
+                ok "$section $version: source workspace version is $source_version"
+            else
+                bad "$section $version: source workspace version $source_version differs from $tag_version"
+            fi
+        else
+            bad "$section $version: cannot read source workspace version at $sha"
+        fi
+    fi
+    [ "$TESTS_FAILED" -eq "$failures_before" ]
 }
 
 parse_changelog() {
@@ -220,6 +275,9 @@ for index, line in enumerate(lines):
         continue
     if line.startswith("#"):
         reject_line(index, line, "line does not match the closed changelog whitelist")
+        continue
+    if validation_section == "Pending" and parse_release_fields(line.rstrip())[0] is not None:
+        reject_line(index, line, "release lines are not allowed under Pending")
         continue
     if re.match(r"[A-Za-z\"]", line):
         continue
@@ -401,8 +459,9 @@ check_tag_fixture() {
 }
 
 check_requested_tag() {
-    local parsed="$1" launcher="$2" tag="$3" count row_section row_version
-    local tag_version series expected_section launcher_version
+    local repo="$1" parsed="$2" launcher="$3" tag="$4" count row_section row_version
+    local tag_version series expected_section launcher_version row_pnum row_plauncher
+    local row_stamp row_kind row_sha row_name row_target row_pubsha row_pubkind row_date row_release
     local failures_before="$TESTS_FAILED"
 
     count="$(awk -F '\t' -v wanted="$tag" '$1 == "ROW" && $9 == wanted { found++ } END { print found + 0 }' "$parsed")"
@@ -417,8 +476,9 @@ check_requested_tag() {
         return 1
     fi
 
-    IFS=$'\t' read -r row_section row_version < <(
-        awk -F '\t' -v wanted="$tag" '$1 == "ROW" && $9 == wanted { print $2 "\t" $3 }' "$parsed"
+    IFS=$'\t' read -r _ row_section row_version row_pnum row_plauncher row_stamp \
+        row_kind row_sha row_name row_target row_pubsha row_pubkind row_date row_release < <(
+        awk -F '\t' -v wanted="$tag" '$1 == "ROW" && $9 == wanted' "$parsed"
     )
     tag_version="${tag##*-}"
     series="${tag%-$tag_version}"
@@ -429,13 +489,19 @@ check_requested_tag() {
         bad "tag $tag has its entry under '$row_section', expected '$expected_section'"
     fi
 
-    launcher_version="$(awk -F '\t' -v wanted_gid="$series" -v wanted_slot="$row_version" \
-        '$1 == wanted_gid && $2 == wanted_slot { print $5 }' "$launcher")"
-    if [ "$launcher_version" = "$tag_version" ]; then
-        ok "tag $tag matches launcher $series $row_version version $launcher_version"
+    if [ "$series" = "ember" ] || [ "$row_section" = "Ember" ]; then
+        check_ember_identity "$repo" "$row_section" "$row_version" "$row_pnum" \
+            "$row_plauncher" "$row_stamp" "$row_kind" "$row_sha" "$row_name" \
+            "$row_target" "$row_pubsha" "$row_release"
     else
-        [ -n "$launcher_version" ] || launcher_version="not found"
-        bad "tag $tag says version $tag_version, launcher $series $row_version says $launcher_version"
+        launcher_version="$(awk -F '\t' -v wanted_gid="$series" -v wanted_slot="$row_version" \
+            '$1 == wanted_gid && $2 == wanted_slot { print $5 }' "$launcher")"
+        if [ "$launcher_version" = "$tag_version" ]; then
+            ok "tag $tag matches launcher $series $row_version version $launcher_version"
+        else
+            [ -n "$launcher_version" ] || launcher_version="not found"
+            bad "tag $tag says version $tag_version, launcher $series $row_version says $launcher_version"
+        fi
     fi
 
     [ "$TESTS_FAILED" -eq "$failures_before" ]
@@ -444,14 +510,59 @@ check_requested_tag() {
 tag_entry_fixture_passes() {
     TESTS_RUN=0
     TESTS_FAILED=0
-    check_requested_tag "$1" "$2" "$3"
+    check_requested_tag "$1" "$2" "$3" "$4"
 }
 
 check_tag_entry_fixture() {
-    local expected="$1" rows="$2" launcher="$3" tag="$4" needle="$5" label="$6"
+    local expected="$1" repo="$2" rows="$3" launcher="$4" tag="$5" needle="$6" label="$7"
     local output actual="reject"
 
-    if output="$(tag_entry_fixture_passes "$rows" "$launcher" "$tag" 2>&1)"; then
+    if output="$(tag_entry_fixture_passes "$repo" "$rows" "$launcher" "$tag" 2>&1)"; then
+        actual="accept"
+    fi
+    case "$output" in
+        *"$needle"*) ;;
+        *) actual="$actual with the wrong report" ;;
+    esac
+    if [ "$actual" = "$expected" ]; then
+        ok "$label"
+    else
+        bad "$label — expected $expected with '$needle', got $actual: $output"
+    fi
+}
+
+check_ledger_entries() {
+    local repo="$1" parsed="$2" launcher="$3" failures_before="$TESTS_FAILED"
+    local section version pnum plauncher stamp kind sha name target pubsha pubkind release
+    local found gid ver
+    while IFS=$'\t' read -r _ section version pnum plauncher stamp kind sha name target pubsha pubkind _ release; do
+        [ -n "$section" ] || continue
+        if [ "$section" = "Ember" ] || [ "${name%-*}" = "ember" ]; then
+            check_ember_identity "$repo" "$section" "$version" "$pnum" "$plauncher" \
+                "$stamp" "$kind" "$sha" "$name" "$target" "$pubsha" "$release"
+            continue
+        fi
+        found=""
+        while IFS=$'\t' read -r gid ver _ _ _; do
+            [ "$(section_for "$gid")" = "$section" ] && [ "$ver" = "$version" ] && found=1
+        done < "$launcher"
+        if [ -n "$found" ]; then
+            ok "$section $version is still in the launcher"
+        else
+            bad "$section $version is in the changelog but not in the launcher"
+        fi
+    done < <(grep '^ROW' "$parsed")
+    while IFS=$'\t' read -r name count; do
+        [ -n "$name" ] || continue
+        bad "tag $name has $count release entries, expected one"
+    done < <(awk -F '\t' '$1 == "ROW" && $9 != "-" { count[$9]++ } END { for (name in count) if (count[name] > 1) print name "\t" count[name] }' "$parsed")
+    [ "$TESTS_FAILED" -eq "$failures_before" ]
+}
+
+check_ledger_fixture() {
+    local expected="$1" repo="$2" rows="$3" launcher="$4" needle="$5" label="$6"
+    local output actual="reject"
+    if output="$(TESTS_RUN=0 TESTS_FAILED=0 check_ledger_entries "$repo" "$rows" "$launcher" 2>&1)"; then
         actual="accept"
     fi
     case "$output" in
@@ -559,6 +670,8 @@ self_test() {
     local pending_rows pending_bad_rows pending_release pending_bad_release
     local pending_source pending_head integrating_merge later_merge tree
     local unrelated_source unrelated_rows unrelated_release unrelated_merge
+    local ember_source ember_later ember_pending ember_completed ember_rows ember_stamp
+    local ember_bad ember_wrong_section game_wrong_section game_missing ember_duplicate
     started="$(date +%s)"
     failures_before="$TESTS_FAILED"
     tmp="$(mktemp -d -t ember-changelogtest-XXXXXX)"
@@ -654,11 +767,11 @@ self_test() {
         *) bad "SELF-TEST FAIL: wrong lightweight-tag report: $output"; return 1 ;;
     esac
 
-    if ! output="$(tag_entry_fixture_passes "$rows" "$launcher" arena-20.0.0 2>&1)"; then
+    if ! output="$(tag_entry_fixture_passes "$tmp" "$rows" "$launcher" arena-20.0.0 2>&1)"; then
         bad "SELF-TEST FAIL: an exact changelog tag entry was rejected: $output"
         return 1
     fi
-    if output="$(tag_entry_fixture_passes "$rows" "$launcher" arena-21.0.0 2>&1)"; then
+    if output="$(tag_entry_fixture_passes "$tmp" "$rows" "$launcher" arena-21.0.0 2>&1)"; then
         bad "SELF-TEST FAIL: an entry-less tag was accepted: $output"
         return 1
     fi
@@ -670,15 +783,88 @@ self_test() {
     wrong_section_rows="$tmp/wrong-section-rows"
     printf 'ROW\tJulibrot Lab\tv20\t-\t-\t-\t-\t%s\tarena-20.0.0\t-\t-\t-\t-\t-\n' \
         "$commit" > "$wrong_section_rows"
-    check_tag_entry_fixture reject "$wrong_section_rows" "$launcher" arena-20.0.0 \
+    check_tag_entry_fixture reject "$tmp" "$wrong_section_rows" "$launcher" arena-20.0.0 \
         "has its entry under 'Julibrot Lab', expected 'Killshot (arena)'" \
         "self-test rejects a requested tag under the wrong section"
 
     mismatched_launcher="$tmp/mismatched-launcher"
     printf 'arena\tv20\t-\tgames/arena/v20/\t20.0.1\n' > "$mismatched_launcher"
-    check_tag_entry_fixture reject "$rows" "$mismatched_launcher" arena-20.0.0 \
+    check_tag_entry_fixture reject "$tmp" "$rows" "$mismatched_launcher" arena-20.0.0 \
         "tag arena-20.0.0 says version 20.0.0, launcher arena v20 says 20.0.1" \
         "self-test rejects a requested tag whose launcher version differs"
+
+    printf '[workspace.package]\nversion = "1.1.0"\n' > "$tmp/Cargo.toml"
+    git -C "$tmp" add Cargo.toml
+    git -C "$tmp" commit -qm 'fixture Ember source'
+    ember_source="$(git -C "$tmp" rev-parse HEAD)"
+    ember_rows="$tmp/ember-rows"
+    ember_pending="no proto · stamp — · source \`$ember_source\` · tag \`ember-1.1.0\` (pending)"
+    printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp —\tsha\t%s\tember-1.1.0\tpending\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_source" "$ember_pending" > "$ember_rows"
+    check_tag_entry_fixture accept "$tmp" "$ember_rows" "$launcher" ember-1.1.0 \
+        "source workspace version is 1.1.0" "self-test accepts a requested pending Ember entry"
+    check_ledger_fixture accept "$tmp" "$ember_rows" "$launcher" \
+        "source workspace version is 1.1.0" "self-test accepts pending Ember without a launcher slot"
+    git -C "$tmp" tag -a ember-1.1.0 -m 'fixture Ember tag' "$ember_source"
+    printf '[workspace.package]\nversion = "1.1.1"\n' > "$tmp/Cargo.toml"
+    git -C "$tmp" commit -qam 'fixture later workspace bump'
+    ember_later="$(git -C "$tmp" rev-parse HEAD)"
+    ember_stamp="r$(git -C "$tmp" rev-list --count "$ember_source")"
+    ember_completed="no proto · stamp $ember_stamp · source \`$ember_source\` · tag \`ember-1.1.0\`"
+    printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_stamp" "$ember_source" "$ember_completed" > "$ember_rows"
+    check_tag_entry_fixture accept "$tmp" "$ember_rows" "$launcher" ember-1.1.0 \
+        "source workspace version is 1.1.0" "self-test accepts completed Ember after a later workspace bump"
+
+    ember_duplicate="$tmp/ember-duplicate"
+    cat "$ember_rows" "$ember_rows" > "$ember_duplicate"
+    check_ledger_fixture reject "$tmp" "$ember_duplicate" "$launcher" \
+        "tag ember-1.1.0 has 2 release entries, expected one" \
+        "self-test rejects duplicate tag names in the ordinary run"
+
+    ember_bad="$tmp/ember-bad"
+    printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_stamp" "$ember_later" "$ember_completed" > "$ember_bad"
+    check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
+        "source workspace version 1.1.1 differs from 1.1.0" "self-test rejects a wrong source workspace version"
+
+    printf 'ROW\tEmber\tv1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_stamp" "$ember_source" "$ember_completed" > "$ember_bad"
+    check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
+        "heading must equal tag ember-1.1.0 suffix" "self-test rejects a slot-shaped Ember heading"
+
+    printf 'ROW\tEmber\t01.1.0\t-\t-\tstamp %s\tsha\t%s\tember-01.1.0\t-\t-\t-\t2026-09-11\tno proto · stamp %s · source `%s` · tag `ember-01.1.0`\n' \
+        "$ember_stamp" "$ember_source" "$ember_stamp" "$ember_source" > "$ember_bad"
+    check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
+        "heading must equal tag ember-01.1.0 suffix" "self-test rejects a noncanonical Ember semver"
+
+    printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\tno proto · stamp %s · source `%s` · tag `ember-1.1.0`\n' \
+        "$ember_stamp" "$commit" "$ember_stamp" "$commit" > "$ember_bad"
+    check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
+        "cannot read source workspace version at $commit" "self-test rejects an unreadable source workspace version"
+
+    ember_wrong_section="$tmp/ember-wrong-section"
+    printf 'ROW\tKillshot (arena)\t1.1.0\t-\t-\tstamp %s\tsha\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_stamp" "$ember_source" "$ember_completed" > "$ember_wrong_section"
+    check_ledger_fixture reject "$tmp" "$ember_wrong_section" "$launcher" \
+        "Ember section and ember- tag must agree" "self-test rejects an Ember tag under a game"
+
+    game_wrong_section="$tmp/game-wrong-section"
+    printf 'ROW\tEmber\tv20\t-\t-\tstamp %s\tsha\t%s\tarena-20.0.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$completed_stamp" "$commit" "$completed_release" > "$game_wrong_section"
+    check_ledger_fixture reject "$tmp" "$game_wrong_section" "$launcher" \
+        "Ember section and ember- tag must agree" "self-test rejects a game tag under Ember"
+
+    printf 'ROW\tEmber\t1.1.0\t-\t-\tstamp %s\toffmain\t%s\tember-1.1.0\t-\t-\t-\t2026-09-11\t%s\n' \
+        "$ember_stamp" "$ember_source" "$ember_completed" > "$ember_bad"
+    check_ledger_fixture reject "$tmp" "$ember_bad" "$launcher" \
+        "Ember needs no proto, a recorded source" "self-test rejects an Ember source exception"
+
+    game_missing="$tmp/game-missing"
+    printf 'ROW\tKillshot (arena)\tv21\t-\t-\tstamp —\tunrecorded\t-\t-\t-\t-\t-\t2026-09-11\tno proto · stamp — · source not recorded · no tag\n' > "$game_missing"
+    check_ledger_fixture reject "$tmp" "$game_missing" "$launcher" \
+        "Killshot (arena) v21 is in the changelog but not in the launcher" \
+        "self-test still rejects an ordinary game row without a launcher slot"
 
     whitelist_changelog="$tmp/whitelist-changelog"
     whitelist_parsed="$tmp/whitelist-parsed"
@@ -694,6 +880,16 @@ self_test() {
     printf '# Changelog\n\n## Pending\n\n### Integration and release process\n' > "$whitelist_changelog"
     check_parser_fixture accept "$whitelist_changelog" "$whitelist_parsed" "" \
         "self-test accepts a Pending topical subsection"
+
+    printf '# Changelog\n\n## Pending\n\n### Integration and release process\n\n%s\n' \
+        "$ember_pending" > "$whitelist_changelog"
+    check_parser_fixture reject "$whitelist_changelog" "$whitelist_parsed" \
+        "release lines are not allowed under Pending" \
+        "self-test rejects a release line hidden under Pending"
+
+    printf '# Changelog\n\n## Pending\n\n### Integration and release process\n\nA planned tag `ember-1.1.0` remains prose.\n' > "$whitelist_changelog"
+    check_parser_fixture accept "$whitelist_changelog" "$whitelist_parsed" "" \
+        "self-test allows Pending prose that mentions a tag"
 
     printf '# Changelog\n\n## Pending\n\n### CI — release tooling\n\nAlpha prose.\n' > "$whitelist_changelog"
     check_parser_fixture accept "$whitelist_changelog" "$whitelist_parsed" "" \
@@ -1166,8 +1362,8 @@ GAMES="$REPO/web/games.json"
 [ -f "$CHANGELOG" ] || { echo "test-changelog: no CHANGELOG.md at $CHANGELOG" >&2; exit 1; }
 [ -f "$GAMES" ] || { echo "test-changelog: no web/games.json at $GAMES" >&2; exit 1; }
 
-PARSED="$HERE/.changelog-parsed"
-LAUNCHER="$HERE/.changelog-launcher"
+PARSED="$(mktemp "$HERE/.changelog-parsed.XXXXXX")" || { echo "test-changelog: cannot create parsed ledger temporary file" >&2; exit 1; }
+LAUNCHER="$(mktemp "$HERE/.changelog-launcher.XXXXXX")" || { rm -f "$PARSED"; echo "test-changelog: cannot create launcher temporary file" >&2; exit 1; }
 trap 'rm -f "$PARSED" "$LAUNCHER"' EXIT
 
 echo "== the file parses =="
@@ -1198,7 +1394,7 @@ for g in d["games"]:
 PY
 
 if [ -n "$REQUIRED_TAG" ]; then
-    check_requested_tag "$PARSED" "$LAUNCHER" "$REQUIRED_TAG"
+    check_requested_tag "$REPO" "$PARSED" "$LAUNCHER" "$REQUIRED_TAG"
 fi
 
 while IFS=$'\t' read -r gid ver lproto _ _; do
@@ -1215,18 +1411,7 @@ while IFS=$'\t' read -r gid ver lproto _ _; do
     fi
 done < "$LAUNCHER"
 
-while IFS=$'\t' read -r _ section version _ _ _ _ _ _ _ _ _ _ _; do
-    [ -n "$section" ] || continue
-    found=""
-    while IFS=$'\t' read -r gid ver _ _ _; do
-        [ "$(section_for "$gid")" = "$section" ] && [ "$ver" = "$version" ] && found=1
-    done < "$LAUNCHER"
-    if [ -n "$found" ]; then
-        ok "$section $version is still in the launcher"
-    else
-        bad "$section $version is in the changelog but not in the launcher"
-    fi
-done < <(grep '^ROW' "$PARSED")
+check_ledger_entries "$REPO" "$PARSED" "$LAUNCHER"
 
 echo "== the protocol matches the launcher =="
 
