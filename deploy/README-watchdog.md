@@ -4,9 +4,11 @@ Two of them, deliberately split, because they fail for different reasons and onl
 
 ## 1. On the game host — `install-watchdog.sh`
 
-Installs `systemd --user` units for both servers and both tunnels, then `loginctl enable-linger` so the user manager starts at boot and survives logout. Without linger the units die with your last ssh session and never come back on reboot, which is the single most common way this setup silently breaks.
+Installs `systemd --user` units for Arena and Fire servers and their tunnels in the ssh-deploy source layout, then `loginctl enable-linger` so the user manager starts at boot and survives logout. Kings and League are not covered by these units. Without linger the covered units die with the last ssh session and never come back on reboot, the most common way this setup silently breaks.
 
-It fixes: the box reboots, or a server panics, and nothing restarts it. Before this, both games ran under bare `nohup` launched from an ssh session — a reboot took both offline until a human noticed and redeployed by hand.
+It fixes: a reboot or crash no longer leaves the covered Arena and Fire servers stopped in the ssh-deploy layout. On a shipped prebuilt host these units point at the wrong binaries, and they do not restart Kings or League.
+
+`install-host-timer.sh` is a separate source-checkout path: it expects `$EMBER_HOME/src/deploy/host-tick.sh`, while `ship-host.sh` places deploy scripts under its prebuilt root, so that timer does not supervise a shipped prebuilt host.
 
 It cannot fix: the published address. A Cloudflare **quick** tunnel mints a new random `*.trycloudflare.com` hostname every time it starts, so after an unattended restart the servers are perfectly healthy at an address `server.json` does not name. Every player still sees a dead game.
 
@@ -29,7 +31,7 @@ bash deploy/watchdog.sh --once     # one pass, for Task Scheduler or cron
 
 ## Watching more than one host
 
-`EMBER_HOSTS` is a space-separated list of ssh names; it defaults to `EMBER_HOST`, which defaults to `specht`, so a single-host setup needs no change. Each host is handled on its own: its name is resolved on the machine with `host-name.sh`, its entry is found by that name in `hosts[]`, and only the addresses that entry actually carries are probed — the top-level `ws` and `fire_ws` are never used here, because they name whichever host is preferred and probing them would test one machine once per host in the list.
+`EMBER_HOSTS` is a space-separated list of ssh names; it defaults to `EMBER_HOST`, which defaults to `sokol`, so a single-host setup needs no change. Only Arena and Fire are probed and redeployed by this script. Each host is handled on its own: its name is resolved on the machine with `host-name.sh`, its entry is found by that name in `hosts[]`, and only the covered addresses that entry actually carries are probed — the top-level `ws` and `fire_ws` are never used here, because they name whichever host is preferred and probing them would test one machine once per host in the list.
 
 A host that needs work is redeployed with `EMBER_HOST=<its ssh name>`, and only the games whose address stopped answering. State is one file per host (`.watchdog-state-<ssh name>`), which is what stops one machine that keeps failing from holding every other machine at an old commit. The never-over-players rule is asked of the host being redeployed, so a full lobby on one box no longer defers a repair on another.
 
