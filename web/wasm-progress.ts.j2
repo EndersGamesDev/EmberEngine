@@ -1,0 +1,227 @@
+// Count decoded wasm bytes for retained pages without changing their glue.
+// This module has no imports; ?api=1 is the retained-page interface.
+
+const STALL_MS = 5_000;
+const PAINT_MS = 250;
+
+function decimal(bytes: number): string {
+  if (bytes < 1_000) return `${bytes} B`;
+  const divisor = bytes < 1_000_000 ? 1_000 : bytes < 1_000_000_000 ? 1_000_000 : 1_000_000_000;
+  const unit = divisor === 1_000 ? 'kB' : divisor === 1_000_000 ? 'MB' : 'GB';
+  const value = bytes / divisor;
+  const quarters = value * 4;
+  const label = Number.isInteger(quarters) && quarters % 2 === 1
+    ? (Math.floor(value * 10) + Math.floor(value * 10) % 2) / 10
+    : value;
+  return `${label.toFixed(1)} ${unit}`;
+}
+
+function seconds(ms: number): string {
+  const whole = Math.max(0, ms) / 1_000;
+  if (whole < 10) {
+    const quarters = whole * 4;
+    const label = Number.isInteger(quarters) && quarters % 2 === 1
+      ? (Math.floor(whole * 10) + Math.floor(whole * 10) % 2) / 10
+      : whole;
+    return `${label.toFixed(1)} s`;
+  }
+  const rounded = Math.round(whole);
+  if (rounded < 60) return `${rounded} s`;
+  return `${Math.floor(rounded / 60)} m ${String(rounded % 60).padStart(2, '0')} s`;
+}
+
+export function downloadLine(loaded: number, total: number | null, stalledMs = 0): string {
+  const amount = total === null ? decimal(loaded) : `${decimal(loaded)} of ${decimal(total)}`;
+  const percent = total === null ? '' : ` · ${Math.floor(Math.min(loaded, total) * 100 / total)}%`;
+  const stall = stalledMs >= STALL_MS ? ` · no data for ${seconds(stalledMs)}` : '';
+  return `downloading ${amount}${percent}${stall}`;
+}
+
+export function downloadedLine(loaded: number, elapsedMs: number): string {
+  return `downloaded ${decimal(loaded)} in ${seconds(elapsedMs)}`;
+}
+
+interface View {
+  begin(): boolean;
+  paint(loaded: number, total: number | null, stalledMs: number, announce: boolean): boolean;
+  finish(loaded: number, elapsedMs: number): void;
+  stop(): void;
+}
+
+function viewFor(id: string): View | null {
+  const target = document.getElementById(id);
+  if (!target || !target.isConnected) return null;
+  const visual = document.createElement('span');
+  visual.style.display = 'block';
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.setAttribute('aria-atomic', 'true');
+  status.style.position = 'absolute';
+  status.style.width = '1px';
+  status.style.height = '1px';
+  status.style.overflow = 'hidden';
+  status.style.clipPath = 'inset(50%)';
+  status.style.whiteSpace = 'nowrap';
+  const sibling = target.parentElement?.querySelectorAll<HTMLProgressElement>(':scope > progress');
+  const bar = sibling?.length === 1 ? sibling[0] : document.createElement('progress');
+  if (!bar) return null;
+  const ownedBar = sibling?.length !== 1;
+  const originalLabel = bar.getAttribute('aria-label');
+  if (ownedBar) target.append(bar);
+  target.append(visual, status);
+  bar.max = 100;
+  bar.removeAttribute('value');
+  bar.setAttribute('aria-label', 'downloading the game');
+  let active = true;
+  function present(): boolean {
+    if (!active || !target?.isConnected || !target.contains(visual) || !target.contains(status) || !bar?.isConnected) {
+      active = false;
+      return false;
+    }
+    return true;
+  }
+  return {
+    begin() {
+      if (!present()) return false;
+      status.textContent = 'downloading the game';
+      return true;
+    },
+    paint(loaded, total, stalledMs, announce) {
+      if (!present()) return false;
+      const line = downloadLine(loaded, total, stalledMs);
+      visual.textContent = line;
+      if (total === null) bar.removeAttribute('value');
+      else bar.value = Math.floor(Math.min(loaded, total) * 100 / total);
+      if (announce) status.textContent = line;
+      return true;
+    },
+    finish(loaded, elapsedMs) {
+      if (!present()) return;
+      const line = downloadedLine(loaded, elapsedMs);
+      visual.textContent = line;
+      status.textContent = line;
+      bar.removeAttribute('value');
+      if (originalLabel === null) bar.removeAttribute('aria-label');
+      else bar.setAttribute('aria-label', originalLabel);
+      active = false;
+    },
+    stop() {
+      active = false;
+    },
+  };
+}
+
+function counted(response: Response, expected: number, id: string): Response {
+  if (!response.ok || !response.body || response.bodyUsed || response.body.locked || typeof ReadableStream !== 'function') return response;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let view: View | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let stopped = false;
+  let loaded = 0;
+  let total: number | null = Number.isSafeInteger(expected) && expected > 0 ? expected : null;
+  const start = performance.now();
+  let lastByte = start;
+  let lastPaint = -Infinity;
+  let stalled = false;
+  let stallAnnounced = false;
+  let recoveryAnnounced = false;
+  let beginPending = true;
+  function stopView(): void {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    view?.stop();
+    view = null;
+  }
+  function stop(): void {
+    stopped = true;
+    stopView();
+  }
+  function safePaint(force = false): void {
+    if (stopped || !view) return;
+    const now = performance.now();
+    const nextStall = now - lastByte >= STALL_MS;
+    if (!force && !nextStall && now - lastPaint < PAINT_MS) return;
+    try {
+      const announce = nextStall !== stalled && (nextStall ? !stallAnnounced : !recoveryAnnounced);
+      if (!view.paint(loaded, total, nextStall ? now - lastByte : 0, announce)) { stopView(); return; }
+      if (announce && nextStall) stallAnnounced = true;
+      if (announce && !nextStall) recoveryAnnounced = true;
+    } catch { stopView(); return; }
+    stalled = nextStall;
+    lastPaint = now;
+  }
+  try {
+    reader = response.body.getReader();
+    const source = reader;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const item = await source.read();
+          if (stopped) return;
+          if (item.done) {
+            if (timer !== null) clearInterval(timer);
+            timer = null;
+            try { view?.finish(loaded, performance.now() - start); } catch { /* presentation is optional */ }
+            stop();
+            controller.close();
+            source.releaseLock();
+            return;
+          }
+          try {
+            const size = item.value.byteLength;
+            loaded += size;
+            if (!Number.isSafeInteger(loaded) || (total !== null && loaded > total)) total = null;
+            lastByte = performance.now();
+            safePaint(stalled);
+          } catch { stopView(); total = null; }
+          controller.enqueue(item.value);
+        } catch (error) {
+          if (!stopped) {
+            stop();
+            controller.error(error);
+          }
+          try { source.releaseLock(); } catch { /* a pending read may still own the lock */ }
+        }
+      },
+      async cancel(reason) {
+        stop();
+        try { await source.cancel(reason); } finally {
+          try { source.releaseLock(); } catch { /* reader settles after cancellation */ }
+        }
+      },
+    }, { highWaterMark: 0 });
+    const wrapped = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+    try { view = viewFor(id); } catch { view = null; }
+    try {
+      if (view && view.paint(0, total, 0, false)) timer = setInterval(() => {
+        if (beginPending) {
+          beginPending = false;
+          try { if (!view?.begin()) { stopView(); return; } } catch { stopView(); return; }
+        }
+        safePaint();
+      }, PAINT_MS);
+      else stopView();
+    } catch { stopView(); }
+    return wrapped;
+  } catch {
+    stop();
+    try { reader?.releaseLock(); } catch { /* no read started */ }
+    return response;
+  }
+}
+
+// The retained glue awaits module_or_path only when it needs a wasm module.
+// Passing U unchanged to fetch preserves string paths relative to the document.
+export function emberWasm(url: string | URL | Request, expected: number, id: string): PromiseLike<Response> {
+  let memo: Promise<Response> | null = null;
+  return {
+    then<TResult1 = Response, TResult2 = never>(
+      fulfilled?: ((value: Response) => TResult1 | PromiseLike<TResult1>) | null,
+      rejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+    ): Promise<TResult1 | TResult2> {
+      memo ??= fetch(url).then(response => counted(response, expected, id));
+      return memo.then(fulfilled, rejected);
+    },
+  };
+}

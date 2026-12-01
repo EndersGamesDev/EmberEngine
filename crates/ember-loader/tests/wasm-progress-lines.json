@@ -1,0 +1,13 @@
+[
+  {"kind":"begin","loaded":0,"total":34763523,"ms":0,"line":"downloading the game"},
+  {"kind":"progress","loaded":0,"total":34763523,"ms":0,"line":"downloading 0 B of 34.8 MB · 0%"},
+  {"kind":"progress","loaded":12400000,"total":34763523,"ms":0,"line":"downloading 12.4 MB of 34.8 MB · 35%"},
+  {"kind":"progress","loaded":1250000,"total":5000000,"ms":0,"line":"downloading 1.2 MB of 5.0 MB · 25%"},
+  {"kind":"progress","loaded":1050,"total":10000,"ms":0,"line":"downloading 1.1 kB of 10.0 kB · 10%"},
+  {"kind":"progress","loaded":1050000,"total":10000000,"ms":0,"line":"downloading 1.1 MB of 10.0 MB · 10%"},
+  {"kind":"progress","loaded":1750000,"total":10000000,"ms":0,"line":"downloading 1.8 MB of 10.0 MB · 17%"},
+  {"kind":"progress","loaded":5000000,"total":null,"ms":0,"line":"downloading 5.0 MB"},
+  {"kind":"progress","loaded":1000,"total":5000,"ms":5200,"line":"downloading 1.0 kB of 5.0 kB · 20% · no data for 5.2 s"},
+  {"kind":"done","loaded":34763523,"total":34763523,"ms":12500,"line":"downloaded 34.8 MB in 13 s"},
+  {"kind":"done","loaded":1000,"total":1000,"ms":5250,"line":"downloaded 1.0 kB in 5.2 s"}
+]

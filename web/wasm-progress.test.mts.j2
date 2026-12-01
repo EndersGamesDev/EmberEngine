@@ -1,0 +1,582 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+
+const seed = 'd7c7a189ea4a26f22831b9c2d9648866b5870136';
+const archivedBlobs = {
+  4: '241e0bfd95d1b8a5104854ee76c0c1ada047d7f0',
+  10: '8b92baa1eeade78f2f98d8ea8aa150dc2bf3d879',
+  11: '80737755b5e648afdbe25b4496dbeb117d1486fd',
+} as const;
+const fixturePath = 'deploy/tests/fixtures/end-game-retained-initializer.mjs.j2';
+let importNumber = 0;
+function archivedGlue(slot: 4 | 10 | 11): string | null {
+  try { return execFileSync('git', ['cat-file', 'blob', archivedBlobs[slot]], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}); }
+  catch { return null; }
+}
+function initializerSource(source: string, name: string): string {
+  const start = source.indexOf(`async function ${name}(`);
+  assert.notEqual(start, -1);
+  const end = source.indexOf('\n}\n', start);
+  assert.notEqual(end, -1);
+  return source.slice(start, end + 2);
+}
+async function glueFrom(source: string): Promise<{default(input: {module_or_path: PromiseLike<Response>}): Promise<unknown>}> {
+  const uri = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}#care-${importNumber++}`;
+  return await import(uri) as {default(input: {module_or_path: PromiseLike<Response>}): Promise<unknown>};
+}
+
+interface ProgressModule {
+  emberWasm(url: string | URL | Request, expected: number, id: string): PromiseLike<Response>;
+  downloadLine(loaded: number, total: number | null, stalledMs?: number): string;
+  downloadedLine(loaded: number, ms: number): string;
+}
+const progress = await import(new URL('../js/wasm-progress.js', import.meta.url).href) as ProgressModule;
+
+test('download words match the native case file', async () => {
+  const cases = JSON.parse(await readFile('crates/ember-loader/tests/wasm-progress-lines.json', 'utf8')) as Array<{
+    kind: string; loaded: number; total: number | null; ms: number; line: string;
+  }>;
+  for (const item of cases) {
+    const line = item.kind === 'begin' ? 'downloading the game'
+      : item.kind === 'done' ? progress.downloadedLine(item.loaded, item.ms)
+      : progress.downloadLine(item.loaded, item.total, item.ms);
+    assert.equal(line, item.line);
+  }
+});
+
+test('the thenable is lazy, memoized and passes its URL unchanged', async () => {
+  const original = globalThis.fetch;
+  const calls: unknown[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    calls.push(url);
+    return new Response(new Uint8Array([1, 2, 3]), {headers: {'content-type': 'application/wasm'}});
+  }) as typeof fetch;
+  try {
+    const url = new URL('https://example.test/engine.wasm?x=1');
+    const pending = progress.emberWasm(url, 3, 'missing');
+    assert.equal(calls.length, 0);
+    const [a, b] = await Promise.all([pending, pending]);
+    assert.deepEqual(calls, [url]);
+    assert.equal(a, b);
+    assert.deepEqual(new Uint8Array(await a.arrayBuffer()), new Uint8Array([1, 2, 3]));
+    assert.equal(a.headers.get('content-type'), 'application/wasm');
+  } finally { globalThis.fetch = original; }
+});
+
+test('streaming and buffered consumers receive exact chunks once', async () => {
+  const original = globalThis.fetch;
+  const chunks = [new Uint8Array([1, 2]), new Uint8Array([3, 4, 5])];
+  let pulls = 0;
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(chunks[pulls++]!);
+      if (pulls === chunks.length) controller.close();
+    },
+  }, {highWaterMark: 0}), {headers: {'content-type': 'application/wasm'}})) as typeof fetch;
+  try {
+    const streaming = await progress.emberWasm('/one.wasm', 5, 'missing');
+    assert.equal(pulls, 0);
+    const reader = streaming.body!.getReader();
+    assert.deepEqual((await reader.read()).value, chunks[0]);
+    assert.deepEqual((await reader.read()).value, chunks[1]);
+    assert.equal((await reader.read()).done, true);
+    pulls = 0;
+    const buffered = await progress.emberWasm('/two.wasm', 5, 'missing');
+    assert.deepEqual(new Uint8Array(await buffered.arrayBuffer()), new Uint8Array([1, 2, 3, 4, 5]));
+  } finally { globalThis.fetch = original; }
+});
+
+test('HTTP failures, bodyless replies and locked bodies pass through', async () => {
+  const original = globalThis.fetch;
+  const failure = new Response('fail', {status: 404});
+  globalThis.fetch = (async () => failure) as typeof fetch;
+  try { assert.equal(await progress.emberWasm('/missing', 5, 'missing'), failure); }
+  finally { globalThis.fetch = original; }
+  const empty = new Response(null, {status: 204});
+  globalThis.fetch = (async () => empty) as typeof fetch;
+  try { assert.equal(await progress.emberWasm('/empty', 5, 'missing'), empty); }
+  finally { globalThis.fetch = original; }
+  const locked = new Response('locked');
+  const reader = locked.body!.getReader();
+  globalThis.fetch = (async () => locked) as typeof fetch;
+  try { assert.equal(await progress.emberWasm('/locked', 5, 'missing'), locked); }
+  finally { reader.releaseLock(); globalThis.fetch = original; }
+  const used = new Response('used');
+  await used.arrayBuffer();
+  globalThis.fetch = (async () => used) as typeof fetch;
+  try { assert.equal(await progress.emberWasm('/used', 5, 'missing'), used); }
+  finally { globalThis.fetch = original; }
+});
+
+test('fetch and reader errors propagate without an unhandled rejection', async () => {
+  const original = globalThis.fetch;
+  const expected = new Error('network');
+  const stray: unknown[] = [];
+  const onStray = (reason: unknown) => { stray.push(reason); };
+  process.on('unhandledRejection', onStray);
+  globalThis.fetch = (async () => { throw expected; }) as typeof fetch;
+  try { await assert.rejects(Promise.resolve(progress.emberWasm('/bad', 5, 'missing')), (error: unknown) => error === expected); }
+  finally { globalThis.fetch = original; }
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) { controller.error(expected); },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/stream-bad', 5, 'missing');
+    await assert.rejects(response.arrayBuffer(), (error: unknown) => error === expected);
+  } finally {
+    globalThis.fetch = original;
+    await new Promise(resolve => setImmediate(resolve));
+    process.off('unhandledRejection', onStray);
+  }
+  assert.deepEqual(stray, []);
+});
+
+test('consumer cancellation is forwarded once', async () => {
+  const original = globalThis.fetch;
+  const reason = new Error('stop');
+  const cancelled: unknown[] = [];
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    cancel(value) { cancelled.push(value); },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/cancel', 5, 'missing');
+    await response.body!.cancel(reason);
+    assert.deepEqual(cancelled, [reason]);
+  } finally { globalThis.fetch = original; }
+});
+
+test('cancellation while a read is pending forwards its reason and leaves no stray rejection', async () => {
+  const original = globalThis.fetch;
+  const reason = new Error('pending stop');
+  const cancelled: unknown[] = [];
+  const stray: unknown[] = [];
+  const onStray = (value: unknown) => { stray.push(value); };
+  process.on('unhandledRejection', onStray);
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    cancel(value) { cancelled.push(value); },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/pending', 5, 'missing');
+    const reader = response.body!.getReader();
+    const pending = reader.read();
+    await reader.cancel(reason);
+    await pending;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(cancelled, [reason]);
+    assert.deepEqual(stray, []);
+  } finally { globalThis.fetch = original; process.off('unhandledRejection', onStray); }
+});
+
+async function checkGlue(source: string, slot: 4 | 10 | 11, mode: 'stream' | 'buffer'): Promise<void> {
+  const savedFetch = globalThis.fetch;
+  const savedWasm = Object.getOwnPropertyDescriptor(globalThis, 'WebAssembly');
+  const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+  let fetched = 0;
+  let started = 0;
+  let consumed: Uint8Array | null = null;
+  globalThis.fetch = (async () => {
+    fetched++;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes); controller.close(); },
+    }, {highWaterMark: 0}), {headers: {'content-type': 'application/wasm'}});
+  }) as typeof fetch;
+  const result = () => ({instance: {exports: {__wbindgen_start() { started++; }}}, module: {}});
+  Object.defineProperty(globalThis, 'WebAssembly', {configurable: true, value: {
+    instantiateStreaming: mode === 'stream' ? async (response: Response) => {
+      consumed = new Uint8Array(await response.arrayBuffer());
+      return result();
+    } : undefined,
+    instantiate: async (buffer: ArrayBuffer) => {
+      consumed = new Uint8Array(buffer);
+      return result();
+    },
+  }});
+  try {
+    const glue = await glueFrom(source);
+    const url = new URL(`https://example.test/v${slot}/pkg/end_game_bg.wasm`);
+    await glue.default({module_or_path: progress.emberWasm(url, bytes.length, 'missing')});
+    assert.equal(fetched, 1);
+    assert.deepEqual(consumed, bytes);
+    assert.equal(started, 1);
+    await glue.default({module_or_path: progress.emberWasm(url, bytes.length, 'missing')});
+    assert.equal(fetched, 1, 'already initialized glue does not trigger a new fetch');
+    assert.equal(started, 1);
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedWasm) Object.defineProperty(globalThis, 'WebAssembly', savedWasm);
+  }
+}
+
+test('the retained initializer fixture consumes counted streams and buffers once', async () => {
+  const source = await readFile(fixturePath, 'utf8');
+  for (const [slot, mode] of [[4, 'stream'], [10, 'buffer'], [11, 'stream']] as const) await checkGlue(source, slot, mode);
+});
+
+for (const [slot, mode] of [[4, 'stream'], [10, 'buffer'], [11, 'stream']] as const) {
+  test(`archived End Game v${slot} glue consumes the counted response`, async context => {
+    const source = archivedGlue(slot);
+    if (source === null) { context.skip(`${seed}:games/end-game/v${slot}/pkg/end_game.js blob unavailable; retained initializer fixture ran`); return; }
+    const fixture = await readFile(fixturePath, 'utf8');
+    for (const name of ['__wbg_load', '__wbg_init']) assert.equal(initializerSource(fixture, name), initializerSource(source, name));
+    await checkGlue(source, slot, mode);
+  });
+}
+
+test('the helper has only its three exports, no imports and no import-time effects', async () => {
+  const source = await readFile('target/web-generated/js/wasm-progress.js', 'utf8');
+  assert.deepEqual(Object.keys(progress).sort(), ['downloadLine', 'downloadedLine', 'emberWasm'].sort());
+  assert.deepEqual([...source.matchAll(/^export function (\w+)/gm)].map(match => match[1]), ['downloadLine', 'downloadedLine', 'emberWasm']);
+  assert.doesNotMatch(source, /^\s*import\b/m);
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.fetch = (async () => { throw new Error('import fetched'); }) as typeof fetch;
+  Object.defineProperty(globalThis, 'document', {configurable: true, get() { throw new Error('import read the DOM'); }});
+  try { await import(new URL(`../js/wasm-progress.js?probe=${importNumber++}`, import.meta.url).href); }
+  finally {
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('the retained initializer fixture keeps its original HTTP failure path', async () => {
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('unavailable', {status: 503, statusText: 'Unavailable'})) as typeof fetch;
+  try {
+    const glue = await glueFrom(await readFile(fixturePath, 'utf8'));
+    await assert.rejects(glue.default({module_or_path: progress.emberWasm('/missing.wasm', 5, 'missing')}), /failed to fetch Wasm: 503 Unavailable/);
+  } finally { globalThis.fetch = savedFetch; }
+});
+
+class ElementStandIn {
+  parentElement: ElementStandIn | null = null;
+  children: ElementStandIn[] = [];
+  attributes = new Map<string, string>();
+  style: Record<string, string> = {};
+  private content = '';
+  get textContent(): string { return this.content; }
+  set textContent(value: string) {
+    this.content = value;
+    for (const child of this.children) child.parentElement = null;
+    this.children = [];
+  }
+  max = 1;
+  get value(): number { return Number(this.attributes.get('value') ?? 0); }
+  set value(value: number) { this.attributes.set('value', String(value)); }
+  connected = true;
+  constructor(readonly tag: string) {}
+  get isConnected(): boolean { return this.connected && (this.parentElement?.isConnected ?? true); }
+  append(...children: ElementStandIn[]): void {
+    for (const child of children) { child.parentElement = this; this.children.push(child); }
+  }
+  contains(child: ElementStandIn): boolean {
+    return this.children.includes(child) || this.children.some(node => node.contains(child));
+  }
+  querySelectorAll(selector: string): ElementStandIn[] {
+    assert.equal(selector, ':scope > progress');
+    return this.children.filter(child => child.tag === 'progress');
+  }
+  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+  getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string): void { this.attributes.delete(name); }
+}
+
+test('invalid and overrun expected sizes remain indeterminate while bytes move', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.fetch = (async () => new Response(new Uint8Array([1, 2]))) as typeof fetch;
+  try {
+    for (const expected of [0, Number.MAX_SAFE_INTEGER + 1, 1]) {
+      const panel = new ElementStandIn('div');
+      const detail = new ElementStandIn('p');
+      panel.append(detail);
+      Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+        getElementById() { return detail; },
+        createElement(tag: string) { return new ElementStandIn(tag); },
+      }});
+      const response = await progress.emberWasm('/size', expected, 'boot-detail');
+      const reader = response.body!.getReader();
+      await reader.read();
+      const visual = detail.children.find(child => child.tag === 'span' && !child.getAttribute('role'));
+      const bar = detail.children.find(child => child.tag === 'progress');
+      assert.equal(visual?.textContent, 'downloading 2 B');
+      assert.equal(bar?.getAttribute('value'), null);
+      await reader.cancel();
+    }
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('End Game reuses its sibling bar and returns it to an unnumbered wait at EOF', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  const bar = new ElementStandIn('progress');
+  bar.setAttribute('aria-label', 'Loading');
+  panel.append(detail, bar);
+  const append = detail.append.bind(detail);
+  detail.append = (...children) => {
+    const status = children.find(child => child.getAttribute('role') === 'status');
+    if (status) {
+      assert.equal(status.textContent, '', 'the live region is empty when inserted');
+      assert.equal(status.style['whiteSpace'], 'nowrap');
+    }
+    append(...children);
+  };
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById(id: string) { return id === 'boot-detail' ? detail : null; },
+    createElement(tag: string) { return new ElementStandIn(tag); },
+  }});
+  const gate: {release?: () => void; complete?: () => void} = {};
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+      gate.release = () => controller.enqueue(new Uint8Array([3, 4]));
+      gate.complete = () => { controller.enqueue(new Uint8Array([5, 6])); controller.close(); };
+    },
+  }, {highWaterMark: 0}), {headers: {'content-length': '100', 'content-encoding': 'gzip'}})) as typeof fetch;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  try {
+    const response = await progress.emberWasm('/engine', 6, 'boot-detail');
+    assert.equal(panel.children.filter(child => child.tag === 'progress').length, 1);
+    assert.equal(bar.max, 100);
+    assert.equal(bar.getAttribute('aria-label'), 'downloading the game');
+    const status = detail.children.find(child => child.getAttribute('role') === 'status');
+    assert.equal(status?.textContent, '', 'the live region stays empty through the synchronous paint');
+    reader = response.body!.getReader();
+    assert.deepEqual((await reader.read()).value, new Uint8Array([1, 2]));
+    assert.equal(bar.value, 33);
+    assert.equal(detail.children[0]?.textContent, 'downloading 2 B of 6 B · 33%');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(status?.textContent, 'downloading the game', 'the first timer tick announces Begin');
+    await new Promise(resolve => setTimeout(resolve, 5_200));
+    assert.match(detail.children[0]?.textContent ?? '', /no data for 5(?:\.\d)? s/);
+    const firstStall = status?.textContent;
+    assert.match(firstStall ?? '', /no data for 5(?:\.\d)? s/);
+    gate.release?.();
+    await reader.read();
+    assert.equal(detail.children[0]?.textContent, 'downloading 4 B of 6 B · 66%');
+    const firstRecovery = status?.textContent;
+    assert.equal(firstRecovery, 'downloading 4 B of 6 B · 66%');
+    await new Promise(resolve => setTimeout(resolve, 5_200));
+    assert.match(detail.children[0]?.textContent ?? '', /no data for 5(?:\.\d)? s/);
+    assert.equal(status?.textContent, firstRecovery, 'a later stall is not announced');
+    gate.complete?.();
+    await reader.read();
+    assert.equal(detail.children[0]?.textContent, 'downloading 6 B of 6 B · 100%');
+    assert.equal(status?.textContent, firstRecovery, 'a later recovery is not announced');
+    await reader.read();
+    assert.equal(bar.getAttribute('value'), null);
+    assert.equal(bar.getAttribute('aria-label'), 'Loading');
+    assert.equal(String(detail.children[0]?.textContent).startsWith('downloaded 6 B in '), true);
+  } finally {
+    await reader?.cancel();
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a throwing painter cannot fail the body or reach a global error listener', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  const bar = new ElementStandIn('progress');
+  panel.append(detail, bar);
+  let spanCount = 0;
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById() { return detail; },
+    createElement(tag: string) {
+      const element = new ElementStandIn(tag);
+      if (tag === 'span' && spanCount++ === 0) {
+        Object.defineProperty(element, 'textContent', {set() { throw new Error('paint failed'); }});
+      }
+      return element;
+    },
+  }});
+  const stray: unknown[] = [];
+  const onStray = (reason: unknown) => { stray.push(reason); };
+  process.on('unhandledRejection', onStray);
+  globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3]))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/paint', 3, 'boot-detail');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([1, 2, 3]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(stray, []);
+  } finally {
+    process.off('unhandledRejection', onStray);
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a replaced wait target stops painting without interrupting the bytes', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  panel.append(detail, new ElementStandIn('progress'));
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById() { return detail; },
+    createElement(tag: string) { return new ElementStandIn(tag); },
+  }});
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array([1])); controller.enqueue(new Uint8Array([2])); controller.close(); },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/removed', 2, 'boot-detail');
+    const reader = response.body!.getReader();
+    await reader.read();
+    const visual = detail.children.find(child => child.tag === 'span' && !child.getAttribute('role'));
+    const before = visual?.textContent;
+    detail.connected = false;
+    assert.deepEqual((await reader.read()).value, new Uint8Array([2]));
+    await reader.read();
+    assert.equal(visual?.textContent, before);
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a painter throwing after the first chunk cannot lose later bytes', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  panel.append(detail, new ElementStandIn('progress'));
+  let paints = 0;
+  let spans = 0;
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById() { return detail; },
+    createElement(tag: string) {
+      const element = new ElementStandIn(tag);
+      if (tag === 'span' && spans++ === 0) {
+        let text = '';
+        Object.defineProperty(element, 'textContent', {configurable: true,
+          get() { return text; },
+          set(value: string) { if (++paints === 2) throw new Error('mid-stream paint'); text = value; },
+        });
+      }
+      return element;
+    },
+  }});
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array([1])); controller.enqueue(new Uint8Array([2])); controller.close(); },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  const stray: unknown[] = [];
+  const onStray = (reason: unknown) => { stray.push(reason); };
+  process.on('unhandledRejection', onStray);
+  try {
+    const response = await progress.emberWasm('/paint-later', 2, 'boot-detail');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([1, 2]));
+    assert.equal(paints, 2);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(stray, []);
+  } finally {
+    process.off('unhandledRejection', onStray);
+    globalThis.fetch = savedFetch;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('page text replacement clears the view timer without cancelling the download', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedClear = globalThis.clearInterval;
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  panel.append(detail, new ElementStandIn('progress'));
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById() { return detail; },
+    createElement(tag: string) { return new ElementStandIn(tag); },
+  }});
+  let cleared = 0;
+  globalThis.clearInterval = ((timer: ReturnType<typeof setInterval>) => { cleared++; savedClear(timer); }) as typeof clearInterval;
+  const gate: {finish?: () => void} = {};
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array([1])); gate.finish = () => { controller.enqueue(new Uint8Array([2])); controller.close(); }; },
+  }, {highWaterMark: 0}))) as typeof fetch;
+  try {
+    const response = await progress.emberWasm('/replaced-text', 2, 'boot-detail');
+    const reader = response.body!.getReader();
+    assert.deepEqual((await reader.read()).value, new Uint8Array([1]));
+    detail.textContent = 'Lighting the torches…';
+    assert.equal(detail.children.length, 0);
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    assert.ok(cleared > 0, 'detached view stops its timer before EOF');
+    gate.finish?.();
+    assert.deepEqual((await reader.read()).value, new Uint8Array([2]));
+    await reader.read();
+    assert.equal(detail.textContent, 'Lighting the torches…');
+  } finally {
+    globalThis.fetch = savedFetch;
+    globalThis.clearInterval = savedClear;
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a failed Response wrap leaves the page bar and panel untouched', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedResponse = Object.getOwnPropertyDescriptor(globalThis, 'Response');
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const panel = new ElementStandIn('div');
+  const detail = new ElementStandIn('p');
+  const bar = new ElementStandIn('progress');
+  bar.setAttribute('aria-label', 'Loading');
+  panel.append(detail, bar);
+  const original = new Response(new Uint8Array([1, 2]));
+  globalThis.fetch = (async () => original) as typeof fetch;
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+    getElementById() { return detail; },
+    createElement(tag: string) { return new ElementStandIn(tag); },
+  }});
+  Object.defineProperty(globalThis, 'Response', {configurable: true, value: class { constructor() { throw new Error('wrap refused'); } }});
+  try {
+    assert.equal(await progress.emberWasm('/wrap', 2, 'boot-detail'), original);
+    assert.equal(bar.getAttribute('aria-label'), 'Loading');
+    assert.equal(detail.children.length, 0);
+    assert.deepEqual(new Uint8Array(await original.arrayBuffer()), new Uint8Array([1, 2]));
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedResponse) Object.defineProperty(globalThis, 'Response', savedResponse);
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a stream error after a chunk keeps the original rejection', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedWasm = Object.getOwnPropertyDescriptor(globalThis, 'WebAssembly');
+  const expected = new Error('compile after bytes');
+  let reads = 0;
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) { if (reads++ === 0) controller.enqueue(new Uint8Array([1])); else controller.error(expected); },
+  }, {highWaterMark: 0}), {headers: {'content-type': 'application/wasm'}})) as typeof fetch;
+  Object.defineProperty(globalThis, 'WebAssembly', {configurable: true, value: {
+    instantiateStreaming: async (response: Response) => {
+      const reader = response.body!.getReader();
+      assert.deepEqual((await reader.read()).value, new Uint8Array([1]));
+      await reader.read();
+      throw new Error('unexpected completion');
+    },
+  }});
+  try {
+    const glue = await glueFrom(await readFile(fixturePath, 'utf8'));
+    await assert.rejects(glue.default({module_or_path: progress.emberWasm('/compile', 2, 'missing')}), (error: unknown) => error === expected);
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedWasm) Object.defineProperty(globalThis, 'WebAssembly', savedWasm);
+  }
+});

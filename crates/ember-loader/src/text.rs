@@ -113,7 +113,9 @@ pub fn render(ev: &Event) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes_label, secs_label};
+    use super::{bytes_label, render, secs_label};
+    use crate::progress::Progress;
+    use crate::{Event, Phase, Status};
 
     #[test]
     fn byte_labels_change_unit_at_the_decimal_boundary() {
@@ -137,5 +139,35 @@ mod tests {
         assert_eq!(secs_label(59_950.0), "1 m 00 s");
         assert_eq!(secs_label(65_000.0), "1 m 05 s");
         assert_eq!(secs_label(3_725_000.0), "62 m 05 s");
+    }
+
+    #[test]
+    fn retained_page_lines_match_the_shared_cases() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/wasm-progress-lines.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let kind = case["kind"].as_str().unwrap();
+            let status = match kind {
+                "begin" => Status::Begin,
+                "progress" => Status::Progress,
+                "done" => Status::Done,
+                _ => panic!("unknown line case"),
+            };
+            let ms = case["ms"].as_f64().unwrap();
+            let mut progress = Progress::new(0.0);
+            progress.total = case["total"].as_u64();
+            progress.chunk(0.0, case["loaded"].as_u64().unwrap());
+            let mut event = Event::new(Phase::Download, status, ms, ms);
+            event.loaded = Some(progress.loaded);
+            event.total = progress.total;
+            event.stalled = status == Status::Progress && progress.stalled(ms, 5_000.0);
+            event.stalled_ms = if event.stalled {
+                ms - progress.last_ms
+            } else {
+                0.0
+            };
+            event.percent = progress.percent();
+            assert_eq!(render(&event), case["line"].as_str().unwrap());
+        }
     }
 }

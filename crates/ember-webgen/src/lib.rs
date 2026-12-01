@@ -22,6 +22,7 @@ const WASM_BINDGEN_COMPAT_TEMPLATE: &str = include_str!("../templates/wasm-bindg
 const HOSTS_TEMPLATE: &str = include_str!("../../../web/hosts.ts.j2");
 const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.d.ts.j2");
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
+const WASM_PROGRESS_TEMPLATE: &str = include_str!("../../../web/wasm-progress.ts.j2");
 const HUB_TEMPLATE: &str = include_str!("../../../web/hub.ts.j2");
 const ARENA_LANDING_TEMPLATE: &str = include_str!("../../../web/games/arena/landing.ts.j2");
 const LEAGUE_LANDING_TEMPLATE: &str = include_str!("../../../web/games/league/landing.ts.j2");
@@ -50,6 +51,7 @@ const JULIBROT_MAIN_BOOT_TEST_TEMPLATE: &str =
     include_str!("../../../deploy/tests/fixtures/julibrot-main-boot.mts.j2");
 const HOSTS_TEST_TEMPLATE: &str = include_str!("../../../web/hosts.test.mts.j2");
 const LOADER_TEST_TEMPLATE: &str = include_str!("../../../web/loader.test.mts.j2");
+const WASM_PROGRESS_TEST_TEMPLATE: &str = include_str!("../../../web/wasm-progress.test.mts.j2");
 const CHECK_HOSTS_TEMPLATE: &str = include_str!("../../../deploy/check-hosts.mts.j2");
 const CHECK_HOSTS_TEST_TEMPLATE: &str = include_str!("../../../deploy/check-hosts.test.mts.j2");
 const FIRE_RACE_TEMPLATE: &str = include_str!("../../../web/games/fire/v2/race.ts.j2");
@@ -222,7 +224,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 126] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 128] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -312,6 +314,13 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 126] = [
                 names: &["GameCatalog", "GameRelease"],
             },
         ],
+    },
+    BehaviourTemplate {
+        name: "wasm-progress",
+        source_path: "web/wasm-progress.ts.j2",
+        output_path: "ts/wasm-progress.ts",
+        source: WASM_PROGRESS_TEMPLATE,
+        imports: &[],
     },
     BehaviourTemplate {
         name: "kings-main",
@@ -510,6 +519,13 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 126] = [
                 names: &["GameCatalog", "GameRelease"],
             },
         ],
+    },
+    BehaviourTemplate {
+        name: "wasm-progress-test",
+        source_path: "web/wasm-progress.test.mts.j2",
+        output_path: "node-ts/wasm-progress.test.mts",
+        source: WASM_PROGRESS_TEST_TEMPLATE,
+        imports: &[],
     },
     BehaviourTemplate {
         name: "check-hosts",
