@@ -19,6 +19,10 @@ case " $* " in
                 > target/web-generated/js/hosts.js
             printf 'export function emberLoad() { return "npx-emitted-loader"; }\n' \
                 > target/web-generated/js/loader.js
+            if [ "${SHIM_NPX_OMIT_WASM_PROGRESS:-}" != 1 ]; then
+                printf 'export function emberWasm() { return "npx-emitted-wasm-progress"; }\n' \
+                    > target/web-generated/js/wasm-progress.js
+            fi
             printf 'export const generatedHub = "npx-emitted-hub";\n' \
                 > target/web-generated/js/hub.js
             printf 'import { emberLoad } from "../../../loader.js?v=1"; export const generatedKings = emberLoad;\n' \

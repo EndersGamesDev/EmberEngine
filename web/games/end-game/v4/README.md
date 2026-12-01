@@ -1,5 +1,7 @@
 # End Game 4.0.0 — Weight of the Blade
 
+The retained game bundle is unchanged. Pages assembly cares for `main.js` only: it imports the shared typed download helper and passes a counted response to the original wasm glue. The archived page remains the baseline for the exact-edits proof.
+
 Version-local Ember browser shell for heavy two-handed sword combat. Build with `tools/end-game/build.ps1`, serve `web/`, and open this directory. Keyboard/mouse, standard gamepad and touch feed the same fixed-step combat and interaction state machines. Tap left click, R2/R1 or the touch Strike button; holding attack does not repeat.
 
 | Input rhythm | Sequence |
