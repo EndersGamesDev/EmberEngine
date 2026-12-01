@@ -77,7 +77,7 @@ timed_step() {
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_DIR"
-for module in hosts loader hub; do
+for module in hosts loader wasm-progress hub; do
     if git ls-files -z -- "web/$module.js" | grep -q .; then
         die "web/$module.js is tracked; converted browser modules must come from TypeScript emission"
     fi
@@ -308,6 +308,7 @@ timed_step typescript-worker mapped_tsc -p tsconfig.worker.json
 EMITTED_WEB_MODULES=(
     hosts.js
     loader.js
+    wasm-progress.js
     hub.js
     games/arena/v31/settings.js
     games/arena/v31/rumble.js
@@ -353,6 +354,7 @@ echo "== assembling the Pages release tree =="
 # impossible for this local build path to move the branch it reads.
 git fetch -q origin gh-pages \
     || { echo "FAILED: cannot fetch the legacy origin/gh-pages seed" >&2; exit 1; }
+SEED_COMMIT="$(git rev-parse FETCH_HEAD)"
 PAGES_DIR="$(mktemp -d -t ember-pages-XXXX)"
 PLACED_PATHS="$(mktemp -t ember-pages-placed-XXXX)"
 COMPARE_DIR=""
@@ -364,7 +366,7 @@ COMPARE_DIR=""
 # that caused it, not the cleanup's own.
 # shellcheck disable=SC2154
 trap 'st=$?; git worktree remove --force "$PAGES_DIR" >/dev/null 2>&1 || true; rm -rf "$PAGES_DIR"; rm -f "$PLACED_PATHS"; [ -z "$COMPARE_DIR" ] || rm -rf "$COMPARE_DIR"; exit $st' EXIT
-git worktree add -q --detach "$PAGES_DIR" FETCH_HEAD
+git worktree add -q --detach "$PAGES_DIR" "$SEED_COMMIT"
 
 # The legacy seed can contain an independently versioned Fire release. Never
 # downgrade it while assembling a full site from older Fire source.
@@ -378,7 +380,7 @@ if release.exists():
         raise SystemExit("FAILED: live Fire is newer than this source; preserve its release or integrate its source before a full Pages build")
 PY
 
-# Live version dirs (older versions stay frozen on the branch untouched).
+# Live version dirs; retained page care is applied by the declared overlay below.
 FIRE_LIVE="games/fire/v2"
 KINGS_LIVE="games/kings/v1"
 WHAT_LIVE="games/what-is-this/v1"
@@ -528,6 +530,21 @@ if [ ! -f "$PAGES_DIR/games/pong/v1/index.html" ]; then
     git show "$V1_COMMIT:pkg/pong.js" > "$PAGES_DIR"/games/pong/v1/pkg/pong.js
     git show "$V1_COMMIT:pkg/pong_bg.wasm" > "$PAGES_DIR"/games/pong/v1/pkg/pong_bg.wasm
 fi
+
+# Overlay only declared historical units after every seed materialization and
+# retained shared-art copy. Paths are checked before a source can be copied.
+while IFS='|' read -r unit baseline wasm bytes before after; do
+    [ -n "$unit" ] || continue
+    [[ "$unit" =~ ^games/[a-z-]+/v[0-9]+/[^/]+\.js$ ]] || die "invalid cared unit path: $unit"
+    slot="${unit%/*}"
+    case "$slot" in
+        "$ARENA_LIVE"|"$FIRE_LIVE"|"$KINGS_LIVE"|"$LEAGUE_LIVE"|"$WHAT_LIVE"|"$END_GAME_LIVE") die "cared unit is live: $unit" ;;
+    esac
+    [ -f "web/$unit" ] || die "missing cared source: web/$unit"
+    [ -f "$PAGES_DIR/$unit" ] || die "missing cared archive unit: $unit"
+    cp "web/$unit" "$PAGES_DIR/$unit"
+    printf '%s\n' "$unit" >> "$PLACED_PATHS"
+done < deploy/cared-pages.txt
 
 # The catalog is the hub's promise. Refuse to archive a live link unless this
 # assembly actually produced its page, so games.json and this script cannot
@@ -1018,6 +1035,92 @@ if problems:
         print("  " + entry, file=sys.stderr)
     raise SystemExit(1)
 print("   resolved %d relative live-page reference(s) across %d root(s)" % (references, len(page_roots)))
+PY
+
+# Check archived objects, not a mutable worktree snapshot. One slot may have
+# several cared units; compare its complete served tree after all overlays.
+timed_step care-proof "$PY" - "$PAGES_DIR" deploy/cared-pages.txt "$PLACED_PATHS" "$SEED_COMMIT" \
+    "$ARENA_LIVE" "$FIRE_LIVE" "$KINGS_LIVE" "$LEAGUE_LIVE" "$WHAT_LIVE" "$END_GAME_LIVE" <<'PY'
+import hashlib, pathlib, re, subprocess, sys
+
+served, data, placed_file = map(pathlib.Path, sys.argv[1:4])
+archive_ref = sys.argv[4]
+live = set(sys.argv[5:])
+import_line = b"import { emberWasm } from '../../../wasm-progress.js?api=1';\n"
+unit_pattern = re.compile(r"games/[a-z-]+/v[0-9]+/[^/]+\.js")
+size_pattern = re.compile(r"[1-9][0-9]*")
+bundle_pattern = re.compile(r"[a-z0-9_]+\.wasm")
+initializer_line = re.compile(rb"(?m)^[ \t]*await api\.default\(\);[ \t]*$")
+
+def blob_id(path):
+    digest = hashlib.sha1()
+    digest.update(b"blob " + str(path.stat().st_size).encode() + b"\0")
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+if not (served / "wasm-progress.js").is_file() or "wasm-progress.js" not in placed_file.read_text(encoding="utf-8").splitlines():
+    raise SystemExit("FAILED: cared pages have no placed wasm-progress.js")
+expected_units = {}
+slots = set()
+for line in data.read_text(encoding="utf-8").splitlines():
+    fields = line.split("|")
+    if len(fields) != 6:
+        raise SystemExit("FAILED: malformed cared unit line")
+    unit, blob, wasm, size, before, after = fields
+    if not unit_pattern.fullmatch(unit) or unit in expected_units:
+        raise SystemExit(f"FAILED: invalid or repeated cared unit path: {unit}")
+    slot = unit.rsplit("/", 1)[0]
+    if slot in live:
+        raise SystemExit(f"FAILED: cared unit is live: {unit}")
+    if not size_pattern.fullmatch(size):
+        raise SystemExit(f"FAILED: {unit} selected size is not a positive decimal integer")
+    prefix = f"{slot}/pkg/"
+    if not wasm.startswith(prefix) or not bundle_pattern.fullmatch(wasm[len(prefix):]):
+        raise SystemExit(f"FAILED: {unit} selected wasm is outside its own slot: {wasm}")
+    bundle = wasm[len(prefix):]
+    wanted = f"await api.default({{ module_or_path: emberWasm(new URL('./pkg/{bundle}', import.meta.url), {size}, 'boot-detail') }});"
+    if before != "await api.default();" or after != wanted:
+        raise SystemExit(f"FAILED: {unit} unsupported cared initializer form")
+    original = subprocess.check_output(["git", "show", f"{archive_ref}:{unit}"])
+    actual_blob = hashlib.sha1(b"blob " + str(len(original)).encode() + b"\0" + original).hexdigest()
+    if actual_blob != blob:
+        raise SystemExit(f"FAILED: {unit} archive baseline blob differs: {actual_blob}")
+    if original.count(before.encode()) != 1 or len(initializer_line.findall(original)) != 1 or import_line in original:
+        raise SystemExit(f"FAILED: {unit} archive initializer form differs")
+    expected = import_line + original.replace(before.encode(), after.encode(), 1)
+    if (served / unit).read_bytes() != expected:
+        raise SystemExit(f"FAILED: {unit} has an extra edit or missing declared care")
+    selected = served / wasm
+    if not selected.is_file():
+        raise SystemExit(f"FAILED: {unit} selected wasm is missing: {wasm}")
+    if selected.stat().st_size != int(size):
+        raise SystemExit(f"FAILED: {unit} selected wasm has wrong decoded size")
+    expected_units[unit] = expected
+    slots.add(slot)
+    print(f"   cared {unit}: pinned {blob}, selected {size} bytes, only declared edits")
+
+for slot in sorted(slots):
+    listing = subprocess.check_output(["git", "ls-tree", "-r", "-z", archive_ref, "--", slot])
+    archived = {}
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        header, path = record.split(b"\t", 1)
+        mode, kind, blob = header.split()
+        if mode != b"100644" or kind != b"blob":
+            raise SystemExit(f"FAILED: {slot} archive contains a non-file entry")
+        archived[path.decode()] = blob.decode()
+    actual = {p.relative_to(served).as_posix(): p for p in (served / slot).rglob("*") if p.is_file() or p.is_symlink()}
+    if archived.keys() != actual.keys():
+        raise SystemExit(f"FAILED: {slot} changed another retained file: path set differs")
+    for path, old_blob in archived.items():
+        if actual[path].is_symlink():
+            raise SystemExit(f"FAILED: {slot} changed another retained file: {path} is a symlink")
+        wanted_blob = hashlib.sha1(b"blob " + str(len(expected_units[path])).encode() + b"\0" + expected_units[path]).hexdigest() if path in expected_units else old_blob
+        if blob_id(actual[path]) != wanted_blob:
+            raise SystemExit(f"FAILED: {slot} changed another retained file: {path}")
 PY
 
 if [ -n "${EMBER_PAGES_COMPARE:-}" ]; then

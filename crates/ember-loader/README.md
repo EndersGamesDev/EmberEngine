@@ -6,6 +6,8 @@ A page used to learn which server it would join only after its game bundle had d
 
 This crate owns the load's rules and nothing else: the phase machine, the download arithmetic, the stall test and the one line each event carries. It holds no socket, opens no request and touches no DOM. `web/loader.ts.j2` is the checked browser input and output — discovery through `web/hosts.ts.j2`, the counting fetch, the compile, and the call into the game's own wasm-bindgen glue — and its emitted module drives this machine with the clock as it goes.
 
+Retained pages use the smaller typed `web/wasm-progress.ts.j2` adapter for only the download phase. Its wording follows this crate's `text.rs`; `tests/wasm-progress-lines.json` is read by native text tests and the emitted helper's Node suite to check the same byte, stall and completion lines. The adapter does not invoke this crate in the browser or replace the live page loader.
+
 The split is what makes the rules testable: a test here is a list of calls and timestamps with no browser anywhere, and `cargo test -p ember-loader` runs natively with only `ember-boundary` and Serde. The browser bindings are behind `cfg(target_arch = "wasm32")`, so a native build of the workspace compiles the rules and descriptors alone.
 
 Every call carries the page's own clock instead of reading one. That is what lets the module emitted from `web/loader.ts.j2` start the fetch and discovery in the page's first tick and replay the drive calls afterwards, in order and with their real timestamps, once this module has instantiated: the loader's own arrival never delays the work it reports on.

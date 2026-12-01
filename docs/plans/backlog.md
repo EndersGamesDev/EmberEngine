@@ -446,6 +446,13 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## end-game
 
+- The counted download adapter on retained End Game v4, v10 and v11 passed a staged browser check for counted bytes, one request, streaming compilation, startup and cut-download retry; compare Chrome's second-visit time to first usable frame against the archived page to settle whether a script-built Response loses compiled-wasm cache reuse.
+- Run retained End Game v4, v10 and v11 on WebKit with streaming compilation and MIME fallback; a browser rejection of the built Response outside the MIME fallback path would reach the page's retry unchanged.
+- Block the root `wasm-progress.js` helper on a staged retained End Game page and decide whether the dead Begin button requires a separately declared fallback form; placement proof alone does not settle this startup dependency.
+- Measure the Begin, first stall and recovery announcements with VoiceOver or NVDA on a staged retained page before adding periodic speech; ordinary progress announcements remain deferred until their cadence has browser evidence.
+- Reconcile the optional `crates/ember-webgen/README.md` and `tools/end-game/README.md` retained-helper mentions with their respective directory owners when those documents next change.
+- Before another retained page retires, define retention evidence for each release's preserved artifact while keeping the original archive as the authority for slots that predate the freeze.
+
 - `crates/end-game-core` and `crates/end-game` do not inherit `[workspace.lints]`; enabling it will promote the current warnings: 13 collapsible `if`s, 7 constant-size `chunks_exact` uses, 5 post-initializer field assignments, 5 over-argument functions, 2 items after test modules, unused `wasm-bindgen` and `ember-net`, a `-1` multiplication, an indexed loop and a manual `is_multiple_of`.
 - Replace End Game's unrigged imported heroes and spatial material zones with an authored skeleton, per-part physical material IDs, cape cloth and a continuous wolf-to-werewolf morph; the v1 camera sequence currently swaps meshes.
 - Add calibrated indoor light transport, shadowed local lights and normal/roughness texture maps before claiming photorealistic surfaces; v1 uses base color, scalar materials and unshadowed local torch lights.

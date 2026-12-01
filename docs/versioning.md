@@ -24,6 +24,14 @@ The backticked crate list in this table is the complete manifest set for each de
 
 Frozen game crates under `games/` carry the three-grade form of the major represented by their directory, such as `games/arena/v012` at `12.0.0`. They remain buildable history rather than inheriting a current series version.
 
+A version is on ice when it is no longer live: its game bundle, glue and wasm remain frozen while its page may receive declared care.
+
+A game version on ice retains its published game, engine bundle, wasm and protocol and receives no new gameplay. Care may change what its page shows and how a player reaches the game, but must not change what the game bundle observes: the bytes it receives, calls into the game with their arguments and order, storage keys and network endpoints it uses, or input events it receives. Under the declared form in `deploy/cared-pages.txt`, the page's loading adapter may deliver the same engine bytes through a counted response to the unchanged glue; this changes transport presentation, not the game's callable interface. Care excludes changes to simulation, levels, balance, game assets, protocol, controls or saved-state meaning, and excludes rebuilding or replacing the retained glue or wasm. The original publication remains readable in history and the archived branch; a cared page is a later presentation, not a claim of whole-page byte identity.
+
+This test permits a page-JavaScript security repair only if it preserves those game observations; otherwise release a new game version. It permits an external source/help link repair, including Pong v1's precedent, but not silently changing a game endpoint. It permits a pre-game reload/retry control that cannot send game input or invoke start twice, with a staged failure/retry check; it does not permit a new in-game control. For a broken shared root dependency, prefer restoring the root's backward-compatible interface; a page repair qualifies only if the same game-observation test passes. Host compatibility already preserves old keys (`docs/hosts.md:65,128`). These cases need their own declared care form and evidence; the download check must not become a general exemption for arbitrary JavaScript changes.
+
+A retained slot's `version.json`, where present, continues to describe the original publication and its original page hash. Page care is recorded by the later Git commit and pending changelog entry; it does not restamp the old record or change the slot's catalog version.
+
 Every crate that is not dedicated to a game or lab remains an engine or shared crate and inherits the workspace version. That workspace version is the `ember` series. Its starting version is `1.0.0`: an engine already used to ship thirty-one Arena release lines is production software, so a pre-release workspace version would misstate its maturity.
 
 ## Grades

@@ -115,6 +115,7 @@ printf 'hub<script type="module" src="./hub.js"></script>\n' > "$REPO/web/index.
 printf 'export const hubTemplate = true;\n' > "$REPO/web/hub.ts.j2"
 printf 'export const hostsTemplate = true;\n' > "$REPO/web/hosts.ts.j2"
 printf 'export function loaderTemplate() {}\n' > "$REPO/web/loader.ts.j2"
+printf 'export function wasmProgressTemplate() {}\n' > "$REPO/web/wasm-progress.ts.j2"
 printf '{}\n' > "$REPO/web/version.json"
 printf 'arena live<script type="module">import "./main.js?v=1";</script>\n' > "$REPO/web/$ARENA_LIVE/index.html"
 printf 'export const arenaSettings = true;\n' > "$REPO/web/$ARENA_LIVE/settings.ts.j2"
@@ -180,6 +181,21 @@ printf 'pub const PROTO_VERSION: u16 = %s;\n' "$ARENA_PROTO" > "$REPO/crates/are
 printf 'pub const PROTO_VERSION: u16 = %s;\n' "$FIRE_PROTO" > "$REPO/crates/fire-core/src/proto.rs"
 printf 'pub const PROTO_VERSION: u16 = %s;\n' "$KINGS_PROTO" > "$REPO/crates/kings-core/src/proto.rs"
 printf 'pub const PROTO_VERSION: u16 = %s;\n' "$LEAGUE_PROTO" > "$REPO/crates/league-core/src/proto.rs"
+
+# Small cared units let the fixture drive the real assembly proof without
+# storing three multi-megabyte wasm bundles in every repeated archive.
+: > "$REPO/deploy/cared-pages.txt"
+for spec in '4 17' '10 18' '11 19'; do
+    set -- $spec
+    slot="$1"
+    bytes="$2"
+    mkdir -p "$REPO/web/games/end-game/v$slot" "$SEED/games/end-game/v$slot/pkg"
+    printf 'await api.default();\n' > "$SEED/games/end-game/v$slot/main.js"
+    printf 'retained page %s\n' "$slot" > "$SEED/games/end-game/v$slot/index.html"
+    truncate -s "$bytes" "$SEED/games/end-game/v$slot/pkg/end_game_bg.wasm"
+    printf "import { emberWasm } from '../../../wasm-progress.js?api=1';\nawait api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$bytes" > "$REPO/web/games/end-game/v$slot/main.js"
+    printf "games/end-game/v%s/main.js|7f446d628a9aaa2b92537309062eddb4957990a8|games/end-game/v%s/pkg/end_game_bg.wasm|%s|await api.default();|await api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), %s, 'boot-detail') });\n" "$slot" "$slot" "$bytes" "$bytes" >> "$REPO/deploy/cared-pages.txt"
+done
 
 # Snapshot the fixture's tracked files before adding scratch state. The git
 # shim answers ls-files from this manifest, so source-copy tests distinguish
@@ -260,6 +276,122 @@ else
 fi
 mkdir -p "$SHIM_PUBLISHED"
 tar -xzf "$ARCHIVE" -C "$SHIM_PUBLISHED"
+for spec in '4 17' '10 18' '11 19'; do
+    set -- $spec
+    slot="$1"
+    bytes="$2"
+    contains "$(cat "$SHIM_PUBLISHED/games/end-game/v$slot/main.js")" "emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), $bytes, 'boot-detail')" "End Game v$slot serves its declared counted initializer"
+    if cmp -s "$SEED/games/end-game/v$slot/index.html" "$SHIM_PUBLISHED/games/end-game/v$slot/index.html"; then
+        ok "End Game v$slot keeps its archived HTML"
+    else
+        bad "End Game v$slot changed archived HTML"
+    fi
+done
+cp "$REPO/web/games/end-game/v4/main.js" "$TMP/cared-main.saved"
+cp "$REPO/deploy/cared-pages.txt" "$TMP/cared-list.saved"
+printf 'extra edit\n' >> "$REPO/web/games/end-game/v4/main.js"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-extra.log" 2>&1; then bad "an extra cared edit was accepted"; else ok "an extra cared edit was refused"; fi
+contains "$(cat "$TMP/care-extra.log")" "extra edit" "the extra edit reaches the form proof"
+cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
+sed -i "s/), 17, 'boot-detail'/), 18, 'boot-detail'/" "$REPO/web/games/end-game/v4/main.js"
+sed -i 's/|17|/|18|/' "$REPO/deploy/cared-pages.txt"
+sed -i "s/), 17, 'boot-detail'/), 18, 'boot-detail'/" "$REPO/deploy/cared-pages.txt"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-size.log" 2>&1; then bad "a wrong cared size was accepted"; else ok "a wrong cared size was refused"; fi
+contains "$(cat "$TMP/care-size.log")" "selected wasm has wrong decoded size" "the agreed wrong size reaches the selected-wasm proof"
+cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+sed -i 's@./pkg/end_game_bg.wasm@./pkg/wrong_bg.wasm@' "$REPO/web/games/end-game/v4/main.js"
+sed -i '/^games\/end-game\/v4\//s@end_game_bg.wasm@wrong_bg.wasm@g' "$REPO/deploy/cared-pages.txt"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-bundle.log" 2>&1; then bad "a wrong cared bundle was accepted"; else ok "a wrong cared bundle was refused"; fi
+contains "$(cat "$TMP/care-bundle.log")" "selected wasm is missing" "the wrong bundle names the missing selected wasm"
+cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+sed -i '/^games\/end-game\/v4\//s@games/end-game/v4/pkg/end_game_bg.wasm@games/end-game/v10/pkg/end_game_bg.wasm@' "$REPO/deploy/cared-pages.txt"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-other-slot.log" 2>&1; then bad "another slot's wasm was accepted"; else ok "another slot's wasm was refused"; fi
+contains "$(cat "$TMP/care-other-slot.log")" "selected wasm is outside its own slot" "another slot's wasm reaches the path proof"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+sed -i '/^games\/end-game\/v4\//s@games/end-game/v4/main.js@games/end-game/v4/../v10/main.js@' "$REPO/deploy/cared-pages.txt"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-traversal.log" 2>&1; then bad "a traversing cared path was accepted"; else ok "a traversing cared path was refused"; fi
+contains "$(cat "$TMP/care-traversal.log")" "invalid cared unit path" "the path traversal stops before its overlay"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+sed "1s@games/end-game/v4/main.js@$END_GAME_LIVE/main.js@" "$TMP/cared-list.saved" > "$REPO/deploy/cared-pages.txt"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-live-assembly.log" 2>&1; then bad "a live cared unit was accepted by assembly"; else ok "assembly refused a live cared unit"; fi
+contains "$(cat "$TMP/care-live-assembly.log")" "cared unit is live" "the assembly live-slot guard names its failure"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+sed -i '/^games\/end-game\/v4\//s@boot-detail@other-detail@' "$REPO/deploy/cared-pages.txt"
+sed -i 's@boot-detail@other-detail@' "$REPO/web/games/end-game/v4/main.js"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-id.log" 2>&1; then bad "a changed helper id was accepted"; else ok "a changed helper id was refused"; fi
+contains "$(cat "$TMP/care-id.log")" "unsupported cared initializer form" "the changed id reaches the form proof"
+cp "$TMP/cared-main.saved" "$REPO/web/games/end-game/v4/main.js"
+cp "$TMP/cared-list.saved" "$REPO/deploy/cared-pages.txt"
+cp "$SEED/games/end-game/v4/main.js" "$TMP/cared-seed-main.saved"
+printf 'seed changed\n' >> "$SEED/games/end-game/v4/main.js"
+if (cd "$REPO" && EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-blob.log" 2>&1; then bad "a changed archived blob was accepted"; else ok "a changed archived blob was refused"; fi
+contains "$(cat "$TMP/care-blob.log")" "archive baseline blob differs" "the changed archive unit reaches the blob pin"
+cp "$TMP/cared-seed-main.saved" "$SEED/games/end-game/v4/main.js"
+if (cd "$REPO" && SHIM_MUTATE_CARED_SIBLING=1 EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-sibling.log" 2>&1; then bad "a changed retained sibling was accepted"; else ok "a changed retained sibling was refused"; fi
+contains "$(cat "$TMP/care-sibling.log")" "changed another retained file" "the changed sibling reaches the archived-tree proof"
+rm -f "$REPO/target/web-generated/js/wasm-progress.js"
+if (cd "$REPO" && SHIM_NPX_OMIT_WASM_PROGRESS=1 EMBER_PAGES_PREBUILT=1 bash deploy/deploy-pages.sh) > "$TMP/care-helper.log" 2>&1; then bad "a missing helper was accepted"; else ok "a missing helper was refused"; fi
+contains "$(cat "$TMP/care-helper.log")" "TypeScript did not emit target/web-generated/js/wasm-progress.js" "a missing emitted helper is named before assembly"
+# Exercise the proof's own placement guard separately from the earlier emitter check.
+python3 - "$REPO/deploy/deploy-pages.sh" "$TMP/care-proof.py" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+start = source.index("# Check archived objects")
+start = source.index("<<'PY'\n", start) + len("<<'PY'\n")
+end = source.index("\nPY\n", start)
+Path(sys.argv[2]).write_text(source[start:end] + "\n")
+PY
+printf 'wasm-progress.js\n' > "$TMP/care-placed.txt"
+run_care_proof() {
+    (cd "$REPO" && python3 "$TMP/care-proof.py" "$SHIM_PUBLISHED" "$1" "$2" FETCH_HEAD games/arena/v31 games/fire/v3 games/kings/v2 games/league/v4 games/what-is-this/v2 games/end-game/v12)
+}
+mv "$SHIM_PUBLISHED/wasm-progress.js" "$TMP/care-helper.saved"
+if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/care-proof-helper.log" 2>&1; then bad "the proof accepted a missing placed helper"; else ok "the proof refused a missing placed helper"; fi
+contains "$(cat "$TMP/care-proof-helper.log")" "cared pages have no placed wasm-progress.js" "the proof's own missing-helper guard names its failure"
+mv "$TMP/care-helper.saved" "$SHIM_PUBLISHED/wasm-progress.js"
+: > "$TMP/care-unplaced.txt"
+if run_care_proof deploy/cared-pages.txt "$TMP/care-unplaced.txt" > "$TMP/care-proof-unplaced.log" 2>&1; then bad "the proof accepted an unlisted helper"; else ok "the proof refused an unlisted helper"; fi
+contains "$(cat "$TMP/care-proof-unplaced.log")" "cared pages have no placed wasm-progress.js" "the placed-manifest guard names its failure"
+cp "$TMP/cared-list.saved" "$TMP/care-direct.txt"
+head -1 "$TMP/cared-list.saved" >> "$TMP/care-direct.txt"
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-duplicate.log" 2>&1; then bad "the proof accepted a repeated unit"; else ok "the proof refused a repeated unit"; fi
+contains "$(cat "$TMP/care-proof-duplicate.log")" "invalid or repeated cared unit path" "the repeated-unit guard names its failure"
+sed '1s@games/end-game/v4/main.js@games/end-game/v4/../v10/main.js@' "$TMP/cared-list.saved" > "$TMP/care-direct.txt"
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-traversal.log" 2>&1; then bad "the proof accepted a traversing path"; else ok "the proof refused a traversing path"; fi
+contains "$(cat "$TMP/care-proof-traversal.log")" "invalid or repeated cared unit path" "the proof's own traversal guard names its failure"
+sed '1s@games/end-game/v4/main.js@games/end-game/v12/main.js@' "$TMP/cared-list.saved" > "$TMP/care-direct.txt"
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-live.log" 2>&1; then bad "the proof accepted a live unit"; else ok "the proof refused a live unit"; fi
+contains "$(cat "$TMP/care-proof-live.log")" "cared unit is live" "the live-slot guard names its failure"
+sed '1s/|17|/|0|/' "$TMP/cared-list.saved" > "$TMP/care-direct.txt"
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-zero.log" 2>&1; then bad "the proof accepted a zero selected size"; else ok "the proof refused a zero selected size"; fi
+contains "$(cat "$TMP/care-proof-zero.log")" "selected size is not a positive decimal integer" "the positive-size guard names its failure"
+mv "$SHIM_PUBLISHED/games/end-game/v4/pkg/end_game_bg.wasm" "$TMP/care-selected-wasm.saved"
+if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/care-proof-missing-wasm.log" 2>&1; then bad "the proof accepted a missing selected wasm"; else ok "the proof refused a missing selected wasm"; fi
+contains "$(cat "$TMP/care-proof-missing-wasm.log")" "selected wasm is missing" "the missing selected wasm is diagnosed distinctly"
+mv "$TMP/care-selected-wasm.saved" "$SHIM_PUBLISHED/games/end-game/v4/pkg/end_game_bg.wasm"
+printf 'extra retained file\n' > "$SHIM_PUBLISHED/games/end-game/v4/extra.js"
+if run_care_proof deploy/cared-pages.txt "$TMP/care-placed.txt" > "$TMP/care-proof-path-set.log" 2>&1; then bad "the proof accepted an extra retained sibling"; else ok "the proof refused an extra retained sibling"; fi
+contains "$(cat "$TMP/care-proof-path-set.log")" "changed another retained file: path set differs" "the archived path-set guard names its failure"
+rm "$SHIM_PUBLISHED/games/end-game/v4/extra.js"
+cp "$SEED/games/end-game/v4/main.js" "$TMP/care-seed-original.txt"
+sed -i 's/await api.default();/\/\/ await api.default();/' "$SEED/games/end-game/v4/main.js"
+python3 - "$SEED/games/end-game/v4/main.js" "$TMP/cared-list.saved" "$TMP/care-direct.txt" <<'PY'
+import hashlib, pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_bytes()
+blob = hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest()
+lines = pathlib.Path(sys.argv[2]).read_text().splitlines()
+fields = lines[0].split("|")
+fields[1] = blob
+lines[0] = "|".join(fields)
+pathlib.Path(sys.argv[3]).write_text("\n".join(lines) + "\n")
+PY
+if run_care_proof "$TMP/care-direct.txt" "$TMP/care-placed.txt" > "$TMP/care-proof-original.log" 2>&1; then bad "the proof accepted a commented archive initializer"; else ok "the proof refused a commented archive initializer"; fi
+contains "$(cat "$TMP/care-proof-original.log")" "archive initializer form differs" "the original-initializer guard names its failure"
+cp "$TMP/care-seed-original.txt" "$SEED/games/end-game/v4/main.js"
 if grep -q '^git \[push\]' "$SHIM_LOG"; then bad "the archive build attempted a branch push"; else ok "the archive build attempted no branch push"; fi
 ARGV="$(cat "$SHIM_LOG")"
 contains "$ARGV" "cargo [build] [--locked] [--target] [wasm32-unknown-unknown] [--release] [-p] [what-is-this] [--lib]" "what-is-this is built as a wasm library by the type-staging owner"
@@ -275,6 +407,7 @@ contains "$ARGV" "cargo [run] [--locked] [-p] [ember-webgen] [--release] [--] [-
 contains "$ARGV" "npx [--no-install] [tsc] [-p] [tsconfig.web.json]" "the pinned TypeScript compiler emits the browser modules"
 contains "$(cat "$TMP/build.log")" "TIMING ember-webgen wall=" "the generator wall time is recorded"
 contains "$(cat "$TMP/build.log")" "TIMING typescript wall=" "the TypeScript wall time is recorded"
+contains "$(cat "$TMP/build.log")" "TIMING care-proof wall=" "the retained care proof wall time is recorded"
 if grep -Fq '[--no-typescript]' "$SHIM_LOG"; then bad "wasm-bindgen declarations were disabled"; else ok "every wasm-bindgen invocation emits declarations"; fi
 for bundle in fire arena kings league what_is_this end_game ember_loader; do
     for declaration in "$bundle.d.ts" "${bundle}_bg.wasm.d.ts"; do

@@ -163,6 +163,7 @@ echo "== converted modules have no tracked JavaScript twin =="
 converted_javascript=(
     web/hosts.js
     web/loader.js
+    web/wasm-progress.js
     web/hub.js
     web/games/arena/landing.js
     web/games/league/landing.js
@@ -172,6 +173,7 @@ converted_javascript=(
     web/labs/layer/index.js
     web/hosts.test.mjs
     web/loader.test.mjs
+    web/wasm-progress.test.mjs
     deploy/check-hosts.mjs
     deploy/check-hosts.test.mjs
     web/games/fire/v2/race.js
@@ -1561,6 +1563,7 @@ ok "League Rust writers produced the emitted page's JSON fixtures"
 node_suites=(
     target/web-generated/node-js/hosts.test.mjs
     target/web-generated/node-js/loader.test.mjs
+    target/web-generated/node-js/wasm-progress.test.mjs
     target/web-generated/node-js/check-hosts.test.mjs
     target/web-generated/node-js/fire.test.mjs
     target/web-generated/node-js/games/kings/v1/main.test.mjs

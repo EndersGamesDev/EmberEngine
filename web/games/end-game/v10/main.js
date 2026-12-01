@@ -1,3 +1,4 @@
+import { emberWasm } from '../../../wasm-progress.js?api=1';
 import { Quality } from './quality.js';
 import { VoiceAudio, WardenDialogue } from './dialogue.js';
 import { CastleDialogue } from './castle-audio.js';
@@ -157,7 +158,7 @@ async function begin() {
   loading = true; $('begin').disabled = true; $('boot').hidden = false; unlockAudio();
   try {
     api = await import('./pkg/end_game.js');
-    await api.default();
+    await api.default({ module_or_path: emberWasm(new URL('./pkg/end_game_bg.wasm', import.meta.url), 34721738, 'boot-detail') });
     // Engine installs its canvas and returns; renderer initialization is asynchronous.
     api.start(); started = true; loading = false;
     if (releaseGate !== null) setPause(true);

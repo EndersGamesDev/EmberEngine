@@ -23,7 +23,7 @@ case "${1:-}" in
         done < "$SHIM_GIT_TRACKED"
         ;;
     rev-list) echo 1 ;;
-    rev-parse) echo deadbee ;;
+    rev-parse) if [ "${2:-}" = FETCH_HEAD ]; then echo FETCH_HEAD; else echo deadbee; fi ;;
     log) echo "pages deploy test" ;;
     diff)
         if [ "${2:-}" = --cached ] && [ -f "${SHIM_GIT_INDEX:-/nonexistent}" ]; then
@@ -37,12 +37,34 @@ case "${1:-}" in
                 dest="${5:-}"
                 mkdir -p "$dest"
                 cp -R "${SHIM_PAGES_SEED:?}/." "$dest/"
+                if [ "${SHIM_MUTATE_CARED_SIBLING:-}" = 1 ]; then
+                    printf 'unexpected served edit\n' >> "$dest/games/end-game/v4/index.html"
+                fi
                 ;;
             remove) ;;
             *) echo "git shim: unsupported worktree command: $*" >&2; exit 97 ;;
         esac
         ;;
-    show) echo "git shim: unexpected archive materialization" >&2; exit 97 ;;
+    show)
+        case "${2:-}" in
+            FETCH_HEAD:*) cat "${SHIM_PAGES_SEED:?}/${2#FETCH_HEAD:}" ;;
+            *) echo "git shim: unexpected archive materialization" >&2; exit 97 ;;
+        esac
+        ;;
+    ls-tree)
+        [ "${2:-}" = -r ] && [ "${3:-}" = -z ] && [ "${4:-}" = FETCH_HEAD ] && [ "${5:-}" = -- ] || { echo "git shim: unsupported ls-tree: $*" >&2; exit 97; }
+        python3 - "${SHIM_PAGES_SEED:?}" "${6:?}" <<'PY'
+import hashlib, pathlib, sys
+seed, slot = pathlib.Path(sys.argv[1]), sys.argv[2]
+for path in sorted((seed / slot).rglob("*")):
+    if not path.is_file():
+        continue
+    data = path.read_bytes()
+    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    relative = path.relative_to(seed).as_posix()
+    sys.stdout.buffer.write(f"100644 blob {blob}\t{relative}".encode() + b"\0")
+PY
+        ;;
     add) : > "${SHIM_GIT_INDEX:?}" ;;
     commit) ;;
     push)

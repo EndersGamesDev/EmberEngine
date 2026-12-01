@@ -1,5 +1,7 @@
 # End Game V11 — Weight and Impact
 
+The retained game bundle is unchanged. Pages assembly cares for `main.js` only: it imports the shared typed download helper and passes a counted response to the original wasm glue. The archived page remains the baseline for the exact-edits proof.
+
 The versioned browser shell loads the Ember Rust/WASM game and provides controller, keyboard/mouse and touch controls. The castle contains sword and spear soldiers, hollow axe knights and the one-eyed Castellan. Read inscriptions, recover the boss's crown seal, awaken the three vows and leave through the west garden sally-port.
 
 `main.js` owns input, pause, settings, sound and the HUD. `castle-ui.js` renders discovered journal entries and enemy warnings from simulation state; `castle-audio.js` queues the generated castle voice clips with subtitles, pause offsets and duplicate-event protection. `dialogue.js` retains the prison warden dialogue and shared audio output. `quality.js` selects resolution within the display and frame-time budget.
