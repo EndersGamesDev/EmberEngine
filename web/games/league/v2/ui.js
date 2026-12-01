@@ -1,3 +1,4 @@
+import { emberWasm } from '../../../wasm-progress.js?api=1';
 import { chooseHost, listLobbies, renderChip } from '../../../hosts.js';
 
 const ROOT = new URL('../../../', location);
@@ -25,7 +26,7 @@ let launched = false, mode = 3, shopOpen = false, lastPhase = '', local = false,
 
 try {
   const m = await import('./pkg/league.js');
-  await m.default();
+  await m.default({ module_or_path: emberWasm(new URL('./pkg/league_bg.wasm', import.meta.url), 13380924, 'download-progress') });
   wasm = m;
   PROTO = wasm.proto_version();
   DATA = JSON.parse(wasm.data_json());
