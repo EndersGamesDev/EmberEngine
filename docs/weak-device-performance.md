@@ -170,7 +170,7 @@ At base `9c5414bd09a62b2ae728a41813e999e382767022`, wasm adds wgpu's `webgl` fea
 
 Two smaller payload notes. The deploy script copies the identical bundle into the arena page, the pong page, and the site root (`deploy/deploy-pages.sh:39-41`), and the crate exports both games from one library (`crates/arena/src/lib.rs:260-271`), so a player who only wants pong downloads the arena shooter's code as well. And the per-deploy cache-bust stamp (`deploy/deploy-pages.sh:53-66`, consumed at `web/games/arena/v7/index.html:180-182`) means every deploy is a full re-download for every returning player, which is correct for freshness and worth knowing as a cost on a metered connection.
 
-**WebGL2 limits are the browser contract.** At the same base, `Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())` is requested on wasm (`crates/ember-engine/src/renderer.rs:713-717`). Preserve that floor while fixing backend selection; do not make compute or storage-buffer requirements conditional on WebGPU availability. GPU-resident work must use the WebGL2 fragment/texture path described in [GPU heap lattice](gpu-heap-lattice.md). Exact wgpu limit values remain a dependency-source check under §12, not evidence that the browser product should acquire another backend.
+**WebGL2 limits are the browser contract.** At the same base, `Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())` is requested on wasm (`crates/ember-engine/src/renderer.rs:711-715`). Preserve that floor while fixing backend selection; do not make compute or storage-buffer requirements conditional on WebGPU availability. GPU-resident work must use the WebGL2 fragment/texture path described in [GPU heap lattice](gpu-heap-lattice.md). Exact wgpu limit values remain a dependency-source check under §12, not evidence that the browser product should acquire another backend.
 
 ## 11. Prioritized levers
 
@@ -199,6 +199,12 @@ None of these can be settled by reading, and none was run for this document. Eac
 **M1 — wasm payload size, as shipped and under a size profile.** `cargo build --target wasm32-unknown-unknown --release -p arena --lib && wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknown-unknown/release/arena.wasm && ls -l web/pkg/arena_bg.wasm`; then again with a `[profile.release]` carrying `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = "s"`; then again after `wasm-opt -Oz`. Lever 5 follows from the spread of the three numbers.
 
 **M2 — payload composition.** Compare `twiggy top` and `twiggy dominators` for the same game's browser artifact before and after the GL-only feature change: how much is backend support, how much is `serde_json`, how much is the game. Record the resolved features and artifact sizes rather than assuming both backends survive into the final module.
+
+For the [What Is This renderer migration](webgl2-design.md), add this before/after row to the M1/M2 evidence; the artifact naming is recorded at base `9c5414bd` in `deploy/deploy-pages.sh:214-216`. Measure the final shipped wasm after identical release, wasm-bindgen and optimization steps on both source revisions, with tool versions, feature graphs and artifact digests recorded; use byte counts, not rounded file sizes. Also record compressed transfer bytes under the same content encoding and `twiggy` composition, so removing compute and adding the engine cannot hide behind an assumed download saving. Both values remain unmeasured until the implementation builds exist.
+
+|Artifact|Before: base `9c5414bd`|After: renderer migration commit|Delta|
+|---|---|---|---|
+|What Is This `what_is_this_bg.wasm`, shipped bytes / compressed transfer bytes|Unmeasured|Unmeasured; record full source id|Unmeasured bytes and percent|
 
 **M3 — the WebGL2 downlevel limits table.** Inspect the locked wgpu 24 limits table, including `max_storage_buffers_per_shader_stage` and `max_compute_workgroup_size_x`, and validate the browser shaders and requested resources against it. This checks the floor in §10; it does not authorize a WebGPU path.
 
