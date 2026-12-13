@@ -747,6 +747,8 @@ function paintLoad(event: EventOutput) {
   if (typeof event.percent === 'number') bar.value = event.percent;
   else bar.removeAttribute('value');
 }
+let startDeadline: ReturnType<typeof setTimeout> | null = null;
+let startTimedOut = false;
 async function begin() {
   if (started || loading) return;
   loading = true; $('begin').disabled = true; $('boot').hidden = false; renderEntryStatus(); unlockAudio();
@@ -763,29 +765,41 @@ async function begin() {
       onEvent: paintLoad,
       // Engine installs its canvas and returns; renderer initialization is
       // asynchronous, so this is the start of the game, not of the drawing.
-      start: (exports: unknown) => { endGameApiFrom(exports).start(); },
+      start: (exports: unknown) => {
+        endGameApiFrom(exports).start();
+        startDeadline = window.setTimeout(() => {
+          if (started) return;
+          startTimedOut = true;
+          queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not start.';
+          $('boot-detail').textContent = 'This game could not start within its time limit.';
+          queryElement($('boot'), 'progress', HTMLProgressElement).hidden = true;
+          $('boot').append(retryButton());
+        }, 25000);
+      },
     });
+    if (startDeadline !== null) window.clearTimeout(startDeadline);
+    if (startTimedOut) return;
     api = endGameApiFrom(ember.exports); started = true; loading = false;
     renderEntryStatus();
     if (releaseGate !== null || !pageFocused || document.hidden) setPause(true);
     $('title-screen').hidden = true; $('menu-button').hidden = false; $('restart').hidden = false;
     $('boot-detail').textContent = 'Lighting the torches…';
-    window.setTimeout(() => {
-      if (!$('boot').hidden) {
-        $('boot-detail').textContent = 'The renderer has not started. Try a browser with WebGL2 and hardware acceleration enabled.';
-        $('boot').append(retryButton());
-      }
-    }, 25000);
   } catch (error) {
+    if (startDeadline !== null) window.clearTimeout(startDeadline);
+    if (startTimedOut) return;
     console.error(error); loading = false;
     renderEntryStatus();
     const failure = error && typeof error === 'object' ? error : null;
     const phase = failure ? Reflect.get(failure, 'phase') : null;
     if (phase === 'start') {
       queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not start.';
+      const code = failure ? Reflect.get(failure, 'code') : null;
+      const message = failure ? Reflect.get(failure, 'message') : null;
       const facts = failure ? Reflect.get(failure, 'facts') : null;
       const capability = facts && typeof facts === 'object' ? Reflect.get(facts, 'capability') : null;
-      if (typeof capability === 'string') $('boot-detail').textContent += ` Capability: ${capability}.`;
+      $('boot-detail').textContent = code !== 'error' && typeof message === 'string'
+        ? message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '')
+        : 'This game could not start or continue.';
     } else {
       queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not load.';
       $('boot-detail').textContent = phase === 'download' || phase === 'compile'

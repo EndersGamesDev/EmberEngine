@@ -130,7 +130,7 @@ function installBrowser(): { document: FakeDocument; frame(now: number): void; r
   };
 }
 
-async function bootLeague(refusal = false): Promise<void> {
+async function bootLeague(refusal: boolean | 'error' = false): Promise<void> {
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
   const fixture: unknown = JSON.parse(await readFile(join(generated, 'league-bridge-fixtures.json'), 'utf8'));
   assert.ok(fixture !== null && typeof fixture === 'object' && !Array.isArray(fixture));
@@ -157,7 +157,7 @@ async function bootLeague(refusal = false): Promise<void> {
     '      bindings_json() { return JSON.stringify(globalThis.leagueFixture.bindings); },',
     '      set_bindings_json() {}, set_input_enabled() {}, cmd_json(json) { globalThis.leagueCommands.push(json); },',
     '      start_online() {}, start_local(mode) { globalThis.leagueLocalMode = mode; },',
-    "      ember_renderer_ready() { return globalThis.__leagueRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } },",
+    "      ember_renderer_ready() { return globalThis.__leagueRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__leagueRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } },",
     '  };',
     '}',
     '',
@@ -185,7 +185,8 @@ async function bootLeague(refusal = false): Promise<void> {
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (refusal) {
       assert.equal(browser.document.getElementById('status-text').textContent,
-        'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+        refusal === 'error' ? 'This game could not start or continue.'
+          : 'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
       assert.equal(browser.document.getElementById('draft').classList.contains('hidden'), true);
       return;
     }
@@ -220,3 +221,4 @@ async function bootLeague(refusal = false): Promise<void> {
 
 test('the emitted League page boots and sends its local wasm commands', () => bootLeague());
 test('the emitted League page shows a terminal renderer refusal', () => bootLeague(true));
+test('the emitted League page hides a thrown Error behind generic text', () => bootLeague('error'));

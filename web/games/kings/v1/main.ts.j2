@@ -938,10 +938,16 @@ const showStage = (): void => {
 const rendererRefusal = (error: unknown): void => {
   rendererRefused = true;
   launched = false;
-  const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
-    ? messageOf(error) : 'This game could not start or continue.';
-  const capability = error && typeof error === 'object' && Reflect.get(error, 'code') === 'graphics-floor'
-    ? Reflect.get(error, 'capability') : null;
+  const refusal = error && typeof error === 'object' && !(error instanceof Error) ? error : null;
+  const code: unknown = refusal ? Reflect.get(refusal, 'code') : null;
+  const typed = typeof code === 'string' && [
+    'webgl2-context', 'float-targets', 'graphics-floor', 'graphics-adapter',
+    'graphics-device', 'graphics-surface', 'graphics-shader', 'graphics-resource',
+  ].includes(code);
+  const message = typed && refusal && typeof Reflect.get(refusal, 'message') === 'string'
+    ? messageOf(refusal) : 'This game could not start or continue.';
+  const capability = typed && code === 'graphics-floor' && refusal
+    ? Reflect.get(refusal, 'capability') : null;
   const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
   element('stage').classList.add('hidden');
   element('start').classList.remove('hidden');
@@ -972,7 +978,14 @@ const launchLocal = async (): Promise<void> => {
   launched = true;
   showStage();
   try { wasm.start_local(); }
-  catch (error) { rendererRefusal(error); return; }
+  catch {
+    launched = false;
+    element('stage').classList.add('hidden');
+    element('start').classList.remove('hidden');
+    element('engine-note').textContent = 'This game could not start or continue.';
+    fail('This game could not start or continue.');
+    return;
+  }
   try { await wasm.ember_renderer_ready(); }
   catch (error) { rendererRefusal(error); return; }
   pollHud();

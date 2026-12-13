@@ -94,7 +94,7 @@ function installBrowser(): { elements: Map<string, FakeElement>; events: Map<str
   };
 }
 
-async function boot(settingsFails: boolean, create = false, refusal = false): Promise<void> {
+async function boot(settingsFails: boolean, create = false, refusal: boolean | 'error' = false): Promise<void> {
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
   const main = join(generated, 'js/games/arena/v31/main.js');
   const source = await readFile(main, 'utf8');
@@ -123,7 +123,7 @@ async function boot(settingsFails: boolean, create = false, refusal = false): Pr
     "  const host = { name: 'host', url: 'wss://arena.test/ws' };",
     "  return { version: '31.0.1', proto: 24, host, candidates: [host], wrongProto: [],",
     "    exports: { package_version: () => '31.0.1', proto_version: () => 24, start_online(json) { globalThis.__arenaStartConfig = JSON.parse(json); },",
-    "      ember_renderer_ready() { return globalThis.__arenaRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } } };",
+    "      ember_renderer_ready() { return globalThis.__arenaRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__arenaRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } } };",
     '}',
     '',
   ].join('\n'));
@@ -167,7 +167,8 @@ async function boot(settingsFails: boolean, create = false, refusal = false): Pr
       if (refusal) {
         assert.equal(browser.elements.get('game')?.hidden, true);
         assert.equal(browser.elements.get('menu-note')?.textContent,
-          'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+          refusal === 'error' ? 'This game could not start or continue.'
+            : 'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
         return;
       }
     }
@@ -190,3 +191,4 @@ test('emitted Arena main boots, lists lobbies, and paints late errors', async ()
 test('emitted Arena main keeps the lobby browser when settings fails', async () => boot(true));
 test('emitted Arena main sends the generated start configuration on Create', async () => boot(false, true));
 test('emitted Arena main shows a terminal renderer refusal after Create', async () => boot(false, true, true));
+test('emitted Arena main hides a thrown Error behind generic text', async () => boot(false, true, 'error'));

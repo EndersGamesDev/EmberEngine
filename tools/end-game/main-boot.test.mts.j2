@@ -19,7 +19,7 @@ function record(value: unknown): UnknownRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as UnknownRecord : null;
 }
 
-async function bootEndGame(refusal = false): Promise<void> {
+async function bootEndGame(failure: 'none' | 'floor' | 'error' | 'pending' = 'none'): Promise<void> {
   const nodes = new Map<string, HTMLElementDouble>();
   const classes = new Map<string, HTMLElementDouble>();
   const tags = new Map<string, HTMLElementDouble[]>();
@@ -41,6 +41,7 @@ async function bootEndGame(refusal = false): Promise<void> {
     height = 720;
     textContent = '';
     className = '';
+    children: HTMLElementDouble[] = [];
     ownerDocument: HTMLElementDouble | null = null;
     onclick: Listener | null = null;
     onchange: Listener | null = null;
@@ -57,7 +58,7 @@ async function bootEndGame(refusal = false): Promise<void> {
     querySelectorAll(selector: string) { return selectAll(selector); }
     setPointerCapture() {}
     focus() {}
-    append() {}
+    append(...children: HTMLElementDouble[]) { this.children.push(...children); }
     replaceChildren() {}
     scrollBy() {}
     removeAttribute(name: string) { if (name === 'value') this.value = ''; }
@@ -125,7 +126,12 @@ async function bootEndGame(refusal = false): Promise<void> {
   Reflect.set(documentDouble, 'querySelectorAll', selectAll);
   Reflect.set(documentDouble, 'hasFocus', () => true);
   const windowDouble = new HTMLElementDouble('window');
-  Reflect.set(windowDouble, 'setTimeout', () => 0);
+  let deadline: (() => void) | null = null;
+  Reflect.set(windowDouble, 'setTimeout', (callback: () => void, delay: number) => {
+    if (delay === 25000) deadline = callback;
+    return 1;
+  });
+  Reflect.set(windowDouble, 'clearTimeout', () => undefined);
   const state = {
     version: '12.0.1', stage: 1, objective: 'Leave the cell', location: 'The basement',
     prompt: 'Use', health: 75, stamina: 60, form: 'Wolf', alert: 0, event: 1,
@@ -154,13 +160,15 @@ async function bootEndGame(refusal = false): Promise<void> {
     if (typeof start !== 'function') throw new Error('End Game start callback is missing');
     Reflect.apply(start, undefined, [api]);
     handoffs += 1;
-    if (refusal) {
+    if (failure === 'pending') return new Promise<never>(() => {});
+    if (failure === 'floor') {
       const onEvent = options['onEvent'];
       if (typeof onEvent === 'function') Reflect.apply(onEvent, undefined, [{
-        phase: 'start', status: 'fail', text: 'The game could not start: This device cannot provide the graphics capability this game needs.',
+        phase: 'start', status: 'fail', text: 'the game could not start: This device cannot provide the graphics capability this game needs.',
       }]);
-      throw { phase: 'start', code: 'graphics-floor', facts: { capability: 'scene colour target' } };
+      throw { phase: 'start', code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', facts: { capability: 'scene colour target' } };
     }
+    if (failure === 'error') throw { phase: 'start', code: 'error', message: 'unreachable' };
     return {exports: api, version: '12.0.1', host: null};
   };
   class AudioDouble {
@@ -195,12 +203,24 @@ async function bootEndGame(refusal = false): Promise<void> {
   vm.runInContext(executable, context);
   for (const listener of windowDouble.handlers.get('blur') || []) listener({});
   documentDouble.hidden = true;
-  await vm.runInContext('begin()', context);
+  const beginning = vm.runInContext('begin()', context) as Promise<void>;
+  if (failure === 'pending') {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.ok(deadline);
+    Reflect.apply(deadline, undefined, []);
+    assert.equal(nodes.get('boot-detail')?.textContent, 'This game could not start within its time limit.');
+    assert.equal(nodes.get('boot')?.children.some(button => button.textContent === 'Try again'), true);
+    assert.equal(nodes.get('boot')?.hidden, false);
+    return;
+  }
+  await beginning;
   assert.equal(handoffs, 1);
-  if (refusal) {
+  if (failure !== 'none') {
     assert.equal(vm.runInContext('started', context), false);
     assert.equal(nodes.get('boot-detail')?.textContent,
-      'The game could not start: This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+      failure === 'floor'
+        ? 'This device cannot provide the graphics capability this game needs. Capability: scene colour target.'
+        : 'This game could not start or continue.');
     assert.equal(nodes.get('boot')?.hidden, false);
     return;
   }
@@ -230,4 +250,6 @@ async function bootEndGame(refusal = false): Promise<void> {
 }
 
 test('emitted main parses the page DOM and reaches a real HUD tick after loader hand-off', () => bootEndGame());
-test('emitted End Game page keeps a terminal renderer refusal', () => bootEndGame(true));
+test('emitted End Game page keeps a terminal renderer refusal', () => bootEndGame('floor'));
+test('emitted End Game page gives generic text for a start error', () => bootEndGame('error'));
+test('emitted End Game page bounds pending renderer readiness', () => bootEndGame('pending'));

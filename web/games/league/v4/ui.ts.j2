@@ -691,10 +691,16 @@ window.addEventListener('unhandledrejection', (e) => fail(e.reason));
 const rendererRefusal = (error: unknown): void => {
   rendererRefused = true;
   launched = false;
-  const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
-    ? messageOf(error) : 'This game could not start or continue.';
-  const capability = error && typeof error === 'object' && Reflect.get(error, 'code') === 'graphics-floor'
-    ? Reflect.get(error, 'capability') : null;
+  const refusal = error && typeof error === 'object' && !(error instanceof Error) ? error : null;
+  const code: unknown = refusal ? Reflect.get(refusal, 'code') : null;
+  const typed = typeof code === 'string' && [
+    'webgl2-context', 'float-targets', 'graphics-floor', 'graphics-adapter',
+    'graphics-device', 'graphics-surface', 'graphics-shader', 'graphics-resource',
+  ].includes(code);
+  const message = typed && refusal && typeof Reflect.get(refusal, 'message') === 'string'
+    ? messageOf(refusal) : 'This game could not start or continue.';
+  const capability = typed && code === 'graphics-floor' && refusal
+    ? Reflect.get(refusal, 'capability') : null;
   const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
   $('stage').classList.remove('drafting');
   $('draft').classList.add('hidden');

@@ -28,9 +28,10 @@ stage_packages = set(re.findall(r'^\s*"([a-z0-9-]+):[^\n"]+"$', stage, re.M))
 
 def build_invocations(source, owner):
     for line in source.splitlines():
-        if not re.match(r'^\s*cargo build\b', line):
+        build = re.search(r'\bcargo build\b', line)
+        if not build:
             continue
-        args = shlex.split(line)
+        args = shlex.split(line[build.start():])
         if not any(arg == 'wasm32-unknown-unknown' or arg == '--target=wasm32-unknown-unknown'
                    for arg in args):
             continue
@@ -121,6 +122,14 @@ except SystemExit as error:
     assert 'what-is-this must build separately' in str(error)
 else:
     raise SystemExit('combined What Is This build fixture was accepted')
+
+try:
+    list(build_invocations('timed_step browser cargo build --target wasm32-unknown-unknown '
+                           '--release -p arena -p what-is-this --lib', 'deploy/deploy-pages.sh'))
+except SystemExit as error:
+    assert 'what-is-this must build separately' in str(error)
+else:
+    raise SystemExit('wrapped combined What Is This build fixture was accepted')
 
 # A restored wgpu default necessarily restores webgpu; a second exception is
 # rejected by the same predicate. These are refusal fixtures, not a bypass.
