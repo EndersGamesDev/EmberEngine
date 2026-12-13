@@ -66,21 +66,21 @@ Benchmark B transports handles in a static instance vertex buffer built at scene
 
 The traditional arm intentionally switches a per-material bind group and performs one 16-byte material-uniform write per draw, whereas the heap arm binds once before its draw loop and performs no per-draw CPU upload; the state-diffing GL backend can therefore approach zero per-draw state changes only in the heap arm.
 
-## 6. Dual-lowering posture
+## 6. WebGL2 lowering
 
 Handle encoding, generations, allocation results, logical descriptor fields, missing-resource behavior, and requested-versus-delivered accounting are substrate-independent.
 
-WebGPU lowers the descriptor table to a read-only storage buffer today and may lower resource selection to `binding_array` when the web platform exposes it broadly; WebGL2 lowers the table to the UBO and resources to the two array textures, so only physical access changes.
+The browser target lowers the descriptor table to the UBO and resources to the two array textures. WebGPU storage buffers and binding arrays are not a second implementation target; substrate-independent handle semantics do not promise another backend. The [browser substrate invariant](minimum-requirements.md) owns that boundary.
 
-The dual entry's leaked-differences ledger format is retained here: every divergence names the semantic invariant, both physical lowerings, the observable cost, and the conformance oracle.
+The lowering ledger names the semantic invariant, the physical representation, the observable cost and the conformance oracle on the supported substrate.
 
-|Semantic invariant|WebGL2 lowering|WebGPU lowering|Observable leak|Oracle|
-|------------------|---------------|---------------|---------------|------|
-|Descriptor lookup|16-byte UBO record|16-byte storage-buffer record|UBO capacity is at least 1,024 and commonly 4,096; storage capacity is much larger|Pack/decode round trip and identical sampled coordinates|
-|Resource selection|Two fixed texture arrays|Texture arrays today; future binding arrays|Per-heap format/filter uniformity remains on WebGL2|CPU reference color for every descriptor edge and layer|
-|Generation safety|CPU debug check; no shader fetch|CPU debug check; optional storage-buffer generation field|Shader stale-handle rejection is absent in this prototype|Allocator generation-reuse test and typed stale error|
-|Completion|Four-byte MAP_READ fence plus explicit `device.poll` yield loop|Four-byte MAP_READ fence; browser backend normally progresses mappings|Polling semantics and latency differ; `on_submitted_work_done` is forbidden on browser WebGPU|Deadline-bounded fence completion and generation cancellation|
-|Capacity|Live array, UBO, and configured byte walls|Live array and storage-buffer walls|Requested distinct resources may be delivered cyclically on WebGL2|Runtime wall arithmetic displayed beside every step|
+|Semantic invariant|WebGL2 lowering|Observable cost|Oracle|
+|------------------|---------------|---------------|------|
+|Descriptor lookup|16-byte UBO record|UBO capacity is at least 1,024 and commonly 4,096|Pack/decode round trip and identical sampled coordinates|
+|Resource selection|Two fixed texture arrays|Per-heap format/filter uniformity|CPU reference color for every descriptor edge and layer|
+|Generation safety|CPU debug check; no shader fetch|Shader stale-handle rejection is absent in this prototype|Allocator generation-reuse test and typed stale error|
+|Completion|Four-byte MAP_READ fence plus explicit `device.poll` yield loop|Polling and browser scheduling enter wall time|Deadline-bounded fence completion and generation cancellation|
+|Capacity|Live array, UBO, and configured byte walls|Requested distinct resources may be delivered cyclically|Runtime wall arithmetic displayed beside every step|
 
 ## 7. Update paths and costs
 
@@ -94,7 +94,7 @@ The uniforms-only-per-frame law forbids rebuilding dynamic descriptor or handle 
 
 The traditional benchmark arm violates that austerity on purpose by writing 16 bytes per draw and reports `16×N` CPU-to-GPU bytes, while the heap arm reports its single 16-byte frame write; scene-setup texture, descriptor, and instance uploads are displayed separately and never amortized into zero.
 
-All measured GPU completion uses a four-byte MAP_READ fence; the GL backend drives `map_async` with `device.poll` inside a cooperative browser yield loop, Benchmark A waits have a four-second deadline, Benchmark B waits have a thirty-second deadline for intentionally extreme single frames, every wait has a generation guard, and browser-WebGPU must not use `Queue::on_submitted_work_done` because that path is known to panic.
+All measured GPU completion uses a four-byte MAP_READ fence; the GL backend drives `map_async` with `device.poll` inside a cooperative browser yield loop, Benchmark A waits have a four-second deadline, Benchmark B waits have a thirty-second deadline for intentionally extreme single frames, and every wait has a generation guard. No browser-WebGPU completion path belongs to this contract.
 
 ## 8. Benchmarks and evidence contract
 

@@ -1,5 +1,7 @@
 NOTE 2026-08-29: written against the v6-era tree; superseded in part by upstream Arena v7 — re-framing into architecture docs is in progress.
 
+Substrate clarification: this survey's WebGPU surface and initialization descriptions are historical source observations, not the current browser target. The [browser substrate invariant](../minimum-requirements.md) requires WebGL2 only. The [migration design](../webgl2-design.md) rechecks the engine at base `9c5414bd09a62b2ae728a41813e999e382767022` (`crates/ember-engine/src/renderer.rs:693-727,748-756`) and replaces default backend selection and initialization panics with explicit GL selection and typed refusal; it does not claim that migration is implemented.
+
 # Adoption survey — ember at the threshold of roadmap item 1
 
 A read-only survey of the whole workspace (7 crates, 23 `.rs` files, 5825 lines of Rust, plus four web pages and three deploy scripts), taken to establish what actually exists before roadmap item 1 (first triangle → textured cube → fly camera, ATW stage B) is designed on top of it. Nothing was built or run; every claim below is a claim about source text, with `file:line` references.
