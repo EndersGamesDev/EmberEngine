@@ -22,7 +22,11 @@ The WebGL2 guaranteed minimums Ember relies on, and therefore never queries as i
 
 Timestamp queries are not required: all timing is wall time around a four-byte mapped fence, and a GPU timestamp series appears only as a separately labelled extra when the path exposes one.
 
-WebGPU is not required and is not a target: portability on the WebGL2 floor is the project's purpose, and performance comes from the descriptor-heap architecture on that floor rather than from a newer API.
+**Browser substrate invariant.** Ember's current browser product runs its GPU work on WebGL2 through wgpu and depends on no WebGPU. Browser builds select only the GL backend, exclude the WebGPU backend from their resolved build features, and neither probe nor request WebGPU from pages, workers or generated glue. The scope includes the engine, games, diagnostics and browser labs, including labs not yet in the launcher. Native builds may retain their native backends; their presence must not enable a second browser path. Retained historical game bundles are preserved under [versioning](versioning.md), not rebuilt to claim retroactive conformance; their pages may receive only declared care, and must distinguish historical requirements from the current product's promise.
+
+One browser GPU path makes the supported device floor, shader dialect, failure behavior and test evidence agree. Choosing WebGPU when available would make a successful test on a powerful browser evidence about a different path from the one weaker devices use. WebGL2 plus the floor above is therefore the target, not a fallback; a missing floor produces a typed refusal, never a switch to WebGPU. A diagnostic may still finish its non-GPU stages and make its partial report downloadable after that refusal. A future exception needs an explicit change to this statement, its scope and its conformance evidence before implementation.
+
+This is the required invariant, not a claim that every current bundle satisfies it. The [browser migration design](webgl2-design.md) records the engine and diagnostic gaps, enforcement owners, release treatment and checks still needed. It also records the missing repository label convention; this named statement does not invent one.
 
 Shared-memory threads are not required: concurrency is Web Workers with message passing and ownership transfer, so no page depends on cross-origin isolation headers.
 

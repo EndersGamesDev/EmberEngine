@@ -194,7 +194,7 @@
 
 **Requires measurement — wasm clock.** Browser timer precision and clamping vary with browser, context, and policy and cannot be recovered from this tree. Record the observed minimum nonzero delta, repeated-value rate, and call-pair overhead for each supported browser/configuration; histogram output must show the measured clock quantum and refuse sub-quantum precision.
 
-**Proposed — wasm label.** The last honest CPU endpoint is `WebGPU surface present handoff`; optional GPU query results are reported only when feature negotiation succeeds. Everything the browser does after handoff remains `browser/compositor/display — unobserved`.
+**Proposed — wasm label.** The last honest CPU endpoint is `WebGL2 surface present handoff`, under the [browser substrate invariant](minimum-requirements.md); optional GPU query results are reported only when the GL path exposes them. Everything the browser does after handoff remains `browser/compositor/display — unobserved`.
 
 ### 6.7 Overlay and capture surface
 
@@ -214,7 +214,7 @@
 
 **Requires measurement — M4, server receive-to-broadcast.** Run the instrumented existing headless bot against loopback and a shaped-delay lane, exporting server histograms at shutdown. Loopback command: `/usr/bin/time -p cargo run --release -p arena-server --example wsbot -- ws://127.0.0.1:7778 create lagtrace - observer 120`. Network-shaped harness: `/usr/bin/time -p scripts/latency-server-run.sh --delay-ms 40 --jitter-ms 10 --loss-pct 0.1 --seconds 120 --output latency-server.ndjson`. Compare receive→hub, hub→apply, apply→broadcast-enqueue, and enqueue→WebSocket-send percentiles; do not infer one-way transit.
 
-**Requires measurement — M5, browser clamping and hidden tail.** Run the same seeded input capture in normal and background-throttled browser contexts with `node scripts/latency-browser-run.mjs --browser chromium --url http://127.0.0.1:8000/games/arena/v8/ --seconds 120 --seed 7 --output latency-web.ndjson`. Record rAF/redraw gaps, stamp quantum, WebGPU feature support, input→handoff percentiles, and the count of traces whose post-handoff display time is unavailable.
+**Requires measurement — M5, browser clamping and hidden tail.** Run the same seeded input capture in normal and background-throttled browser contexts against the current live game. Record rAF/redraw gaps, stamp quantum, the selected GL backend and exposed optional timing features, input→handoff percentiles, and the count of traces whose post-handoff display time is unavailable. The [WebGL2 conformance design](webgl2-design.md) defines the exposed/hidden WebGPU matrix; a historical page is not proof of the current substrate.
 
 **Requires measurement — M6, physical end to photon.** Engine instrumentation cannot supply this number. A hardware rig must toggle an input LED on the same actuator edge that clicks, film the LED and a deterministic full-screen response at a calibrated high frame rate, and compare video-derived click→photon against the trace's click→handoff for the same trace IDs. Analysis command: `python3 tools/latency_photon.py --video capture.mp4 --config tools/latency-rois.json --trace latency-native.ndjson --output latency-photon.json`. Report camera frame quantum, display refresh mode, input device polling mode, p50/p95/p99, and unmatched traces.
 

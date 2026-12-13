@@ -7,3 +7,5 @@ Engine, game, deployment and review work depends on these documents as the durab
 Repository-wide working rules live in [`CLAUDE.md`](../CLAUDE.md), the GitHub collaboration policy lives in [`collaboration.md`](collaboration.md), branch integration and release promotion rules live in [`branching.md`](branching.md), pull-request bodies and landing steps live in [`pull-requests.md`](pull-requests.md), coordination rules live in [`worker-protocol.md`](worker-protocol.md), version and tag rules live in [`versioning.md`](versioning.md), commit rules live in [`commit-messages.md`](commit-messages.md), and folder documentation rules live in [`readmes.md`](readmes.md).
 
 The [`julibrot/`](julibrot/) directory documents that lab's implementation, while [`plans/`](plans/) holds active designs and the shared backlog rather than finished-work summaries.
+
+The [minimum device requirements](minimum-requirements.md) own the browser substrate invariant; the [WebGL2 conformance design](webgl2-design.md) describes the engine and diagnostic migration, checks and release boundaries.
