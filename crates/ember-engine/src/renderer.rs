@@ -728,13 +728,6 @@ impl RendererInitError {
         self
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn with_limit(mut self, requested: u64, delivered: u64) -> Self {
-        self.requested = Some(requested);
-        self.delivered = Some(delivered);
-        self
-    }
-
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self.kind {
@@ -852,9 +845,6 @@ impl Renderer {
         let size = window.inner_size();
 
         #[cfg(target_arch = "wasm32")]
-        browser_context_floor(&window)?;
-
-        #[cfg(target_arch = "wasm32")]
         let descriptor = wgpu::InstanceDescriptor {
             backends: wgpu::Backends::GL,
             ..Default::default()
@@ -862,14 +852,24 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let descriptor = wgpu::InstanceDescriptor::default();
         let instance = wgpu::Instance::new(&descriptor);
-        let surface = instance.create_surface(window).map_err(|error| {
-            RendererInitError::new(
-                InitFailureKind::Surface,
-                "create_surface",
-                "canvas surface",
-                error.to_string(),
-            )
-        })?;
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|error| {
+                RendererInitError::new(
+                    if cfg!(target_arch = "wasm32") {
+                        InitFailureKind::Context
+                    } else {
+                        InitFailureKind::Surface
+                    },
+                    "create_surface",
+                    "WebGL2 canvas surface",
+                    error.to_string(),
+                )
+            })?;
+        // The GL surface owns the canvas context options (including antialias:
+        // false). Query the context it created, never claim the canvas first.
+        #[cfg(target_arch = "wasm32")]
+        browser_context_floor(&window)?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -901,32 +901,6 @@ impl Renderer {
 
         #[cfg(target_arch = "wasm32")]
         {
-            let limits = adapter.limits();
-            for (capability, requested, delivered) in [
-                ("texture dimension", 2_048, limits.max_texture_dimension_2d),
-                ("texture array layers", 256, limits.max_texture_array_layers),
-                (
-                    "uniform block bytes",
-                    16_384,
-                    limits.max_uniform_buffer_binding_size,
-                ),
-                (
-                    "vertex texture units",
-                    16,
-                    limits.max_sampled_textures_per_shader_stage,
-                ),
-            ] {
-                if delivered < requested {
-                    return Err(RendererInitError::new(
-                        InitFailureKind::Floor,
-                        "adapter.limits",
-                        capability,
-                        "below WebGL2 floor",
-                    )
-                    .with_adapter(&info)
-                    .with_limit(requested.into(), delivered.into()));
-                }
-            }
             for (format, capability, usage) in [
                 (
                     wgpu::TextureFormat::Rgba32Float,
@@ -934,9 +908,24 @@ impl Renderer {
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 ),
                 (
-                    wgpu::TextureFormat::Depth24PlusStencil8,
-                    "depth/stencil attachment",
-                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    SCENE_FORMAT,
+                    "scene colour target",
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
+                ),
+                (
+                    SHADOW_FORMAT,
+                    "shadow and mesh colour targets",
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_DST,
+                ),
+                (
+                    DEPTH_FORMAT,
+                    "scene and shadow depth targets",
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 ),
             ] {
                 let delivered = adapter.get_texture_format_features(format).allowed_usages;

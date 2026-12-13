@@ -943,6 +943,10 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                                         ));
                                     }
                                     self.ready_resolve = None;
+                                    // The online game may already own a socket. Exiting drops
+                                    // it and stops all input and simulation after this refusal.
+                                    event_loop.exit();
+                                    return;
                                 }
                             }
                         }

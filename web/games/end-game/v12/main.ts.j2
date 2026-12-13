@@ -772,15 +772,26 @@ async function begin() {
     $('boot-detail').textContent = 'Lighting the torches…';
     window.setTimeout(() => {
       if (!$('boot').hidden) {
-        $('boot-detail').textContent = 'The renderer has not started. Try a browser with WebGPU or WebGL 2 and hardware acceleration enabled.';
+        $('boot-detail').textContent = 'The renderer has not started. Try a browser with WebGL2 and hardware acceleration enabled.';
         $('boot').append(retryButton());
       }
     }, 25000);
   } catch (error) {
     console.error(error); loading = false;
     renderEntryStatus();
-    queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not load.';
-    $('boot-detail').textContent = 'Check your connection and browser graphics support, then try again.';
+    const failure = error && typeof error === 'object' ? error : null;
+    const phase = failure ? Reflect.get(failure, 'phase') : null;
+    if (phase === 'start') {
+      queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not start.';
+      const facts = failure ? Reflect.get(failure, 'facts') : null;
+      const capability = facts && typeof facts === 'object' ? Reflect.get(facts, 'capability') : null;
+      if (typeof capability === 'string') $('boot-detail').textContent += ` Capability: ${capability}.`;
+    } else {
+      queryElement($('boot'), 'h2', HTMLHeadingElement).textContent = 'The dungeon could not load.';
+      $('boot-detail').textContent = phase === 'download' || phase === 'compile'
+        ? 'Check your connection and try again.'
+        : 'This game could not start or continue.';
+    }
     queryElement($('boot'), 'progress', HTMLProgressElement).hidden = true;
     $('boot').append(retryButton());
   }

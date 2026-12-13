@@ -5,7 +5,8 @@ type UnknownRecord = Record<string, unknown>;
 type LeagueWasm = Pick<typeof import('../../../wasm/league/league.js'),
   | 'package_version' | 'proto_version' | 'data_json' | 'state_json'
   | 'binding_options_json' | 'bindings_json' | 'set_bindings_json'
-  | 'set_input_enabled' | 'cmd_json' | 'start_online' | 'start_local'>;
+  | 'set_input_enabled' | 'cmd_json' | 'start_online' | 'start_local'>
+  & { ember_renderer_ready(): Promise<unknown> };
 type HostChoice = HostView;
 type HostSelection = { chosen: HostChoice | null; candidates: HostChoice[]; wrongProto: HostChoice[] };
 type HostEntryShape = NonNullable<HostBook['hosts']>[number];
@@ -203,7 +204,7 @@ function sendBridge(method: 'cmd_json', value: UiCommand): void;
 function sendBridge(method: 'set_bindings_json', value: BindingMap): void;
 function sendBridge(method: 'start_online', value: OnlineConfig): void;
 function sendBridge(method: 'cmd_json' | 'set_bindings_json' | 'start_online', value: UiCommand | BindingMap | OnlineConfig): void {
-  if (!wasm) return;
+  if (!wasm || rendererRefused) return;
   if (method === 'cmd_json') {
     const command = value as UiCommand;
     let wire: UiCommand;
@@ -230,7 +231,7 @@ function leagueWasmFrom(value: unknown): LeagueWasm {
   if (!isRecord(value)) throw new Error('League wasm exports are unavailable');
   const methods: ReadonlyArray<keyof LeagueWasm> = ['package_version', 'proto_version', 'data_json',
     'state_json', 'binding_options_json', 'bindings_json', 'set_bindings_json',
-    'set_input_enabled', 'cmd_json', 'start_online', 'start_local'];
+    'set_input_enabled', 'cmd_json', 'start_online', 'start_local', 'ember_renderer_ready'];
   if (!methods.every(method => typeof value[method] === 'function')) throw new Error('League wasm API is incomplete');
   return value as LeagueWasm;
 }
@@ -320,6 +321,7 @@ let wasm: LeagueWasm | null = null, PROTO = 0, DATA: GameData | null = null;
 const gameData = (): GameData => { if (!DATA) throw new Error('League data is unavailable'); return DATA; };
 let chosen: HostChoice | null = null, candidates: HostChoice[] = [], wrongProto: HostChoice[] = [];
 let launched = false, mode = 3, shopOpen = false, lastPhase = '', local = false;
+let rendererRefused = false;
 let latest: HudState | null = null, lastAim: [number, number] | null = null, lastShop = '';
 let pendingPick: { champ: number; d: number; f: number; runes: number[]; at: number; noticeBefore: string | null | undefined } | null = null;
 
@@ -676,9 +678,29 @@ document.addEventListener('contextmenu', (e) => { if (e.target instanceof Elemen
 
 const showStatus = (text: string): void => { $('status-text').textContent = text; $('status').classList.toggle('hidden', !text); };
 $('btn-leave').onclick = $('btn-recover').onclick = $('btn-leave2').onclick = () => location.reload();
-const fail = (msg: unknown): void => showStatus('Unable to start the game: ' + String(msg || 'see browser console'));
+const messageOf = (value: unknown): string => {
+  if (value && typeof value === 'object') {
+    const message: unknown = Reflect.get(value, 'message');
+    if (typeof message === 'string') return message;
+  }
+  return String(value || 'see browser console');
+};
+const fail = (msg: unknown): void => showStatus('Unable to start the game: ' + messageOf(msg));
 window.addEventListener('error', (e) => fail(e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
+const rendererRefusal = (error: unknown): void => {
+  rendererRefused = true;
+  launched = false;
+  const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
+    ? messageOf(error) : 'This game could not start or continue.';
+  const capability = error && typeof error === 'object' && Reflect.get(error, 'code') === 'graphics-floor'
+    ? Reflect.get(error, 'capability') : null;
+  const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
+  $('stage').classList.remove('drafting');
+  $('draft').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+  showStatus(text);
+};
 
 let guideReturnFocus: HTMLElement | null = null;
 function openPause() {
@@ -1102,8 +1124,8 @@ function onlyHost(url: string): HostSelection {
   return { chosen: host, candidates: [host], wrongProto: [] };
 }
 
-function launchOnline(lobby: string, password: string | null, create: boolean, host: HostChoice): void {
-  if (!wasm || launched) return;
+async function launchOnline(lobby: string, password: string | null, create: boolean, host: HostChoice): Promise<void> {
+  if (!wasm || launched || rendererRefused) return;
   launched = true;
   local = false;
   $('stage').classList.add('drafting');
@@ -1125,6 +1147,8 @@ function launchOnline(lobby: string, password: string | null, create: boolean, h
     n.textContent = String(e);
     return;
   }
+  try { await wasm.ember_renderer_ready(); }
+  catch (error) { rendererRefusal(error); return; }
   pollHud();
 }
 
@@ -1155,15 +1179,18 @@ $('btn-quick').onclick = async () => {
   launchOnline(first.name, null, false, host);
 };
 
-function launchLocal(m: number): void {
-  if (!wasm || launched) return;
+async function launchLocal(m: number): Promise<void> {
+  if (!wasm || launched || rendererRefused) return;
   launched = true;
   local = true;
   mode = m;
   $('stage').classList.add('drafting');
   $('menu').classList.add('hidden');
   $('draft').classList.remove('hidden');
-  try { wasm.start_local(m); pollHud(); } catch (e) { fail(e); }
+  try { wasm.start_local(m); } catch (e) { fail(e); return; }
+  try { await wasm.ember_renderer_ready(); }
+  catch (error) { rendererRefusal(error); return; }
+  pollHud();
 }
 
 // ---- draft ------------------------------------------------------------------

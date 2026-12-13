@@ -19,7 +19,7 @@ function record(value: unknown): UnknownRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as UnknownRecord : null;
 }
 
-test('emitted main parses the page DOM and reaches a real HUD tick after loader hand-off', async () => {
+async function bootEndGame(refusal = false): Promise<void> {
   const nodes = new Map<string, HTMLElementDouble>();
   const classes = new Map<string, HTMLElementDouble>();
   const tags = new Map<string, HTMLElementDouble[]>();
@@ -154,6 +154,13 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
     if (typeof start !== 'function') throw new Error('End Game start callback is missing');
     Reflect.apply(start, undefined, [api]);
     handoffs += 1;
+    if (refusal) {
+      const onEvent = options['onEvent'];
+      if (typeof onEvent === 'function') Reflect.apply(onEvent, undefined, [{
+        phase: 'start', status: 'fail', text: 'The game could not start: This device cannot provide the graphics capability this game needs.',
+      }]);
+      throw { phase: 'start', code: 'graphics-floor', facts: { capability: 'scene colour target' } };
+    }
     return {exports: api, version: '12.0.1', host: null};
   };
   class AudioDouble {
@@ -190,6 +197,13 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
   documentDouble.hidden = true;
   await vm.runInContext('begin()', context);
   assert.equal(handoffs, 1);
+  if (refusal) {
+    assert.equal(vm.runInContext('started', context), false);
+    assert.equal(nodes.get('boot-detail')?.textContent,
+      'The game could not start: This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+    assert.equal(nodes.get('boot')?.hidden, false);
+    return;
+  }
   assert.deepEqual(pauses, [true]);
   assert.equal(vm.runInContext('paused', context), true);
   assert.equal(nodes.get('boot')?.hidden, false);
@@ -213,4 +227,7 @@ test('emitted main parses the page DOM and reaches a real HUD tick after loader 
   assert.equal(nodes.get('title-screen')?.hidden, true);
   assert.equal(nodes.get('boot-detail')?.textContent, 'Lighting the torches…');
   assert.equal(nodes.get('boot')?.hidden, true);
-});
+}
+
+test('emitted main parses the page DOM and reaches a real HUD tick after loader hand-off', () => bootEndGame());
+test('emitted End Game page keeps a terminal renderer refusal', () => bootEndGame(true));

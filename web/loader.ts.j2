@@ -237,6 +237,11 @@ function messageOf(error: unknown): string {
 
 const failureOf = (phase: Phase, error: unknown): LoadFailure => {
   if (error instanceof LoadFailure) return error;
+  return new LoadFailure(phase, 'error', messageOf(error));
+};
+
+const readinessFailureOf = (error: unknown): LoadFailure => {
+  if (error instanceof LoadFailure) return error;
   if (error && typeof error === 'object') {
     const code: unknown = Reflect.get(error, 'code');
     if (typeof code === 'string' && /^[a-z0-9-]+$/.test(code)) {
@@ -245,10 +250,10 @@ const failureOf = (phase: Phase, error: unknown): LoadFailure => {
         const value: unknown = Reflect.get(error, key);
         if (typeof value === 'string' || typeof value === 'number') facts[key] = value;
       }
-      return new LoadFailure(phase, code, messageOf(error), facts);
+      return new LoadFailure('start', code, messageOf(error), facts);
     }
   }
-  return new LoadFailure(phase, 'error', messageOf(error));
+  return failureOf('start', error);
 };
 
 const PHASES: readonly Phase[] = ['boot', 'host', 'download', 'compile', 'init', 'start', 'ready'];
@@ -722,14 +727,22 @@ export async function emberLoad(options: unknown): Promise<{
     drive('enter', ['start']);
     try {
       await o.start(loaded.glue);
-      // New engine builds report the asynchronous renderer result here. Old
-      // bundles have no readiness export and keep their original start call.
-      const readiness: unknown = loaded.glue['ember_renderer_ready'];
-      if (typeof readiness === 'function') await readiness();
     } catch (e) {
       const failure = failureOf('start', e);
       drive('fail', ['start', failure.code, failure.message]);
       throw failure;
+    }
+    // New engine builds report the asynchronous renderer result here. Old
+    // bundles have no readiness export and keep their original start call.
+    const readiness: unknown = loaded.glue['ember_renderer_ready'];
+    if (typeof readiness === 'function') {
+      try {
+        await readiness();
+      } catch (e) {
+        const failure = readinessFailureOf(e);
+        drive('fail', ['start', failure.code, failure.message]);
+        throw failure;
+      }
     }
     drive('done', ['start']);
   }

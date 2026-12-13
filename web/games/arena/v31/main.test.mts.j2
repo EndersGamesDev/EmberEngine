@@ -79,6 +79,7 @@ function installBrowser(): { elements: Map<string, FakeElement>; events: Map<str
   });
   assign('__arenaBootOrder', order);
   assign('__arenaStartConfig', undefined);
+  assign('__arenaRejectReady', false);
   return {
     elements, events, order,
     restore(): void {
@@ -93,7 +94,7 @@ function installBrowser(): { elements: Map<string, FakeElement>; events: Map<str
   };
 }
 
-async function boot(settingsFails: boolean, create = false): Promise<void> {
+async function boot(settingsFails: boolean, create = false, refusal = false): Promise<void> {
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
   const main = join(generated, 'js/games/arena/v31/main.js');
   const source = await readFile(main, 'utf8');
@@ -121,7 +122,8 @@ async function boot(settingsFails: boolean, create = false): Promise<void> {
     '  globalThis.__arenaOnEvent = options.onEvent;',
     "  const host = { name: 'host', url: 'wss://arena.test/ws' };",
     "  return { version: '31.0.1', proto: 24, host, candidates: [host], wrongProto: [],",
-    "    exports: { package_version: () => '31.0.1', proto_version: () => 24, start_online(json) { globalThis.__arenaStartConfig = JSON.parse(json); } } };",
+    "    exports: { package_version: () => '31.0.1', proto_version: () => 24, start_online(json) { globalThis.__arenaStartConfig = JSON.parse(json); },",
+    "      ember_renderer_ready() { return globalThis.__arenaRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } } };",
     '}',
     '',
   ].join('\n'));
@@ -142,6 +144,7 @@ async function boot(settingsFails: boolean, create = false): Promise<void> {
     assert.equal(browser.elements.get('lobby-rows')?.children.length, 1);
     assert.equal(browser.elements.get('release-version')?.textContent, 'Version 31');
     if (create) {
+      Reflect.set(globalThis, '__arenaRejectReady', refusal);
       const values: Record<string, string> = {
         'lobby-name': 'new room', 'lobby-pw': 'secret', 'lobby-map': 'harbor',
         'lobby-mode': 'tdm', 'lobby-loadout': 'custom', 'lobby-starting-weapon': '8',
@@ -161,6 +164,12 @@ async function boot(settingsFails: boolean, create = false): Promise<void> {
         loadout: 'custom', starting_weapon: 8,
       };
       assert.deepEqual((globalThis as { __arenaStartConfig?: unknown }).__arenaStartConfig, expected);
+      if (refusal) {
+        assert.equal(browser.elements.get('game')?.hidden, true);
+        assert.equal(browser.elements.get('menu-note')?.textContent,
+          'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+        return;
+      }
     }
     browser.elements.delete('loading');
     const event = (globalThis as { __arenaOnEvent?: Listener }).__arenaOnEvent;
@@ -180,3 +189,4 @@ async function boot(settingsFails: boolean, create = false): Promise<void> {
 test('emitted Arena main boots, lists lobbies, and paints late errors', async () => boot(false));
 test('emitted Arena main keeps the lobby browser when settings fails', async () => boot(true));
 test('emitted Arena main sends the generated start configuration on Create', async () => boot(false, true));
+test('emitted Arena main shows a terminal renderer refusal after Create', async () => boot(false, true, true));

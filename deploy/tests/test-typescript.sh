@@ -16,6 +16,7 @@ echo "== locked browser GPU feature graph and backend owners =="
 "$PY" - <<'PY'
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -23,8 +24,45 @@ import tomllib
 root = pathlib.Path('.')
 stage = (root / 'deploy/stage-wasm-types.sh').read_text(encoding='utf-8')
 deploy = (root / 'deploy/deploy-pages.sh').read_text(encoding='utf-8')
-packages = set(re.findall(r'^\s*"([a-z0-9-]+):[^\n"]+"$', stage, re.M))
-packages.update(re.findall(r'^\s*cargo build [^\n]* -p ([a-z0-9-]+) --lib$', deploy, re.M))
+stage_packages = set(re.findall(r'^\s*"([a-z0-9-]+):[^\n"]+"$', stage, re.M))
+
+def build_invocations(source, owner):
+    for line in source.splitlines():
+        if not re.match(r'^\s*cargo build\b', line):
+            continue
+        args = shlex.split(line)
+        if not any(arg == 'wasm32-unknown-unknown' or arg == '--target=wasm32-unknown-unknown'
+                   for arg in args):
+            continue
+        if '--workspace' in args or '--all' in args:
+            raise SystemExit(f'{owner}: browser build may not use --workspace')
+        selected = []
+        for index, arg in enumerate(args):
+            if arg in ('-p', '--package'):
+                if index + 1 == len(args):
+                    raise SystemExit(f'{owner}: browser build has a bare {arg}')
+                selected.append(args[index + 1])
+            elif arg.startswith('--package='):
+                selected.append(arg.split('=', 1)[1])
+        if not selected:
+            raise SystemExit(f'{owner}: browser build has no explicit package')
+        if '$package' in selected:
+            if owner != 'deploy/stage-wasm-types.sh':
+                raise SystemExit(f'{owner}: unknown dynamic browser package')
+            for package in sorted(stage_packages):
+                expanded = [package if item == '$package' else item for item in selected]
+                if 'what-is-this' in expanded and len(set(expanded)) != 1:
+                    raise SystemExit(f'{owner}: what-is-this must build separately')
+                yield expanded
+        else:
+            if 'what-is-this' in selected and len(set(selected)) != 1:
+                raise SystemExit(f'{owner}: what-is-this must build separately')
+            yield selected
+
+invocations = list(build_invocations(stage, 'deploy/stage-wasm-types.sh'))
+invocations += list(build_invocations(deploy, 'deploy/deploy-pages.sh'))
+packages = set(stage_packages)
+packages.update(package for selected in invocations for package in selected)
 for manifest in (root / 'crates/labs').rglob('Cargo.toml'):
     with manifest.open('rb') as stream:
         packages.add(tomllib.load(stream)['package']['name'])
@@ -35,7 +73,7 @@ exception = 'what-is-this'
 requirements = (root / 'docs/minimum-requirements.md').read_text(encoding='utf-8')
 if f'Only the live `{exception}` package may resolve' not in requirements:
     raise SystemExit('GPU exception lacks its minimum-requirements statement')
-if exception not in packages:
+if exception not in packages or not invocations:
     raise SystemExit('GPU exception is absent from deploy package inventory')
 
 def features(output):
@@ -63,14 +101,26 @@ for package in sorted(packages):
         raise SystemExit(f'{package}: forbidden browser wgpu features {sorted(resolved)}')
     print(f'{package}: {", ".join(sorted(resolved)) or "no wgpu"}')
 
-# Cargo unifies features within one command. Check the combined set that the
-# deploy may safely build together; the exception must be built separately.
-combined = sorted(packages - {exception})
-command = ['cargo', 'tree', '-e', 'features', '--target', 'wasm32-unknown-unknown',
-           '--locked', *[part for package in combined for part in ('-p', package)], '-i', 'wgpu']
-result = subprocess.run(command, capture_output=True, text=True, check=False)
-if result.returncode or not check('combined deploy', features(result.stdout)):
-    raise SystemExit('combined non-exception browser build resolves WebGPU or lacks WebGL2')
+# Cargo unifies features within one invocation. Inspect each deploy command's
+# complete package set rather than a synthetic union of unrelated commands.
+for selected in invocations:
+    command = ['cargo', 'tree', '-e', 'features', '--target', 'wasm32-unknown-unknown',
+               '--locked', *[part for package in selected for part in ('-p', package)], '-i', 'wgpu']
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    no_wgpu = ('package ID specification `wgpu` did not match any packages' in result.stderr)
+    if (result.returncode and not no_wgpu) or not check(
+        selected[0] if len(selected) == 1 else 'combined deploy',
+        set() if no_wgpu else features(result.stdout)
+    ):
+        raise SystemExit(f'{selected}: browser build resolves forbidden wgpu features')
+
+try:
+    list(build_invocations('cargo build --target wasm32-unknown-unknown --release '
+                           '-p arena -p what-is-this --lib', 'deploy/deploy-pages.sh'))
+except SystemExit as error:
+    assert 'what-is-this must build separately' in str(error)
+else:
+    raise SystemExit('combined What Is This build fixture was accepted')
 
 # A restored wgpu default necessarily restores webgpu; a second exception is
 # rejected by the same predicate. These are refusal fixtures, not a bypass.

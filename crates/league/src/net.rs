@@ -218,6 +218,11 @@ mod imp {
             if let (Some(win), Some(id)) = (web_sys::window(), self.keepalive_id) {
                 win.clear_interval_with_handle(id);
             }
+            self.ws.set_onopen(None);
+            self.ws.set_onmessage(None);
+            self.ws.set_onerror(None);
+            self.ws.set_onclose(None);
+            drop(self.ws.close());
         }
     }
 }

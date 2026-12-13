@@ -202,6 +202,7 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
   assign('HTMLTextAreaElement', FakeTextAreaElement);
   assign('HTMLCanvasElement', FakeCanvasElement);
   assign('WebSocket', FakeWebSocket);
+  assign('__kingsRejectReady', false);
   assign('localStorage', new FakeStorage());
   assign('sessionStorage', new FakeStorage());
   assign('prompt', () => null);
@@ -220,7 +221,7 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
   };
 }
 
-test('the emitted Kings page boots and lists a lobby', async () => {
+async function bootKings(refusal = false): Promise<void> {
   const witness: ProtocolWitness = { sent: 'list_lobbies', received: 'lobbies' };
   assert.deepEqual(witness, { sent: 'list_lobbies', received: 'lobbies' });
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
@@ -240,6 +241,7 @@ test('the emitted Kings page boots and lists a lobby', async () => {
     '    candidates: [], wrongProto: [], hostSettled: Promise.resolve({}), stamp: \'1\', degraded: false,',
     '    exports: {',
     '      clear_selection() {}, click_tile() {}, start_game() {}, start_local() {}, start_online() {},',
+    "      ember_renderer_ready() { return globalThis.__kingsRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); },",
     "      package_version() { return '1.0.4+smoke'; }, proto_version() { return 7; }, state_json() { return '{}'; },",
     '    },',
     '  };',
@@ -254,6 +256,15 @@ test('the emitted Kings page boots and lists a lobby', async () => {
     assert.equal(browser.document.elements.get('board')?.children.length, 100);
     assert.equal(browser.document.elements.get('release-version')?.textContent, 'Version 1');
     assert.equal(browser.document.elements.get('proto')?.textContent, 'protocol v7 · server publishes v7');
+    if (refusal) {
+      Reflect.set(globalThis, '__kingsRejectReady', true);
+      browser.document.elements.get('btn-practice')?.onclick?.();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(browser.document.elements.get('engine-note')?.textContent,
+        'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+      assert.equal(browser.document.elements.get('stage')?.classList.contains('hidden'), true);
+      return;
+    }
     browser.document.elements.get('btn-online')?.onclick?.();
     await new Promise<void>((resolve) => queueMicrotask(resolve));
     await new Promise<void>((resolve) => queueMicrotask(resolve));
@@ -275,4 +286,7 @@ test('the emitted Kings page boots and lists a lobby', async () => {
     lobbyReply = lobbyListing;
     closedSockets = 0;
   }
-});
+}
+
+test('the emitted Kings page boots and lists a lobby', () => bootKings());
+test('the emitted Kings page shows a terminal renderer refusal', () => bootKings(true));

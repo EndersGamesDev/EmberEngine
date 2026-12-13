@@ -687,6 +687,11 @@ mod imp {
             if let (Some(window), Some(timer)) = (web_sys::window(), self.keepalive_id) {
                 window.clear_interval_with_handle(timer);
             }
+            self.socket.set_onopen(None);
+            self.socket.set_onmessage(None);
+            self.socket.set_onerror(None);
+            self.socket.set_onclose(None);
+            drop(self.socket.close());
         }
     }
 }

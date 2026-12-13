@@ -1007,6 +1007,14 @@ test('a start hook that throws fails the start phase', async () => {
   assert.deepEqual(h.rules.calls.filter(([m]) => m === 'fail'), [['fail', 'start', 'error']]);
 });
 
+test('a typed-looking start hook error remains an ordinary start error', async () => {
+  const h = harness({ options: { start: () => { throw { code: 'graphics-floor', message: 'hook failed' }; } } });
+  await assert.rejects(emberLoad(h.options), (error: unknown) => (
+    errorRecord(error)['phase'] === 'start' && errorRecord(error)['code'] === 'error'
+  ));
+  assert.deepEqual(h.rules.calls.filter(([method]) => method === 'fail'), [['fail', 'start', 'error']]);
+});
+
 test('a new renderer refusal keeps its typed code and never marks ready', async () => {
   const h = harness({ options: { start: () => undefined } });
   h.glue.module['ember_renderer_ready'] = () => Promise.reject({

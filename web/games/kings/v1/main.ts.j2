@@ -16,7 +16,7 @@ type KingsWasm = Pick<typeof import('../../../wasm/kings/kings.js'),
   | 'start_game'
   | 'start_local'
   | 'start_online'
-  | 'state_json'>;
+  | 'state_json'> & { ember_renderer_ready(): Promise<unknown> };
 type HostChoice = NonNullable<Awaited<ReturnType<typeof chooseHost>>['chosen']>;
 type PageBook = HostBook & UnknownRecord;
 type SocketTag = S2CInput['t'];
@@ -125,6 +125,7 @@ function kingsWasmFrom(value: unknown): KingsWasm {
     'start_game',
     'start_local',
     'start_online',
+    'ember_renderer_ready',
     'state_json',
   ];
   if (!methods.every((method) => typeof value[method] === 'function')) {
@@ -330,9 +331,16 @@ function assertNever(value: never): never {
   throw new Error(`unhandled value ${String(value)}`);
 }
 
+const messageOf = (value: unknown): string => {
+  if (value && typeof value === 'object') {
+    const message: unknown = Reflect.get(value, 'message');
+    if (typeof message === 'string') return message;
+  }
+  return String(value || 'see browser console');
+};
 const fail = (message: unknown): void => {
   const loading = document.getElementById('loading');
-  if (loading) loading.textContent = `failed to start: ${message || 'see browser console'}`;
+  if (loading) loading.textContent = `failed to start: ${messageOf(message)}`;
 };
 window.addEventListener('error', (event) => fail(event.message));
 window.addEventListener('unhandledrejection', (event) => fail(event.reason));
@@ -342,6 +350,7 @@ window.addEventListener('unhandledrejection', (event) => fail(event.reason));
 // Esc clears the selection. Typing in the lobby inputs is left alone.
 let wasm: KingsWasm | null = null;
 let launched = false;
+let rendererRefused = false;
 const typing = (event: globalThis.Event): boolean => (
   event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
 );
@@ -926,6 +935,21 @@ const showStage = (): void => {
   element('start').classList.add('hidden');
   element('stage').classList.remove('hidden');
 };
+const rendererRefusal = (error: unknown): void => {
+  rendererRefused = true;
+  launched = false;
+  const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
+    ? messageOf(error) : 'This game could not start or continue.';
+  const capability = error && typeof error === 'object' && Reflect.get(error, 'code') === 'graphics-floor'
+    ? Reflect.get(error, 'capability') : null;
+  const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
+  element('stage').classList.add('hidden');
+  element('start').classList.remove('hidden');
+  element('engine-note').textContent = text;
+  element('online-note').textContent = text;
+  element('online-note').className = 'note bad';
+  fail(text);
+};
 
 let warnedHud = false;
 const pollHud = (): void => {
@@ -943,16 +967,19 @@ const pollHud = (): void => {
   requestAnimationFrame(tick);
 };
 
-const launchLocal = (): void => {
-  if (launched || !wasm) return;
+const launchLocal = async (): Promise<void> => {
+  if (launched || rendererRefused || !wasm) return;
   launched = true;
   showStage();
-  wasm.start_local();
+  try { wasm.start_local(); }
+  catch (error) { rendererRefusal(error); return; }
+  try { await wasm.ember_renderer_ready(); }
+  catch (error) { rendererRefusal(error); return; }
   pollHud();
 };
 
-const launchOnline = (lobby: string, password: string | null, create: boolean): void => {
-  if (launched || !wasm) return;
+const launchOnline = async (lobby: string, password: string | null, create: boolean): Promise<void> => {
+  if (launched || rendererRefused || !wasm) return;
   const url = kingsWs();
   if (!url) {
     element('online-note').className = 'note bad';
@@ -969,14 +996,17 @@ const launchOnline = (lobby: string, password: string | null, create: boolean): 
       password: password || '',
       create,
     }));
-    pollHud();
   } catch (error) {
     launched = false;
     element('stage').classList.add('hidden');
     element('start').classList.remove('hidden');
     element('online-note').className = 'note bad';
     element('online-note').textContent = String(error);
+    return;
   }
+  try { await wasm.ember_renderer_ready(); }
+  catch (error) { rendererRefusal(error); return; }
+  pollHud();
 };
 
 button('btn-practice').onclick = launchLocal;

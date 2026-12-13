@@ -4,7 +4,8 @@
     import type { HostView } from '../../../hosts.js';
 
     type LoaderModule = typeof import('../../../loader.js');
-    type ArenaWasm = Pick<typeof import('../../../wasm/arena/arena.js'), 'package_version' | 'proto_version' | 'start_online'>;
+    type ArenaWasm = Pick<typeof import('../../../wasm/arena/arena.js'), 'package_version' | 'proto_version' | 'start_online'>
+      & { ember_renderer_ready(): Promise<unknown> };
     export type ArenaPageProtocol = C2SOutput | S2CInput;
     export type ArenaPageHostBook = HostBook;
     type ArenaLobby = LobbyInfoInput;
@@ -38,7 +39,7 @@
     };
     const wasmFrom = (value: unknown): ArenaWasm => {
       if (!value || (typeof value !== 'object' && typeof value !== 'function')) throw new Error('Arena wasm is unavailable');
-      for (const name of ['package_version', 'proto_version', 'start_online'] as const) {
+      for (const name of ['package_version', 'proto_version', 'start_online', 'ember_renderer_ready'] as const) {
         if (typeof Reflect.get(value, name) !== 'function') throw new Error(`Arena wasm has no ${name}`);
       }
       return value as ArenaWasm;
@@ -94,9 +95,16 @@
     $('lobby-loadout').addEventListener('change', syncLoadout);
     syncLoadout();
 
+    const messageOf = (value: unknown): string => {
+      if (value && typeof value === 'object') {
+        const message: unknown = Reflect.get(value, 'message');
+        if (typeof message === 'string') return message;
+      }
+      return String(value || 'see browser console');
+    };
     const fail = (msg: unknown): void => {
       const el = maybeElement('loading') || maybeElement('status');
-      if (el) el.textContent = 'failed to start: ' + (msg || 'see browser console');
+      if (el) el.textContent = 'failed to start: ' + messageOf(msg);
     };
     window.addEventListener('error', (e) => fail(e.message));
     window.addEventListener('unhandledrejection', (e) => fail(e.reason));
@@ -191,7 +199,7 @@
       override: overridden,
       onEvent: paint,
     });
-    const { package_version, proto_version, start_online } = wasmFrom(ember.exports);
+    const { package_version, proto_version, start_online, ember_renderer_ready } = wasmFrom(ember.exports);
     const FULL_VERSION = ember.version || package_version();
     const VERSION_LABEL = `Version ${FULL_VERSION.split('.')[0]}`;
     $('release-version').textContent = VERSION_LABEL;
@@ -246,6 +254,21 @@
     let lobbyPoll: ReturnType<typeof setInterval> | null = null;
     const pollOn = () => { if (lobbyPoll === null) lobbyPoll = setInterval(tick, 10000); };
     const pollOff = () => { if (lobbyPoll !== null) { clearInterval(lobbyPoll); lobbyPoll = null; } };
+    let rendererRefused = false;
+    const rendererRefusal = (error: unknown): void => {
+      rendererRefused = true;
+      pollOff();
+      const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
+        ? messageOf(error) : 'This game could not start or continue.';
+      const capability = error && typeof error === 'object' && Reflect.get(error, 'code') === 'graphics-floor'
+        ? Reflect.get(error, 'capability') : null;
+      const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
+      $('game').hidden = true;
+      $('menu').hidden = false;
+      $('menu-note').textContent = text;
+      $('status').textContent = text;
+      settingsUI().setPlaying(false);
+    };
 
     const showGame = () => { $('menu').hidden = true; $('game').hidden = false; settingsUI().setPlaying(true); };
 
@@ -262,6 +285,7 @@
     };
 
     const goOnline = async (action: string, lobby: string, password: string | null | undefined, target: HostView | null): Promise<void> => {
+      if (rendererRefused) return;
       if (!lobby) { alert('Enter a lobby name.'); return; }
       const wanted = target || chosen;
       // Includes a handover whose host is already gone: the menu comes back
@@ -322,7 +346,10 @@
       } catch (e) {
         console.error(e);
         showMenu('could not start: ' + (e instanceof Error ? e.message : String(e)));
+        return;
       }
+      try { await ember_renderer_ready(); }
+      catch (error) { rendererRefusal(error); }
     };
 
     $('btn-create').addEventListener('click', () =>
