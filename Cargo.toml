@@ -68,7 +68,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 # Development runs on the pinned nightly; rust-version records the stable floor.
 rust-version = "1.98"
-version = "1.1.0"
+version = "1.1.1"
 
 [workspace.lints.rust]
 deprecated_safe = { level = "deny", priority = -1 }
@@ -111,7 +111,7 @@ thiserror = "2"
 toml = "1"
 url = "2"
 winit = "0.30"
-wgpu = "24"
+wgpu = { version = "24", default-features = false }
 pollster = "0.4"
 glam = "0.29"
 log = "0.4"

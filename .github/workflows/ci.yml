@@ -63,6 +63,8 @@ jobs:
           fetch-depth: 0
       - name: syntax, workflows, rulesets, publish-host, host-pids, host-kings, host-prebuilt, ship-host, host-timer, republish-host, pages, ssh-deploys, watchdog
         run: bash deploy/tests/run.sh syntax workflows rulesets publish-host host-pids host-kings host-prebuilt ship-host host-timer republish-host pages ssh-deploys watchdog
+      - name: locked browser GPU features
+        run: bash deploy/tests/test-typescript.sh --features-only
       - name: repository policy suites
         if: github.event_name == 'pull_request'
         run: |

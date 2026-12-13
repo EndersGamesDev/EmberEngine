@@ -677,23 +677,199 @@ pub struct Renderer {
     egui_painter: Option<egui_wgpu::Renderer>,
 }
 
+/// A GPU initialization refusal, retained as facts until the page displays it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InitFailureKind {
+    Context,
+    FloatTargets,
+    Floor,
+    Adapter,
+    Device,
+    Surface,
+    Shader,
+    Resource,
+}
+
+/// The first failed operation and the capability requested there.
+#[derive(Debug)]
+pub struct RendererInitError {
+    pub kind: InitFailureKind,
+    pub operation: &'static str,
+    pub capability: &'static str,
+    pub requested: Option<u64>,
+    pub delivered: Option<u64>,
+    pub backend: Option<wgpu::Backend>,
+    pub adapter: Option<String>,
+    pub detail: String,
+}
+
+impl RendererInitError {
+    fn new(
+        kind: InitFailureKind,
+        operation: &'static str,
+        capability: &'static str,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            operation,
+            capability,
+            requested: None,
+            delivered: None,
+            backend: None,
+            adapter: None,
+            detail: detail.into(),
+        }
+    }
+
+    fn with_adapter(mut self, info: &wgpu::AdapterInfo) -> Self {
+        self.backend = Some(info.backend);
+        self.adapter = Some(info.name.clone());
+        self
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn with_limit(mut self, requested: u64, delivered: u64) -> Self {
+        self.requested = Some(requested);
+        self.delivered = Some(delivered);
+        self
+    }
+
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self.kind {
+            InitFailureKind::Context => "webgl2-context",
+            InitFailureKind::FloatTargets => "float-targets",
+            InitFailureKind::Floor => "graphics-floor",
+            InitFailureKind::Adapter => "graphics-adapter",
+            InitFailureKind::Device => "graphics-device",
+            InitFailureKind::Surface => "graphics-surface",
+            InitFailureKind::Shader => "graphics-shader",
+            InitFailureKind::Resource => "graphics-resource",
+        }
+    }
+
+    #[must_use]
+    pub const fn player_message(&self) -> &'static str {
+        match self.kind {
+            InitFailureKind::Context => "WebGL2 is unavailable in this browser or session.",
+            InitFailureKind::FloatTargets => {
+                "This device cannot provide the floating-point graphics targets Ember needs."
+            }
+            InitFailureKind::Floor => {
+                "This device cannot provide the graphics capability this game needs."
+            }
+            InitFailureKind::Adapter | InitFailureKind::Surface => {
+                "The browser could not start graphics on this canvas."
+            }
+            InitFailureKind::Device | InitFailureKind::Resource => {
+                "The browser could not allocate the graphics resources this game needs."
+            }
+            InitFailureKind::Shader => {
+                "Graphics for this game could not be prepared on this device."
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_context_floor(window: &Window) -> Result<(), RendererInitError> {
+    use winit::platform::web::WindowExtWebSys;
+
+    let canvas = window.canvas().ok_or_else(|| {
+        RendererInitError::new(
+            InitFailureKind::Context,
+            "window.canvas",
+            "WebGL2 canvas",
+            "window has no canvas",
+        )
+    })?;
+    let context = canvas
+        .get_context("webgl2")
+        .map_err(|error| {
+            RendererInitError::new(
+                InitFailureKind::Context,
+                "canvas.getContext",
+                "WebGL2",
+                format!("{error:?}"),
+            )
+        })?
+        .ok_or_else(|| {
+            RendererInitError::new(
+                InitFailureKind::Context,
+                "canvas.getContext",
+                "WebGL2",
+                "context unavailable",
+            )
+        })?;
+    use wasm_bindgen::JsCast;
+    let gl = context
+        .dyn_into::<web_sys::WebGl2RenderingContext>()
+        .map_err(|_| {
+            RendererInitError::new(
+                InitFailureKind::Context,
+                "canvas.getContext",
+                "WebGL2",
+                "context has unexpected type",
+            )
+        })?;
+    if gl
+        .get_extension("EXT_color_buffer_float")
+        .map_err(|error| {
+            RendererInitError::new(
+                InitFailureKind::FloatTargets,
+                "getExtension",
+                "EXT_color_buffer_float",
+                format!("{error:?}"),
+            )
+        })?
+        .is_none()
+    {
+        return Err(RendererInitError::new(
+            InitFailureKind::FloatTargets,
+            "getExtension",
+            "EXT_color_buffer_float",
+            "extension unavailable",
+        ));
+    }
+    Ok(())
+}
+
 impl Renderer {
     /// Create a renderer for `window` and register the supplied meshes.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the platform cannot create a compatible surface, adapter,
-    /// device, or surface configuration, or when an embedded engine shader
-    /// cannot render from its Rust-owned interface.
+    /// Returns the first context, capability, adapter, device, surface,
+    /// shader, or resource refusal with its requested operation.
+    ///
     // GPU initialization is a linear descriptor pipeline whose ordering mirrors resource dependencies.
     #[allow(clippy::too_many_lines)]
-    pub async fn new(window: Arc<Window>, extra_meshes: Vec<MeshData>) -> Self {
+    pub async fn new(
+        window: Arc<Window>,
+        extra_meshes: Vec<MeshData>,
+    ) -> Result<Self, RendererInitError> {
         let size = window.inner_size();
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let surface = instance
-            .create_surface(window)
-            .expect("failed to create surface");
+        #[cfg(target_arch = "wasm32")]
+        browser_context_floor(&window)?;
+
+        #[cfg(target_arch = "wasm32")]
+        let descriptor = wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::GL,
+            ..Default::default()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let descriptor = wgpu::InstanceDescriptor::default();
+        let instance = wgpu::Instance::new(&descriptor);
+        let surface = instance.create_surface(window).map_err(|error| {
+            RendererInitError::new(
+                InitFailureKind::Surface,
+                "create_surface",
+                "canvas surface",
+                error.to_string(),
+            )
+        })?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -702,9 +878,79 @@ impl Renderer {
                 force_fallback_adapter: false,
             })
             .await
-            .expect("no compatible GPU adapter found");
+            .ok_or_else(|| {
+                RendererInitError::new(
+                    InitFailureKind::Adapter,
+                    "request_adapter",
+                    "canvas-compatible GL adapter",
+                    "no compatible adapter",
+                )
+            })?;
         let info = adapter.get_info();
+        #[cfg(target_arch = "wasm32")]
+        if info.backend != wgpu::Backend::Gl {
+            return Err(RendererInitError::new(
+                InitFailureKind::Adapter,
+                "request_adapter",
+                "GL backend",
+                "another backend was selected",
+            )
+            .with_adapter(&info));
+        }
         tracing::info!(gpu = %info.name, backend = ?info.backend, "GPU adapter selected");
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let limits = adapter.limits();
+            for (capability, requested, delivered) in [
+                ("texture dimension", 2_048, limits.max_texture_dimension_2d),
+                ("texture array layers", 256, limits.max_texture_array_layers),
+                (
+                    "uniform block bytes",
+                    16_384,
+                    limits.max_uniform_buffer_binding_size,
+                ),
+                (
+                    "vertex texture units",
+                    16,
+                    limits.max_sampled_textures_per_shader_stage,
+                ),
+            ] {
+                if delivered < requested {
+                    return Err(RendererInitError::new(
+                        InitFailureKind::Floor,
+                        "adapter.limits",
+                        capability,
+                        "below WebGL2 floor",
+                    )
+                    .with_adapter(&info)
+                    .with_limit(requested.into(), delivered.into()));
+                }
+            }
+            for (format, capability, usage) in [
+                (
+                    wgpu::TextureFormat::Rgba32Float,
+                    "RGBA32F render target",
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                ),
+                (
+                    wgpu::TextureFormat::Depth24PlusStencil8,
+                    "depth/stencil attachment",
+                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                ),
+            ] {
+                let delivered = adapter.get_texture_format_features(format).allowed_usages;
+                if !delivered.contains(usage) {
+                    return Err(RendererInitError::new(
+                        InitFailureKind::Floor,
+                        "get_texture_format_features",
+                        capability,
+                        format!("requested {usage:?}; delivered {delivered:?}"),
+                    )
+                    .with_adapter(&info));
+                }
+            }
+        }
 
         // On the web the GL/WebGL2 fallback path has tighter limits; request
         // only what that path can give so one code path runs everywhere.
@@ -724,12 +970,31 @@ impl Renderer {
                 None,
             )
             .await
-            .expect("failed to create device");
+            .map_err(|error| {
+                RendererInitError::new(
+                    InitFailureKind::Device,
+                    "request_device",
+                    "WebGL2 device",
+                    error.to_string(),
+                )
+                .with_adapter(&info)
+            })?;
+
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
 
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-            .expect("surface not supported by adapter");
+            .ok_or_else(|| {
+                RendererInitError::new(
+                    InitFailureKind::Surface,
+                    "get_default_config",
+                    "compatible surface configuration",
+                    "none available",
+                )
+                .with_adapter(&info)
+            })?;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         // The presenter writes LINEAR light (sampled from the sRGB
         // SceneFrame), so the swapchain must sRGB-encode on write or the
@@ -760,8 +1025,16 @@ impl Renderer {
         let scene = create_scene_targets(&device, &config, scene_scale);
 
         // ---- scene pass ----
-        let rendered_scene_shader =
-            shader_templates::scene_shader().expect("embedded scene shader must render");
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let rendered_scene_shader = shader_templates::scene_shader().map_err(|error| {
+            RendererInitError::new(
+                InitFailureKind::Shader,
+                "scene_shader",
+                "scene shader",
+                error.to_string(),
+            )
+            .with_adapter(&info)
+        })?;
         let shader = create_shader_module(&device, "scene shader", &rendered_scene_shader);
 
         // Per-mesh textures: group(1) of the scene pass. Meshes without a
@@ -969,6 +1242,15 @@ impl Renderer {
             &shader,
             EffectPass::Particle,
         );
+        if let Some(error) = device.pop_error_scope().await {
+            return Err(RendererInitError::new(
+                InitFailureKind::Shader,
+                "create_scene_pipelines",
+                "scene pipelines",
+                error.to_string(),
+            )
+            .with_adapter(&info));
+        }
         let particle_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("weather particles"),
             size: (MAX_PARTICLES * std::mem::size_of::<ParticleRaw>()) as u64,
@@ -980,8 +1262,16 @@ impl Renderer {
         let instance_buf = create_instance_buf(&device, instance_cap);
 
         // ---- presenter ----
-        let rendered_present_shader =
-            shader_templates::present_shader().expect("embedded present shader must render");
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let rendered_present_shader = shader_templates::present_shader().map_err(|error| {
+            RendererInitError::new(
+                InitFailureKind::Shader,
+                "present_shader",
+                "present shader",
+                error.to_string(),
+            )
+            .with_adapter(&info)
+        })?;
         let present_shader =
             create_shader_module(&device, "present shader", &rendered_present_shader);
         let present_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1029,8 +1319,17 @@ impl Renderer {
             &present_shader,
             surface_view_format.unwrap_or(config.format),
         );
+        if let Some(error) = device.pop_error_scope().await {
+            return Err(RendererInitError::new(
+                InitFailureKind::Shader,
+                "create_present_pipeline",
+                "present pipeline",
+                error.to_string(),
+            )
+            .with_adapter(&info));
+        }
 
-        Self {
+        let renderer = Self {
             surface,
             device,
             queue,
@@ -1065,7 +1364,26 @@ impl Renderer {
             last_scene_at: std::time::Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
             egui_painter: None,
+        };
+        if let Some(error) = renderer.device.pop_error_scope().await {
+            return Err(RendererInitError::new(
+                InitFailureKind::Resource,
+                "create_resources",
+                "render resources",
+                error.to_string(),
+            )
+            .with_adapter(&info));
         }
+        if let Some(error) = renderer.device.pop_error_scope().await {
+            return Err(RendererInitError::new(
+                InitFailureKind::Resource,
+                "create_resources",
+                "render memory",
+                error.to_string(),
+            )
+            .with_adapter(&info));
+        }
+        Ok(renderer)
     }
 
     /// ATW rig: cap the scene pass rate (0 = uncapped). Presenter unaffected.

@@ -21,6 +21,71 @@ use crate::renderer::Renderer;
 #[cfg(target_arch = "wasm32")]
 use std::{cell::RefCell, rc::Rc};
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static RENDER_READY: RefCell<Option<js_sys::Promise>> = const { RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn new_ready_promise() -> (js_sys::Promise, js_sys::Function, js_sys::Function) {
+    let mut resolve = None;
+    let mut reject = None;
+    let promise = js_sys::Promise::new(&mut |success, failure| {
+        resolve = Some(success);
+        reject = Some(failure);
+    });
+    (
+        promise,
+        resolve.expect("promise executor must run"),
+        reject.expect("promise executor must run"),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn init_error_for_page(error: &crate::renderer::RendererInitError) -> wasm_bindgen::JsValue {
+    use wasm_bindgen::JsValue;
+
+    let object = js_sys::Object::new();
+    let set = |key: &str, value: &JsValue| {
+        drop(js_sys::Reflect::set(
+            &object,
+            &JsValue::from_str(key),
+            value,
+        ));
+    };
+    set("code", &JsValue::from_str(error.code()));
+    set("message", &JsValue::from_str(error.player_message()));
+    set("operation", &JsValue::from_str(error.operation));
+    set("capability", &JsValue::from_str(error.capability));
+    set("detail", &JsValue::from_str(&error.detail));
+    if let Some(adapter) = &error.adapter {
+        set("adapter", &JsValue::from_str(adapter));
+    }
+    if let Some(backend) = error.backend {
+        set("backend", &JsValue::from_str(&format!("{backend:?}")));
+    }
+    if let Some(requested) = error.requested {
+        set("requested", &JsValue::from_f64(requested as f64));
+    }
+    if let Some(delivered) = error.delivered {
+        set("delivered", &JsValue::from_f64(delivered as f64));
+    }
+    object.into()
+}
+
+/// Await the first browser renderer result after `run` returns.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn ember_renderer_ready() -> js_sys::Promise {
+    RENDER_READY.with(|slot| {
+        slot.borrow().clone().unwrap_or_else(|| {
+            js_sys::Promise::reject(&wasm_bindgen::JsValue::from_str(
+                "engine start has not been called",
+            ))
+        })
+    })
+}
+
 /// Install the native tracing pipeline.
 ///
 /// It provides `RUST_LOG`-style filtering via `EnvFilter`, plus a bridge so
@@ -466,7 +531,13 @@ struct App<G: EmberGame> {
     /// On the web the renderer is created by an async task (no blocking on
     /// wasm); it lands here and is picked up on the next redraw.
     #[cfg(target_arch = "wasm32")]
-    pending_renderer: Rc<RefCell<Option<Renderer>>>,
+    pending_renderer: Rc<RefCell<Option<Result<Renderer, crate::renderer::RendererInitError>>>>,
+    #[cfg(target_arch = "wasm32")]
+    ready_resolve: Option<js_sys::Function>,
+    #[cfg(target_arch = "wasm32")]
+    ready_reject: Option<js_sys::Function>,
+    #[cfg(target_arch = "wasm32")]
+    renderer_failed: bool,
     game: G,
     input: InputState,
     ladder: EscapeLadder,
@@ -664,7 +735,10 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
         let meshes = std::mem::take(&mut self.config.meshes);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.renderer = Some(pollster::block_on(Renderer::new(window.clone(), meshes)));
+            self.renderer = Some(
+                pollster::block_on(Renderer::new(window.clone(), meshes))
+                    .unwrap_or_else(|error| panic!("renderer initialization refused: {error:?}")),
+            );
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -683,8 +757,8 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
             let pending = Rc::clone(&self.pending_renderer);
             let win = window.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let renderer = Renderer::new(win.clone(), meshes).await;
-                *pending.borrow_mut() = Some(renderer);
+                let result = Renderer::new(win.clone(), meshes).await;
+                *pending.borrow_mut() = Some(result);
                 win.request_redraw();
             });
         }
@@ -844,16 +918,32 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                 #[cfg(target_arch = "wasm32")]
                 {
                     if self.renderer.is_none() {
-                        if let Some(r) = self.pending_renderer.borrow_mut().take() {
-                            self.renderer = Some(r);
-                            self.last_frame = Instant::now();
-                            // The GPU is actually up: only now drop the
-                            // page's "loading" placeholder.
-                            if let Some(el) = web_sys::window()
-                                .and_then(|w| w.document())
-                                .and_then(|d| d.get_element_by_id("loading"))
-                            {
-                                el.remove();
+                        if let Some(result) = self.pending_renderer.borrow_mut().take() {
+                            match result {
+                                Ok(renderer) => {
+                                    self.renderer = Some(renderer);
+                                    self.last_frame = Instant::now();
+                                    if let Some(el) = web_sys::window()
+                                        .and_then(|w| w.document())
+                                        .and_then(|d| d.get_element_by_id("loading"))
+                                    {
+                                        el.remove();
+                                    }
+                                    if let Some(resolve) = self.ready_resolve.take() {
+                                        drop(resolve.call0(&wasm_bindgen::JsValue::NULL));
+                                    }
+                                    self.ready_reject = None;
+                                }
+                                Err(error) => {
+                                    self.renderer_failed = true;
+                                    if let Some(reject) = self.ready_reject.take() {
+                                        drop(reject.call1(
+                                            &wasm_bindgen::JsValue::NULL,
+                                            &init_error_for_page(&error),
+                                        ));
+                                    }
+                                    self.ready_resolve = None;
+                                }
                             }
                         }
                     }
@@ -893,6 +983,10 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
                 // initializing (async on wasm): the game would play out
                 // invisibly against a blank canvas.
                 if self.renderer.is_none() {
+                    #[cfg(target_arch = "wasm32")]
+                    if self.renderer_failed {
+                        return;
+                    }
                     if let Some(window) = self.window.as_ref() {
                         window.request_redraw();
                     }
@@ -1058,8 +1152,8 @@ impl<G: EmberGame> ApplicationHandler for App<G> {
 ///
 /// # Panics
 ///
-/// Panics if the platform cannot create the event loop or the native event
-/// loop terminates with an error.
+/// Panics if the platform cannot create the event loop, the native renderer
+/// refuses initialization, or the native event loop terminates with an error.
 pub fn run<G: EmberGame + 'static>(config: EngineConfig, game: G) {
     #[cfg(not(target_arch = "wasm32"))]
     init_diagnostics();
@@ -1079,12 +1173,22 @@ pub fn run<G: EmberGame + 'static>(config: EngineConfig, game: G) {
     let focused = config.activate;
     let mut input = InputState::default();
     input.set_mouse_enabled(!config.capture_mouse);
+    #[cfg(target_arch = "wasm32")]
+    let (ready_promise, ready_resolve, ready_reject) = new_ready_promise();
+    #[cfg(target_arch = "wasm32")]
+    RENDER_READY.with(|slot| *slot.borrow_mut() = Some(ready_promise));
     let app = App {
         config,
         window: None,
         renderer: None,
         #[cfg(target_arch = "wasm32")]
         pending_renderer: Rc::new(RefCell::new(None)),
+        #[cfg(target_arch = "wasm32")]
+        ready_resolve: Some(ready_resolve),
+        #[cfg(target_arch = "wasm32")]
+        ready_reject: Some(ready_reject),
+        #[cfg(target_arch = "wasm32")]
+        renderer_failed: false,
         game,
         input,
         ladder: EscapeLadder::default(),

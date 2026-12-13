@@ -1,7 +1,7 @@
 [package]
 name = "ember-lab-heap"
 edition.workspace = true
-version = "0.1.0"
+version = "0.1.1"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -13,9 +13,12 @@ ember-lab-heap-boundary = { path = "boundary" }
 naga = { version = "24", features = ["wgsl-in"] }
 serde.workspace = true
 thiserror.workspace = true
-wgpu = { workspace = true, features = ["webgl", "wgsl"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { workspace = true, features = ["wgsl", "dx12", "metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl", "wgsl"] }
 js-sys = "0.3"
 serde_json.workspace = true
 wasm-bindgen = "0.2"

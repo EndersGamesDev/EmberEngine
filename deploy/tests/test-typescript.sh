@@ -11,6 +11,112 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 cd "$ROOT"
 
+if [ "${1:-}" = --features-only ] || { command -v node >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; }; then
+echo "== locked browser GPU feature graph and backend owners =="
+"$PY" - <<'PY'
+import pathlib
+import re
+import subprocess
+import sys
+import tomllib
+
+root = pathlib.Path('.')
+stage = (root / 'deploy/stage-wasm-types.sh').read_text(encoding='utf-8')
+deploy = (root / 'deploy/deploy-pages.sh').read_text(encoding='utf-8')
+packages = set(re.findall(r'^\s*"([a-z0-9-]+):[^\n"]+"$', stage, re.M))
+packages.update(re.findall(r'^\s*cargo build [^\n]* -p ([a-z0-9-]+) --lib$', deploy, re.M))
+for manifest in (root / 'crates/labs').rglob('Cargo.toml'):
+    with manifest.open('rb') as stream:
+        packages.add(tomllib.load(stream)['package']['name'])
+
+# One temporary exception, and no configurable allowlist: What Is This still
+# measures WebGPU compute until its 1.1.0 replacement removes this clause.
+exception = 'what-is-this'
+requirements = (root / 'docs/minimum-requirements.md').read_text(encoding='utf-8')
+if f'Only the live `{exception}` package may resolve' not in requirements:
+    raise SystemExit('GPU exception lacks its minimum-requirements statement')
+if exception not in packages:
+    raise SystemExit('GPU exception is absent from deploy package inventory')
+
+def features(output):
+    return set(re.findall(r'wgpu feature "([^"]+)"', output))
+
+def check(package, resolved):
+    if package == exception:
+        return {'webgpu', 'wgsl'} <= resolved and 'default' not in resolved
+    return 'webgpu' not in resolved and 'default' not in resolved and (
+        not resolved or 'webgl' in resolved
+    )
+
+for package in sorted(packages):
+    command = ['cargo', 'tree', '-e', 'features', '--target', 'wasm32-unknown-unknown',
+               '--locked', '-p', package, '-i', 'wgpu']
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode:
+        if 'package ID specification `wgpu` did not match any packages' in result.stderr:
+            resolved = set()
+        else:
+            raise SystemExit(f'{package}: locked feature graph failed: {result.stderr.strip()}')
+    else:
+        resolved = features(result.stdout)
+    if not check(package, resolved):
+        raise SystemExit(f'{package}: forbidden browser wgpu features {sorted(resolved)}')
+    print(f'{package}: {", ".join(sorted(resolved)) or "no wgpu"}')
+
+# Cargo unifies features within one command. Check the combined set that the
+# deploy may safely build together; the exception must be built separately.
+combined = sorted(packages - {exception})
+command = ['cargo', 'tree', '-e', 'features', '--target', 'wasm32-unknown-unknown',
+           '--locked', *[part for package in combined for part in ('-p', package)], '-i', 'wgpu']
+result = subprocess.run(command, capture_output=True, text=True, check=False)
+if result.returncode or not check('combined deploy', features(result.stdout)):
+    raise SystemExit('combined non-exception browser build resolves WebGPU or lacks WebGL2')
+
+# A restored wgpu default necessarily restores webgpu; a second exception is
+# rejected by the same predicate. These are refusal fixtures, not a bypass.
+assert not check('arena', features('wgpu feature "default"\nwgpu feature "webgpu"\n'))
+assert not check('another-exception', features('wgpu feature "webgpu"\n'))
+
+def browser_initializers(source):
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        if 'wgpu::Instance::new' not in line:
+            continue
+        argument = '\n'.join(lines[index:index + 8])
+        preceding = '\n'.join(lines[max(0, index - 16):index])
+        following = '\n'.join(lines[index:index + 55])
+        inline_gl = bool(re.search(r'wgpu::Instance::new\(&wgpu::InstanceDescriptor\s*\{\s*backends:\s*wgpu::Backends::GL', argument))
+        named_gl = ('wgpu::Instance::new(&descriptor)' in argument
+                    and bool(re.search(r'let descriptor = wgpu::InstanceDescriptor\s*\{\s*backends:\s*wgpu::Backends::GL', preceding)))
+        yield (inline_gl or named_gl) and 'info.backend != wgpu::Backend::Gl' in following
+
+assert list(browser_initializers('wgpu::Instance::new(&Default::default());')) == [False]
+assert list(browser_initializers('let descriptor = wgpu::InstanceDescriptor { backends: wgpu::Backends::GL };\n'
+                                 'wgpu::Instance::new(&wgpu::InstanceDescriptor::default());\n'
+                                 'if info.backend != wgpu::Backend::Gl {}')) == [False]
+manifest_by_package = {}
+for manifest in (root / 'crates').rglob('Cargo.toml'):
+    with manifest.open('rb') as stream:
+        manifest_by_package[tomllib.load(stream)['package']['name']] = manifest.parent
+for package in sorted(packages | {'ember-engine'}):
+    if package == exception:
+        continue
+    directory = manifest_by_package.get(package)
+    if directory is None:
+        continue
+    for owner in (directory / 'src').rglob('*.rs'):
+        if owner.name.endswith('_test.rs') or 'tests' in owner.parts or owner.name == 'tests.rs':
+            continue
+        if not all(browser_initializers(owner.read_text(encoding='utf-8'))):
+            raise SystemExit(f'{owner}: browser initialization lacks GL selection or assertion')
+print('browser GPU feature graph and GL owners: pass')
+PY
+fi
+
+if [ "${1:-}" = --features-only ]; then
+    exit 0
+fi
+
 echo "== exact pinned projects and package metadata =="
 if "$PY" - package.json package-lock.json tsconfig.web.json tsconfig.worker.json tsconfig.node.json tsconfig.node-browser.json <<'PY'
 import json

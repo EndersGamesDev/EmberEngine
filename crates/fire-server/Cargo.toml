@@ -1,7 +1,7 @@
 [package]
 name = "fire-server"
 edition.workspace = true
-version = "1.0.4"
+version = "1.0.5"
 
 [dependencies]
 fire-core = { path = "../fire-core" }

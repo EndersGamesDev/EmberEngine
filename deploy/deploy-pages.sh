@@ -10,7 +10,9 @@
 #
 # Server-build/workstation dry-run recipe:
 #   npm ci
-#   cargo build --target wasm32-unknown-unknown --release -p fire -p arena -p kings -p league -p what-is-this -p end-game -p ember-loader -p ember-julibrot-app -p ember-lab-heap -p ember-lab-layer --lib
+#   Build each wasm package separately, as stage-wasm-types.sh does below.
+#   A combined build with what-is-this would unify its temporary WebGPU
+#   feature into the engine games and labs.
 #   CARGO_WASM_RELEASE="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/fire.wasm"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/arena.wasm"

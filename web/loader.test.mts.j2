@@ -1007,6 +1007,38 @@ test('a start hook that throws fails the start phase', async () => {
   assert.deepEqual(h.rules.calls.filter(([m]) => m === 'fail'), [['fail', 'start', 'error']]);
 });
 
+test('a new renderer refusal keeps its typed code and never marks ready', async () => {
+  const h = harness({ options: { start: () => undefined } });
+  h.glue.module['ember_renderer_ready'] = () => Promise.reject({
+    code: 'float-targets',
+    message: 'This device cannot provide the floating-point graphics targets Ember needs.',
+    operation: 'getExtension',
+    capability: 'EXT_color_buffer_float',
+    backend: 'Gl',
+  });
+  await assert.rejects(emberLoad(h.options), (error: unknown) => (
+    errorRecord(error)['code'] === 'float-targets'
+    && errorRecord(error)['phase'] === 'start'
+    && errorRecord(error)['facts'] !== null
+    && (errorRecord(error)['facts'] as Record<string, unknown>)['capability'] === 'EXT_color_buffer_float'
+  ));
+  assert.deepEqual(h.rules.calls.filter(([method]) => method === 'fail'), [['fail', 'start', 'float-targets']]);
+  assert.equal(phases(h.rules.calls).includes('done:ready'), false);
+});
+
+test('a new renderer result is awaited before ready', async () => {
+  let release: (() => void) | undefined;
+  const h = harness({ options: { start: () => undefined } });
+  h.glue.module['ember_renderer_ready'] = () => new Promise<void>((resolve) => { release = resolve; });
+  const loading = emberLoad(h.options);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(phases(h.rules.calls).includes('done:ready'), false);
+  assert.ok(release);
+  release();
+  await loading;
+  assert.equal(phases(h.rules.calls).includes('done:ready'), true);
+});
+
 test('a page with no bundle path is refused before anything is fetched', async () => {
   await assert.rejects(emberLoad({ game: 'arena' }), (e: unknown) => errorRecord(e)['code'] === 'no-bundle');
 });

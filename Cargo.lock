@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "arena"
-version = "31.0.3"
+version = "31.0.4"
 dependencies = [
  "arena-bridge",
  "arena-core",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "arena-bridge"
-version = "31.0.3"
+version = "31.0.4"
 dependencies = [
  "ember-boundary",
  "serde",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "arena-core"
-version = "31.0.3"
+version = "31.0.4"
 dependencies = [
  "ember-boundary",
  "jsonschema",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "arena-server"
-version = "31.0.3"
+version = "31.0.4"
 dependencies = [
  "arena-core",
  "ember-net",
@@ -589,7 +589,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "cli-common"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "serde",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "ember-boundary"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ember-boundary-derive",
  "jsonschema",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "ember-boundary-derive"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ember-boundary",
  "proc-macro2",
@@ -1042,11 +1042,11 @@ dependencies = [
 
 [[package]]
 name = "ember-camera"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "ember-client-net"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ember-net",
  "js-sys",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "ember-editor"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "arena-core",
  "ember-engine",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "ember-engine"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bytemuck",
  "console_error_panic_hook",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-app"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "bytemuck",
  "ember-camera",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-boundary"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "ember-boundary",
  "serde",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-kernels"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "bytemuck",
  "ember-julibrot-math",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-math"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "astro-float",
  "thiserror 2.0.20",
@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-present"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "bytemuck",
  "ember-julibrot-kernels",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-shader"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "bytemuck",
  "minijinja",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-worker"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "ember-julibrot-math",
  "ember-lab-heap",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "ember-lab-heap"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "ember-lab-heap-boundary",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "ember-lab-heap-boundary"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ember-boundary",
  "serde",
@@ -1343,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "ember-lab-layer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "ember-lab-layer-boundary",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "ember-lab-layer-boundary"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ember-boundary",
  "serde",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "ember-legacy"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde",
  "sha2",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "ember-loader"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ember-boundary",
  "js-sys",
@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "ember-net"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "ember-server"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ember-game-arena-v1",
  "ember-game-arena-v10",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "ember-shader"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bytemuck",
  "minijinja",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "ember-webgen"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "arena-bridge",
  "arena-core",
@@ -1457,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "end-game"
-version = "12.0.5"
+version = "12.0.6"
 dependencies = [
  "ember-engine",
  "end-game-core",
@@ -1468,7 +1468,7 @@ dependencies = [
 
 [[package]]
 name = "end-game-core"
-version = "12.0.5"
+version = "12.0.6"
 dependencies = [
  "glam",
 ]
@@ -1644,7 +1644,7 @@ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 
 [[package]]
 name = "fire"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "ember-client-net",
  "ember-engine",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "fire-core"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "ember-boundary",
  "ember-net",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "fire-server"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "fire-core",
  "rustls",
@@ -2576,7 +2576,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kings"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ember-engine",
  "glam",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "kings-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ember-boundary",
  "ember-net",
@@ -2605,7 +2605,7 @@ dependencies = [
 
 [[package]]
 name = "kings-server"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "kings-core",
  "rustls",
@@ -2623,7 +2623,7 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "league"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "ember-boundary",
  "ember-engine",
@@ -2642,14 +2642,14 @@ dependencies = [
 
 [[package]]
 name = "league-bridge"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "ember-boundary",
 ]
 
 [[package]]
 name = "league-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "ember-boundary",
  "ember-net",
@@ -2661,7 +2661,7 @@ dependencies = [
 
 [[package]]
 name = "league-server"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "league-core",
  "rustls",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "linter"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "cli-common",
@@ -3765,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "pulldown-cmark-to-cmark"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pulldown-cmark",
 ]
@@ -5373,7 +5373,7 @@ dependencies = [
 
 [[package]]
 name = "what-is-this"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytemuck",
  "ember-boundary",
@@ -5395,7 +5395,7 @@ dependencies = [
 
 [[package]]
 name = "what-is-this-boundary"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ember-boundary",
  "serde",
