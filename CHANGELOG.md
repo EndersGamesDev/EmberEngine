@@ -18,6 +18,8 @@ This is the repository's only ledger for finished work that has not yet been ass
 
 ### Integration and release process
 
+Browser builds of the engine now request WebGL2 only, check the selected backend before resource creation and carry typed initialization failures through the shared loader to a terminal page message. A locked feature-graph gate covers the live games and labs. The What Is This diagnostic is temporarily excepted because its WebGPU compute stage remains until its 1.1.0 migration; it still reports unavailable stages as before. Native backends retain their target-specific features. The browser builds and generated glue were checked on the build node; actual browser execution and retained-page behavior remain for later series (`38828c23`).
+
 The retained WebGL2 design distinguishes the archive's total wasm count from engine bundles, diagnostic copies and the loader. The bootstrap preserves charset placement before scripts, its proof checks exact position, and refusals use DOM insertion without reopening the document. Admitted notices resolve to commit-pinned slot records in the planned tracked admission document. The policy wording is simplified and deferred scanning sits under platform/web/deploy. Reading and `git diff --check` passed; no new archive inventory, browser run, build or suite was performed (`5417449d14f4fbcb1472c29f6e0df927429faa06`).
 
 The WebGL2 design now preserves retained module ordering with one exactly checked inline classic bootstrap and limits realm restrictions to glue/wasm evaluation, with evidence for other workers. Admission includes play and a scene or level change; every cared slot has bounded notice text and placement, and game refusals are separate from diagnostic wording. The invariant states a requirement and conditional admission, observations name their date and scope, locked feature checks land with the engine change, and retained care has its own series. Reflection, alias and assembled-glue analysis moves to the backlog; diagnostic wasm size gets before/after evidence, the limits citation is corrected, and latency M5 retains a concrete measuring command. Reading and `git diff --check` passed; browser admission, builds, suites and size measurements were not run (`f27cb6391af6da7b130dd1009592923e1e93e5b5`).
@@ -158,6 +160,8 @@ Validation covered six simulation tests, three client input tests, three resolut
 
 ### Killshot engineering
 
+Killshot's browser bundle now uses the engine's WebGL2-only renderer and typed startup refusal. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build passed; browser play was not exercised (`38828c23`).
+
 Killshot has a landing page at `web/games/arena/`: what the game is, its eight weapons, its three maps and its rules, and a trailer that plays real gameplay recorded from the shipped client alongside generated cinematic shots, a generated score and a spoken narration. The launcher's story link became generic at the same time, reading a `landing` key from `web/games.json` so any game that grows a landing page gets the link by adding one line, while the league's existing block stayed byte-identical because its publisher asserts on those exact bytes. The page's copy was written against `crates/arena-core` rather than the launcher's marketing line, which corrected three claims a reader could otherwise draw from it: there are eight weapons in total and the Breach-12 is the eighth rather than a ninth, slot 9 is permanently empty, and wall kicks chain between opposing walls rather than up one. The page is not published by `deploy/deploy-pages.sh`, which copies only the live version's `index.html` and `settings.js` for this game (`b85ac8d9`).
 
 The server bot and client transport now share the network predicate that treats an interrupted read as transient, Arena's remaining core lint suppressions carry reasons or disappeared where forced lint proved them stale, and frozen protocol fixtures retain their bytes (`9918e39c`).
@@ -170,6 +174,8 @@ The completed Trench City roadmap item is already recorded under the existing v1
 
 ### UltimateLegue engineering
 
+League's browser bundle now uses the engine's WebGL2-only renderer and typed startup refusal. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build passed; browser play was not exercised (`38828c23`).
+
 League's protocol sanitizer now uses the shared network implementation while preserving its game-specific fallback word and wire behavior (`9501ec2b`).
 
 The League server now has a positional oracle for the exact roster, live-phase and state start-message sequence, and stale League client and core lint suppressions were removed (`49b6518f`).
@@ -177,6 +183,8 @@ The League server now has a positional oracle for the exact roster, live-phase a
 League's V4-touched scene and core files now match the formatter of record, every server target passes the pedantic lint gate, and its browser-only dependency is scoped to wasm without changing play (`9324f9af`).
 
 ### Fire Racer engineering
+
+Fire Racer's browser bundle now uses the engine's WebGL2-only renderer and typed startup refusal. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build passed; browser play was not exercised (`38828c23`).
 
 The Fire Racer page now serves its own type. Its stylesheet opened with an `@import` of `fonts.googleapis.com`, which made it the one page on this site that asks another operator for part of itself on every load, against a deploy that otherwise assembles one tree and ships it. Seven `@font-face` rules load woff2 files placed beside the page, keeping the `font-display` and `unicode-range` the imported sheet declared so nothing about the rendering changes but the origin. Seven, not the nine the import fetched: the stylesheet selects Barlow at 400, 500, 600 and 700 and Barlow Condensed at 600, 700 and 800, and never selects the Condensed 500 and 900 that every player was downloading. The faces are Google's latin-subset builds of upstream Barlow, 156,980 bytes, deployed with the 4,377-byte SIL Open Font License 1.1 the fonts are released under, because that licence requires its notice to travel with them — 161,357 bytes added to the published tree. `deploy/deploy-pages.sh` places the directory and `deploy/tests/test-pages.sh` pins it in both its fixture and its expected tree, since a face the assembly leaves behind is a silent fallback to system type rather than an error anyone sees. `.gitattributes` marks the faces binary, so no Windows checkout can rewrite a font into something that will not load, and exempts the licence from the whitespace check, because one line of upstream's text ends in a space and a licence is reproduced rather than reformatted (`76cc7fce`).
 
@@ -200,6 +208,8 @@ The first bounded cross-client waits removed scheduler races from Fire's online 
 
 ### Four Kings engineering
 
+Four Kings' browser bundle now uses the engine's WebGL2-only renderer and typed startup refusal. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build passed; browser play was not exercised (`38828c23`).
+
 Kings now uses the shared protocol sanitizer without changing its fallback or wire bytes, and its online creator waits for the two-seat waiting board before reading it, closing the observed roster/state race (`9501ec2b`).
 
 Kings client and server integration tests now synchronize readiness and disconnect reads against the exact state transition instead of a fixed delay (`49b6518f`).
@@ -208,11 +218,15 @@ The first bounded cross-client waits removed scheduler races from the Kings onli
 
 ### what is this engineering
 
+What Is This explicitly requests WebGPU and WGSL for its existing compute stage while workspace defaults are disabled. Its browser behavior remains for the next migration series, and its patch version advances with the rebuilt bundle. The wasm build passed; browser diagnostics were not exercised (`38828c23`).
+
 The frozen diagnostic source keeps its historical behavior while its lint annotation now states why plumbing may change without changing the hosted contract (`9918e39c`).
 
 The diagnostic crate's client-network dependency is now wasm-only, matching its sole caller and removing it from native builds (`9324f9af`).
 
 ### Engine and workspace debt cleanup
+
+End Game and the Julibrot, Heap and Layer labs now build their engine-backed browser artifacts with WebGL2-only features and typed startup refusal. Their patch versions advance with the changed bundles. Individual wasm builds passed and generated glue omitted the WebGPU imports; browser execution was not exercised (`38828c23`).
 
 The compiler-owned boundary foundation now describes every Rust protocol, loader event and catalog or host-book value that crosses into scripts, including directional omission and nullability, Serde tags and casing, League's intersected command payload and generated JSON Schema validation (`a9a30aca`, `0868bd83`).
 
