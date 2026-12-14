@@ -26,6 +26,7 @@ if [[ " $* " == *" run "* ]] && [[ " $* " == *" -p ember-webgen "* ]]; then
         printf 'export const renderedHosts = true;\n' > "$root/hosts.ts"
         printf 'export const renderedLoader = true;\n' > "$root/loader.ts"
         printf 'export const renderedWasmProgress = true;\n' > "$root/wasm-progress.ts"
+        printf '/* inline retained WebGL2 fixture */\n' > "$root/retained-webgl2.ts"
         printf 'export const renderedHub = true;\n' > "$root/hub.ts"
         cp web/games/fire/v2/race.ts.j2 "$root/games/fire/v2/race.ts"
         cp web/games/fire/v2/garage.ts.j2 "$root/games/fire/v2/garage.ts"

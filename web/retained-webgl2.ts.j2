@@ -1,0 +1,47 @@
+// Inline classic script. It runs in the head before any retained game entry.
+(() => {
+  const settingFailure = 'This browser could not apply the WebGL2 compatibility setting.';
+  const floorFailure = 'WebGL2 is unavailable in this browser or session.';
+
+  function refuse(message: string): void {
+    window.stop();
+    const root = document.documentElement ?? document.appendChild(document.createElement('html'));
+    const body = document.body ?? document.createElement('body');
+    if (!document.body) root.appendChild(body);
+    const note = document.createElement('p');
+    note.setAttribute('role', 'alert');
+    note.textContent = message;
+    body.appendChild(note);
+  }
+
+  try {
+    const original = window.navigator;
+    for (let owner: object | null = original; owner; owner = Object.getPrototypeOf(owner)) {
+      const property = Object.getOwnPropertyDescriptor(owner, 'gpu');
+      if (!property) continue;
+      if (!property.configurable || !Reflect.deleteProperty(owner, 'gpu')) {
+        throw new Error('gpu property cannot be removed');
+      }
+    }
+    if ('gpu' in original || (original as Navigator & { gpu?: unknown }).gpu !== undefined) {
+      throw new Error('gpu remains exposed');
+    }
+  } catch (_) {
+    refuse(settingFailure);
+    return;
+  }
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const gl = canvas.getContext('webgl2');
+    if (!gl || gl.isContextLost()) {
+      refuse(floorFailure);
+      return;
+    }
+    try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_) { /* probe already passed */ }
+  } catch (_) {
+    refuse(floorFailure);
+  }
+})();

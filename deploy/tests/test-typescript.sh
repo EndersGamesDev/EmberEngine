@@ -1695,6 +1695,7 @@ EMBER_LEAGUE_BRIDGE_FIXTURE_PATH="$PWD/target/web-generated/league-bridge-fixtur
 [ -f target/web-generated/league-bridge-fixtures.json ] || bad "League Rust bridge fixtures are missing"
 ok "League Rust writers produced the emitted page's JSON fixtures"
 node_suites=(
+    target/web-generated/node-js/retained-webgl2.test.mjs
     target/web-generated/node-js/hosts.test.mjs
     target/web-generated/node-js/loader.test.mjs
     target/web-generated/node-js/wasm-progress.test.mjs
