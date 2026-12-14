@@ -23,6 +23,9 @@ const HOSTS_TEMPLATE: &str = include_str!("../../../web/hosts.ts.j2");
 const HOSTS_CONTRACT_TEMPLATE: &str = include_str!("../../../web/hosts.contract.d.ts.j2");
 const LOADER_TEMPLATE: &str = include_str!("../../../web/loader.ts.j2");
 const WASM_PROGRESS_TEMPLATE: &str = include_str!("../../../web/wasm-progress.ts.j2");
+const RETAINED_WEBGL2_TEMPLATE: &str = include_str!("../../../web/retained-webgl2.ts.j2");
+const RETAINED_WEBGL2_TEST_TEMPLATE: &str =
+    include_str!("../../../web/retained-webgl2.test.mts.j2");
 const HUB_TEMPLATE: &str = include_str!("../../../web/hub.ts.j2");
 const ARENA_LANDING_TEMPLATE: &str = include_str!("../../../web/games/arena/landing.ts.j2");
 const LEAGUE_LANDING_TEMPLATE: &str = include_str!("../../../web/games/league/landing.ts.j2");
@@ -224,7 +227,7 @@ struct BehaviourTemplate {
     imports: &'static [BoundaryImport],
 }
 
-const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 128] = [
+const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 130] = [
     BehaviourTemplate {
         name: "hub",
         source_path: "web/hub.ts.j2",
@@ -320,6 +323,20 @@ const BEHAVIOUR_TEMPLATES: [BehaviourTemplate; 128] = [
         source_path: "web/wasm-progress.ts.j2",
         output_path: "ts/wasm-progress.ts",
         source: WASM_PROGRESS_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "retained-webgl2",
+        source_path: "web/retained-webgl2.ts.j2",
+        output_path: "ts/retained-webgl2.ts",
+        source: RETAINED_WEBGL2_TEMPLATE,
+        imports: &[],
+    },
+    BehaviourTemplate {
+        name: "retained-webgl2-test",
+        source_path: "web/retained-webgl2.test.mts.j2",
+        output_path: "node-ts/retained-webgl2.test.mts",
+        source: RETAINED_WEBGL2_TEST_TEMPLATE,
         imports: &[],
     },
     BehaviourTemplate {

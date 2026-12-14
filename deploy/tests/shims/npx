@@ -23,6 +23,7 @@ case " $* " in
                 printf 'export function emberWasm() { return "npx-emitted-wasm-progress"; }\n' \
                     > target/web-generated/js/wasm-progress.js
             fi
+            cp target/web-generated/ts/retained-webgl2.ts target/web-generated/js/retained-webgl2.js
             printf 'export const generatedHub = "npx-emitted-hub";\n' \
                 > target/web-generated/js/hub.js
             printf 'import { emberLoad } from "../../../loader.js?v=1"; export const generatedKings = emberLoad;\n' \

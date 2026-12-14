@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+
+const generated = dirname(dirname(fileURLToPath(import.meta.url)));
+const script = await readFile(join(generated, 'js/retained-webgl2.js'), 'utf8');
+
+function run(property: 'own' | 'prototype' | 'root-prototype' | 'nonconfigurable' | 'none', floor = true, lossThrows = false) {
+  const realmObject = runInNewContext('Object') as ObjectConstructor;
+  const prototype = realmObject.create(realmObject.prototype) as Record<string, unknown>;
+  const navigator = realmObject.create(prototype) as Record<string, unknown>;
+  if (property === 'own') navigator['gpu'] = { requestAdapter: () => assert.fail('adapter requested') };
+  if (property === 'prototype') prototype['gpu'] = { requestAdapter: () => assert.fail('adapter requested') };
+  if (property === 'root-prototype') (realmObject.prototype as Record<string, unknown>)['gpu'] = { requestAdapter: () => assert.fail('adapter requested') };
+  if (property === 'nonconfigurable') realmObject.defineProperty(navigator, 'gpu', { value: {}, configurable: false });
+  let stopped = false;
+  let contextKind = '';
+  let lost = false;
+  const children: Array<{ textContent: string }> = [];
+  function node() {
+    return {
+      textContent: '',
+      appendChild(child: { textContent: string }) { children.push(child); return child; },
+      setAttribute(_name: string, _value: string) {},
+    };
+  }
+  const window = { navigator, stop() { stopped = true; } };
+  const document = {
+    documentElement: node(),
+    body: null,
+    createElement(tag: string) {
+      if (tag !== 'canvas') return node();
+      return {
+        width: 0,
+        height: 0,
+        getContext(kind: string) {
+          contextKind = kind;
+          if (!floor) return null;
+          return {
+            isContextLost: () => false,
+            getExtension(name: string) {
+              if (name === 'WEBGL_lose_context') return { loseContext() { if (lossThrows) throw new Error('loss extension failed'); lost = true; } };
+              return null;
+            },
+          };
+        },
+      };
+    },
+  };
+  runInNewContext(script, { window, document, Object: realmObject, Reflect });
+  return { window, stopped, contextKind, lost, children };
+}
+
+test('own and prototype gpu exposure are absent before later entry', () => {
+  for (const property of ['own', 'prototype', 'root-prototype', 'none'] as const) {
+    const result = run(property);
+    assert.equal(result.stopped, false);
+    assert.equal('gpu' in result.window.navigator, false);
+    assert.equal((result.window.navigator as { gpu?: unknown }).gpu, undefined);
+    assert.equal(result.contextKind, 'webgl2');
+    assert.equal(result.lost, true);
+  }
+});
+
+test('a non-configurable gpu property stops before later entry', () => {
+  const result = run('nonconfigurable');
+  assert.equal(result.stopped, true);
+  assert.equal(result.contextKind, '');
+  assert.equal(result.children.at(-1)?.textContent, 'This browser could not apply the WebGL2 compatibility setting.');
+});
+
+test('a missing WebGL2 floor stops before a Pong-shaped static import', () => {
+  const result = run('none', false);
+  assert.equal(result.stopped, true);
+  assert.equal(result.contextKind, 'webgl2');
+  assert.equal(result.children.at(-1)?.textContent, 'WebGL2 is unavailable in this browser or session.');
+});
+
+test('a failed context-release extension does not refuse a working WebGL2 context', () => {
+  const result = run('none', true, true);
+  assert.equal(result.stopped, false);
+  assert.equal(result.contextKind, 'webgl2');
+});
