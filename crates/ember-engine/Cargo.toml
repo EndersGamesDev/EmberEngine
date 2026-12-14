@@ -5,7 +5,6 @@ version.workspace = true
 
 [dependencies]
 winit.workspace = true
-wgpu.workspace = true
 glam.workspace = true
 tracing.workspace = true
 bytemuck.workspace = true
@@ -20,6 +19,7 @@ web-time = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { workspace = true, features = ["wgsl", "dx12", "metal"] }
 pollster.workspace = true
 tracing-subscriber.workspace = true
 tracing-log.workspace = true
@@ -34,7 +34,7 @@ egui-winit = "0.31"
 gilrs = "0.11"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { workspace = true, features = ["webgl"] }
+wgpu = { workspace = true, features = ["webgl", "wgsl"] }
 log.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -47,6 +47,7 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Document", "Window", "Element", "HtmlCanvasElement",
     "Navigator", "Gamepad", "GamepadButton", "GamepadMappingType",
+    "WebGl2RenderingContext",
 ] }
 
 [lints]

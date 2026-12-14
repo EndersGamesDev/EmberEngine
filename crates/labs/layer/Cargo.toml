@@ -1,7 +1,7 @@
 [package]
 name = "ember-lab-layer"
 edition.workspace = true
-version = "0.1.0"
+version = "0.1.1"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -12,7 +12,9 @@ ember-lab-layer-boundary = { path = "boundary" }
 naga = { version = "24", features = ["wgsl-in"] }
 serde.workspace = true
 thiserror.workspace = true
-wgpu = { workspace = true, features = ["wgsl"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { workspace = true, features = ["wgsl", "dx12", "metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 serde_json.workspace = true

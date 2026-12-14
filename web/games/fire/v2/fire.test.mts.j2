@@ -164,6 +164,7 @@ await writeFile(join(pkg, 'fire.js'), [
   'export function restart_local() {}',
   'export function start_local_vehicle() {}',
   'export function start_online() {}',
+  "export function ember_renderer_ready() { return globalThis.__fireRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__fireRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); }",
   "export function online_status() { return ''; }",
   "export function hud_json() { return '{}'; }",
 ].join('\n'), 'utf8');
@@ -185,6 +186,7 @@ Reflect.set(globalThis, 'localStorage', storageDouble());
 Reflect.set(globalThis, 'sessionStorage', storageDouble());
 Reflect.set(globalThis, 'addEventListener', () => undefined);
 Reflect.set(globalThis, 'requestAnimationFrame', () => 0);
+Reflect.set(globalThis, '__fireRejectReady', false);
 Reflect.set(globalThis, 'fetch', async () => new Response('missing', { status: 404 }));
 
 const garageUrl = new URL('../js/games/fire/v2/garage.js', import.meta.url);
@@ -232,6 +234,27 @@ test('the emitted race entry reaches the ready garage state with DOM doubles', (
   assert.equal(byId('btn-practice').textContent, 'Start race ↗');
   assert.equal(byId('engine-note').textContent, 'Ready to race. Seven AI opponents. No account needed.');
   assert.equal(documentDouble.title, 'Fire Racer · Version 2 · Ember');
+});
+
+test('the emitted Fire page shows a terminal renderer refusal', async () => {
+  Reflect.set(globalThis, '__fireRejectReady', true);
+  byId('btn-practice').onclick?.({});
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(byId('engine-note').textContent,
+    'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+  assert.equal(byId('btn-rematch').classList.contains('hidden'), true);
+  assert.equal(byId('result-title').textContent, 'RACE COULD NOT START');
+  Reflect.set(globalThis, '__fireRejectReady', false);
+});
+
+test('the emitted Fire page hides a thrown Error behind generic text', async () => {
+  Reflect.set(globalThis, '__fireRejectReady', 'error');
+  await import(`${raceUrl.href}?error=1`);
+  byId('btn-practice').onclick?.({});
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(byId('engine-note').textContent, 'This game could not start or continue.');
+  assert.equal(byId('result-title').textContent, 'RACE COULD NOT START');
+  Reflect.set(globalThis, '__fireRejectReady', false);
 });
 
 await rm(scratch, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 [package]
 name = "ember-julibrot-app"
 edition.workspace = true
-version = "1.3.0"
+version = "1.3.1"
 
 [lib]
 name = "ember_lab_julibrot"
@@ -21,9 +21,12 @@ serde.workspace = true
 # parse path can land one unit in the last place away, and a reloaded row would be a different row.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
-wgpu = { workspace = true, features = ["webgl", "wgsl"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { workspace = true, features = ["wgsl", "dx12", "metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl", "wgsl"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

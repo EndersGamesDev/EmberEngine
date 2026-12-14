@@ -112,6 +112,7 @@ function installBrowser(): { document: FakeDocument; frame(now: number): void; r
   assign('addEventListener', () => undefined);
   assign('requestAnimationFrame', (callback: (now: number) => void) => { nextFrame = callback; return 1; });
   assign('setInterval', () => 1);
+  assign('__leagueRejectReady', false);
   return {
     document,
     frame(now: number): void {
@@ -129,7 +130,7 @@ function installBrowser(): { document: FakeDocument; frame(now: number): void; r
   };
 }
 
-test('the emitted League page boots and sends its local wasm commands', async () => {
+async function bootLeague(refusal: boolean | 'error' = false): Promise<void> {
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
   const fixture: unknown = JSON.parse(await readFile(join(generated, 'league-bridge-fixtures.json'), 'utf8'));
   assert.ok(fixture !== null && typeof fixture === 'object' && !Array.isArray(fixture));
@@ -155,7 +156,8 @@ test('the emitted League page boots and sends its local wasm commands', async ()
     '      binding_options_json() { return JSON.stringify(globalThis.leagueFixture.bindingOptions); },',
     '      bindings_json() { return JSON.stringify(globalThis.leagueFixture.bindings); },',
     '      set_bindings_json() {}, set_input_enabled() {}, cmd_json(json) { globalThis.leagueCommands.push(json); },',
-    '      start_online() {}, start_local(mode) { globalThis.leagueLocalMode = mode; } },',
+    '      start_online() {}, start_local(mode) { globalThis.leagueLocalMode = mode; },',
+    "      ember_renderer_ready() { return globalThis.__leagueRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__leagueRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); } },",
     '  };',
     '}',
     '',
@@ -177,8 +179,17 @@ test('the emitted League page boots and sends its local wasm commands', async ()
     assert.equal(browser.document.getElementById('release-version').textContent, 'Version 2');
     assert.equal(browser.document.getElementById('host-chip').textContent, 'fixture');
     assert.equal(browser.document.getElementById('lobbies').children.length, 1);
+    Reflect.set(globalThis, '__leagueRejectReady', refusal);
     browser.document.getElementById('btn-practice').onclick?.();
     assert.equal(Reflect.get(globalThis, 'leagueLocalMode'), 1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (refusal) {
+      assert.equal(browser.document.getElementById('status-text').textContent,
+        refusal === 'error' ? 'This game could not start or continue.'
+          : 'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
+      assert.equal(browser.document.getElementById('draft').classList.contains('hidden'), true);
+      return;
+    }
     browser.frame(100);
     assert.equal(browser.document.getElementById('draft').classList.contains('hidden'), false);
     assert.match(browser.document.getElementById('cards').innerHTML, /class="card"/);
@@ -206,4 +217,8 @@ test('the emitted League page boots and sends its local wasm commands', async ()
     else Reflect.deleteProperty(globalThis, 'leagueState');
     await rm(scratch, { recursive: true, force: true });
   }
-});
+}
+
+test('the emitted League page boots and sends its local wasm commands', () => bootLeague());
+test('the emitted League page shows a terminal renderer refusal', () => bootLeague(true));
+test('the emitted League page hides a thrown Error behind generic text', () => bootLeague('error'));

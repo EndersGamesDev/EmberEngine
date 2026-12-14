@@ -8,7 +8,8 @@
     type LoaderModule = typeof import('../../../loader.js');
     type FireWasm = Pick<typeof import('../../../wasm/fire/fire.js'),
       'hud_json' | 'online_status' | 'package_version' | 'proto_version'
-      | 'restart_local' | 'start_local_vehicle' | 'start_online'>;
+      | 'restart_local' | 'start_local_vehicle' | 'start_online'>
+      & { ember_renderer_ready(): Promise<unknown> };
     export type FireProtocolBoundary = C2SOutput | S2CInput;
 
     interface FireLoaderEvent extends Event {
@@ -47,7 +48,7 @@
       }
       for (const name of [
         'hud_json', 'online_status', 'package_version', 'proto_version',
-        'restart_local', 'start_local_vehicle', 'start_online',
+        'restart_local', 'start_local_vehicle', 'start_online', 'ember_renderer_ready',
       ] as const) {
         if (typeof Reflect.get(value, name) !== 'function') {
           throw new Error(`the Fire wasm module has no ${name} function`);
@@ -103,15 +104,23 @@
     let practice = true;
     let resultsShown = false;
     let awaitingRestart = false;
+    const messageOf = (value: unknown): string => {
+      if (value && typeof value === 'object') {
+        const message: unknown = Reflect.get(value, 'message');
+        if (typeof message === 'string') return message;
+      }
+      return String(value || 'see browser console');
+    };
     const fail = (msg: unknown): void => {
+      const message = messageOf(msg);
       const el = document.getElementById('loading');
-      if (el) el.textContent = 'failed to start: ' + String(msg || 'see browser console');
-      $('engine-note').textContent = 'Could not load the race. Reload to try again. ' + String(msg || '');
+      if (el) el.textContent = 'failed to start: ' + message;
+      $('engine-note').textContent = 'Could not load the race. Reload to try again. ' + message;
       $('engine-note').className = 'note bad';
       if(!$('stage').classList.contains('hidden')) {
         $('results').classList.remove('hidden');
         $('result-title').textContent = 'RACE INTERRUPTED';
-        $('session-note').textContent = String(msg || 'Reload the garage to try again.');
+        $('session-note').textContent = message;
         $('btn-rematch').classList.add('hidden');
       }
     };
@@ -135,6 +144,7 @@
     });
     button('btn-garage').onclick = () => location.assign('./');
     button('btn-rematch').onclick = () => {
+      if (rendererRefused) return;
       if(!practice) { location.assign('./'); return; }
       wasm.restart_local(selectedVehicle());
       awaitingRestart = true;
@@ -203,6 +213,7 @@
     // Declared here rather than beside the launchers: `discover()` reads it to
     // drop a probe that finished after a launch had already committed.
     let launched = false;
+    let rendererRefused = false;
 
     // One address, probed once, dressed as a ranked candidate so everything
     // downstream deals with exactly one shape.
@@ -305,6 +316,24 @@
     }
     const pollOn = (): void => { if (lobbyPoll === null) lobbyPoll = setInterval(tick, 10000); };
     const pollOff = (): void => { if (lobbyPoll !== null) { clearInterval(lobbyPoll); lobbyPoll = null; } };
+    const rendererRefusal = (error: unknown): void => {
+      rendererRefused = true;
+      pollOff();
+      const refusal = error && typeof error === 'object' && !(error instanceof Error) ? error : null;
+      const code: unknown = refusal ? Reflect.get(refusal, 'code') : null;
+      const typed = typeof code === 'string' && [
+        'webgl2-context', 'float-targets', 'graphics-floor', 'graphics-adapter',
+        'graphics-device', 'graphics-surface', 'graphics-shader', 'graphics-resource',
+      ].includes(code);
+      const message = typed && refusal && typeof Reflect.get(refusal, 'message') === 'string'
+        ? messageOf(refusal) : 'This game could not start or continue.';
+      const capability = typed && code === 'graphics-floor' && refusal
+        ? Reflect.get(refusal, 'capability') : null;
+      const text = message + (typeof capability === 'string' ? ` Capability: ${capability}.` : '');
+      fail(text);
+      $('engine-note').textContent = text;
+      $('result-title').textContent = 'RACE COULD NOT START';
+    };
 
     // ---- launching ---------------------------------------------------------
     const showStage = (): void => {
@@ -314,8 +343,8 @@
       document.body.classList.add('racing');
     };
 
-    const launchLocal = (): void => {
-      if (launched) return;
+    const launchLocal = async (): Promise<void> => {
+      if (launched || rendererRefused) return;
       launched = true;
       practice = true;
       sound.start().catch(()=>{});
@@ -323,6 +352,8 @@
       showStage();
       try { wasm.start_local_vehicle(selectedVehicle()); }
       catch(e) { fail(e); return; }
+      try { await wasm.ember_renderer_ready(); }
+      catch (error) { rendererRefusal(error); return; }
       pollHud();
     };
 
@@ -332,7 +363,7 @@
       create: boolean,
       target: HostView | null,
     ): Promise<void> => {
-      if (launched) return;
+      if (launched || rendererRefused) return;
       sound.start().catch(()=>{});
       const wanted = target || chosen;
       const note = $('online-note');
@@ -393,7 +424,6 @@
           handle: (input('handle').value || 'driver').trim(),
           lobby, password: password || '', create, vehicle: selectedVehicle(),
         }));
-        pollHud();
       } catch (e) {
         launched = false;
         $('stage').classList.add('hidden');
@@ -403,7 +433,11 @@
         note.className = 'note bad';
         note.textContent = String(e);
         pollOn();
+        return;
       }
+      try { await wasm.ember_renderer_ready(); }
+      catch (error) { rendererRefusal(error); return; }
+      pollHud();
     };
 
     button('btn-practice').onclick = launchLocal;

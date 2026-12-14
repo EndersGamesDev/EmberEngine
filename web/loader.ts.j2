@@ -216,12 +216,14 @@ export function bytesFrom(catalog: unknown, game: string, version: string): numb
 class LoadFailure extends Error {
   phase: Phase;
   code: string;
+  facts: Readonly<Record<string, string | number>>;
 
-  constructor(phase: Phase, code: string, message: string) {
+  constructor(phase: Phase, code: string, message: string, facts: Record<string, string | number> = {}) {
     super(message);
     this.name = 'LoadFailure';
     this.phase = phase;
     this.code = code;
+    this.facts = facts;
   }
 }
 
@@ -233,9 +235,26 @@ function messageOf(error: unknown): string {
   return String(error);
 }
 
-const failureOf = (phase: Phase, error: unknown): LoadFailure => (error instanceof LoadFailure
-  ? error
-  : new LoadFailure(phase, 'error', messageOf(error)));
+const failureOf = (phase: Phase, error: unknown): LoadFailure => {
+  if (error instanceof LoadFailure) return error;
+  return new LoadFailure(phase, 'error', messageOf(error));
+};
+
+const readinessFailureOf = (error: unknown): LoadFailure => {
+  if (error instanceof LoadFailure) return error;
+  if (error && typeof error === 'object') {
+    const code: unknown = Reflect.get(error, 'code');
+    if (typeof code === 'string' && /^[a-z0-9-]+$/.test(code)) {
+      const facts: Record<string, string | number> = {};
+      for (const key of ['operation', 'capability', 'adapter', 'backend', 'requested', 'delivered', 'detail']) {
+        const value: unknown = Reflect.get(error, key);
+        if (typeof value === 'string' || typeof value === 'number') facts[key] = value;
+      }
+      return new LoadFailure('start', code, messageOf(error), facts);
+    }
+  }
+  return failureOf('start', error);
+};
 
 const PHASES: readonly Phase[] = ['boot', 'host', 'download', 'compile', 'init', 'start', 'ready'];
 const STATUSES: readonly Status[] = ['begin', 'progress', 'done', 'fail'];
@@ -712,6 +731,18 @@ export async function emberLoad(options: unknown): Promise<{
       const failure = failureOf('start', e);
       drive('fail', ['start', failure.code, failure.message]);
       throw failure;
+    }
+    // New engine builds report the asynchronous renderer result here. Old
+    // bundles have no readiness export and keep their original start call.
+    const readiness: unknown = loaded.glue['ember_renderer_ready'];
+    if (typeof readiness === 'function') {
+      try {
+        await readiness();
+      } catch (e) {
+        const failure = readinessFailureOf(e);
+        drive('fail', ['start', failure.code, failure.message]);
+        throw failure;
+      }
     }
     drive('done', ['start']);
   }
