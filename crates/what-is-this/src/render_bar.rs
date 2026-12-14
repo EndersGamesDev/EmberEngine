@@ -87,12 +87,15 @@ pub(crate) fn frame(progress: f64) -> Result<u32, &'static str> {
             .as_mut()
             .ok_or("The graphics test could not be prepared on this device.")?;
         let amount = progress.clamp(0.0, 1.0) as f32;
-        let rotation = Quat::from_rotation_x(-0.34) * Quat::from_rotation_y(0.48);
+        let rotation = Quat::from_rotation_x(0.16) * Quat::from_rotation_y(-0.48);
+        let length = 5.10;
+        let filled = length * amount;
+        let remaining = length - filled;
         let mut frame = Frame {
             camera: Camera {
-                eye: Vec3::new(0.0, 0.0, 5.0),
+                eye: Vec3::new(0.0, 0.0, 10.0),
                 target: Vec3::ZERO,
-                fov_y_deg: 13.0,
+                fov_y_deg: 10.0,
             },
             environment: Environment {
                 enabled: true,
@@ -109,29 +112,39 @@ pub(crate) fn frame(progress: f64) -> Result<u32, &'static str> {
             },
             ..Frame::default()
         };
-        frame.instances = vec![
+        let mut instances = Vec::with_capacity(3);
+        if filled > 0.0 {
+            instances.push(
+                Instance::new(
+                    rotation * Vec3::new(-length / 2.0 + filled / 2.0, 0.0, 0.0),
+                    Vec3::new(filled, 0.68, 0.68),
+                    Vec3::new(0.18, 0.88, 0.48),
+                )
+                .with_rot(rotation)
+                .without_shadow(),
+            );
+        }
+        if remaining > 0.0 {
+            instances.push(
+                Instance::new(
+                    rotation * Vec3::new(length / 2.0 - remaining / 2.0, 0.0, 0.0),
+                    Vec3::new(remaining, 0.68, 0.68),
+                    Vec3::new(0.08, 0.20, 0.14),
+                )
+                .with_rot(rotation)
+                .without_shadow(),
+            );
+        }
+        instances.push(
             Instance::new(
-                Vec3::ZERO,
-                Vec3::new(3.16, 0.68, 0.68),
-                Vec3::new(0.08, 0.20, 0.14),
-            )
-            .with_rot(rotation)
-            .without_shadow(),
-            Instance::new(
-                rotation * Vec3::new(-1.50 + 1.50 * amount, 0.0, 0.0),
-                Vec3::new((3.0 * amount).max(0.004), 0.51, 0.51),
-                Vec3::new(0.18, 0.88, 0.48),
-            )
-            .with_rot(rotation)
-            .without_shadow(),
-            Instance::new(
-                rotation * Vec3::new(-1.50 + 3.0 * amount, 0.0, 0.0),
+                rotation * Vec3::new(-length / 2.0 + filled, 0.0, 0.0),
                 Vec3::new(0.07, 0.84, 0.84),
                 Vec3::new(1.0, 0.67, 0.24),
             )
             .with_rot(rotation)
             .without_shadow(),
-        ];
+        );
+        frame.instances = instances;
         if bar.renderer.render_canvas_frame(&frame) {
             bar.frames_presented = bar.frames_presented.saturating_add(1);
         }

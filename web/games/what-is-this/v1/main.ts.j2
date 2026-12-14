@@ -316,16 +316,15 @@ function watchCanvasLoss(canvas: HTMLCanvasElement): void {
     if (canvas !== gpuCanvas) return;
     renderContextLost = true;
     if (activeRun?.running) failRenderWindow(activeRun, RENDER_LOSS);
-    else showRenderPlaceholder(RENDER_LOSS, true);
   });
 }
 
 watchCanvasLoss(gpuCanvas);
 
-function canvasIsLost(run: Run): boolean {
+function canvasIsLost(run: Run, continueTests = true): boolean {
   if (!renderContextLost && !gpuCanvas.getContext('webgl2')?.isContextLost()) return false;
   if (!renderContextLost) renderContextLost = true;
-  if (run.renderUnavailable !== RENDER_LOSS) failRenderWindow(run, RENDER_LOSS);
+  if (run.renderUnavailable !== RENDER_LOSS) failRenderWindow(run, RENDER_LOSS, '', '', continueTests);
   return true;
 }
 
@@ -381,14 +380,14 @@ function resetRenderWindow(message = 'The 3D bar is waiting for a real progress 
   showRenderPlaceholder(message);
 }
 
-function failRenderWindow(run: Run, message: string, capability = '', detail = ''): void {
+function failRenderWindow(run: Run, message: string, capability = '', detail = '', continueTests = true): void {
   run.renderUnavailable = message;
   if (detail) run.renderFailureDetail = detail.slice(0, 240);
   renderGeneration += 1;
   stopRenderLoop();
   renderState = null;
   if (wasm) wasm.reset_render_bar();
-  showRenderPlaceholder(`${message} The other tests will continue.`, true);
+  showRenderPlaceholder(continueTests ? `${message} The other tests will continue.` : message, true);
   if (capability) gpuWindowStatus.textContent = `capability: ${capability}`;
 }
 
@@ -426,7 +425,8 @@ function scheduleRenderFrame(run: Run) {
       gpuWindowStatus.textContent = `${(state.target * 100).toFixed(1)}% measured target · ${state.frames} frames presented`;
       scheduleRenderFrame(run);
     } catch (error) {
-      failRenderWindow(run, RENDER_LOSS, '', reason(error));
+      const lost = renderContextLost || gpuCanvas.getContext('webgl2')?.isContextLost();
+      failRenderWindow(run, lost ? RENDER_LOSS : RENDER_INTERNAL, '', reason(error));
     }
   });
 }
@@ -462,14 +462,15 @@ function finishRenderBar(run: Run) {
   renderState.target = 1;
   renderState.displayed = 1;
   try {
-    if (canvasIsLost(run)) return;
+    if (canvasIsLost(run, false)) return;
     if (!wasm) throw new Error('diagnostic wasm is unavailable');
     const frames = wasm.render_bar_frame(1);
-    if (canvasIsLost(run) || !renderState) return;
+    if (canvasIsLost(run, false) || !renderState) return;
     renderState.frames = frames;
     gpuWindowStatus.textContent = `100.0% measured target · ${renderState.frames} frames presented`;
   } catch (error) {
-    failRenderWindow(run, RENDER_LOSS, '', reason(error));
+    const lost = renderContextLost || gpuCanvas.getContext('webgl2')?.isContextLost();
+    failRenderWindow(run, lost ? RENDER_LOSS : RENDER_INTERNAL, '', reason(error), false);
   }
 }
 
@@ -498,7 +499,10 @@ async function initializeRenderWindow(run: Run) {
   initialization.catch(() => {});
   try {
     const deadline = new Promise<string>((_, reject) => {
-      deadlineTimer = setTimeout(() => reject(new Error(`3D progress initialization exceeded ${RENDER_INIT_DEADLINE_MS} ms`)), RENDER_INIT_DEADLINE_MS);
+      function rendererInitializationDeadline(): void {
+        reject(new Error(`3D progress initialization exceeded ${RENDER_INIT_DEADLINE_MS} ms`));
+      }
+      deadlineTimer = setTimeout(rendererInitializationDeadline, RENDER_INIT_DEADLINE_MS);
     });
     const facts = decode(await Promise.race([initialization, deadline]), isRenderFacts, 'render facts');
     if (generation !== renderGeneration || activeRun !== run || !run.running) {

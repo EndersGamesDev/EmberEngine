@@ -598,6 +598,26 @@ test('context loss makes cadence unavailable and the next run receives a fresh c
   }
 });
 
+test('polling detects context loss before its event and replaces the canvas', async () => {
+  const fixture = await openRenderFixture();
+  try {
+    fixture.start();
+    await waitForCondition(() => fixture.browser.document.stages.get('stage.webgl2-render-window.v1')?.classes.has('active') ?? false, 'render stage');
+    const lostCanvas = fixture.canvases[0]!;
+    lostCanvas.contextLost = true;
+    await waitForCondition(() => fixture.reports.length === 1, 'polled loss report');
+    assert.equal(fixture.reports[0]?.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'unavailable');
+    assert.equal(fixture.reports[0]?.stages.find(stage => stage.stage_id === 'stage.webgl2-render-window.v1')?.unavailable_reason, LOSS_TEXT);
+    fixture.browser.document.elements.get('run-again')!.click();
+    fixture.start();
+    await waitForCondition(() => fixture.reports.length === 2, 'poll recovery report');
+    assert.notEqual(fixture.canvases[1], lostCanvas);
+    assert.equal(fixture.reports[1]?.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'complete');
+  } finally {
+    await fixture.dispose();
+  }
+});
+
 test('a surface that never acquires reports insufficient frames', async () => {
   const fixture = await openRenderFixture(undefined, () => 0);
   try {
@@ -613,7 +633,7 @@ test('a surface that never acquires reports insufficient frames', async () => {
 
 test('an initialization that never settles reports its deadline and finishes other stages', async () => {
   const fixture = await openRenderFixture(() => new Promise<string>(() => {}));
-  fixture.browser.setGlobal('setTimeout', (callback: () => void, milliseconds: number) => realSetTimeout(callback, milliseconds === 8_000 ? 20 : milliseconds));
+  fixture.browser.setGlobal('setTimeout', (callback: () => void, milliseconds: number) => realSetTimeout(callback, callback.name === 'rendererInitializationDeadline' ? 20 : milliseconds));
   try {
     fixture.start();
     await waitForCondition(() => fixture.reports.length === 1, 'renderer deadline report');
