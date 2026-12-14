@@ -149,75 +149,25 @@ pub fn julibrot_report_byte_budget() -> u32 {
     u32::try_from(crate::JULIBROT_REPORT_BYTE_BUDGET).unwrap_or(u32::MAX)
 }
 
-/// Returns the stable compute-only WebGPU kernel inventory as JSON.
-#[wasm_bindgen]
-pub fn gpu_compute_inventory_json() -> String {
-    serde_json::to_string(crate::gpu::kernel_specs()).unwrap_or_else(|_| "[]".to_string())
-}
-
-/// Requests a compute-only WebGPU adapter and device, compiles the fixed pipelines, and returns
-/// adapter facts as JSON.
+/// Initializes the engine's WebGL2 renderer on the diagnostic canvas.
 ///
 /// # Errors
 ///
-/// Returns a JavaScript error when WebGPU is absent, the browser refuses an adapter or device, or
-/// the fixed shader and pipeline warmup fails validation.
-#[wasm_bindgen]
-pub async fn initialize_gpu_compute_json() -> Result<String, JsValue> {
-    crate::gpu::initialize()
-        .await
-        .map_err(|error| JsValue::from_str(&error))
-}
-
-/// Runs one adaptively repeated compute-only WebGPU workload and returns timing and validation
-/// facts as JSON.
-///
-/// # Errors
-///
-/// Returns a JavaScript error for an unknown kernel, invalid repeat count, device loss, mapping
-/// failure, non-finite output, or output that differs from the fixed expected values.
-#[wasm_bindgen]
-pub async fn run_gpu_compute_json(kernel_id: &str, repeat_count: u32) -> Result<String, JsValue> {
-    crate::gpu::run(kernel_id, repeat_count)
-        .await
-        .map_err(|error| JsValue::from_str(&error))
-}
-
-/// Returns whether the initialized WebGPU compute device is still usable, including its device
-/// loss reason when it is not.
-#[wasm_bindgen]
-pub fn gpu_compute_status_json() -> String {
-    crate::gpu::status_json()
-}
-
-/// Cancels restoration of an in-flight WebGPU compute suite after a page watchdog expires.
-#[wasm_bindgen]
-pub fn cancel_gpu_compute() {
-    crate::gpu::cancel();
-}
-
-/// Initializes the surface-backed WebGPU progress bar and returns adapter and surface facts as
-/// JSON. The progress renderer owns a device separate from the compute suite.
-///
-/// # Errors
-///
-/// Returns a JavaScript error when WebGPU is absent, no canvas-compatible adapter is available, or
-/// surface or pipeline initialization fails.
+/// Returns a typed graphics refusal when the WebGL2 floor or renderer is unavailable.
 #[wasm_bindgen]
 pub async fn initialize_render_bar_json(
     canvas: web_sys::HtmlCanvasElement,
 ) -> Result<String, JsValue> {
     crate::render_bar::initialize(canvas)
         .await
-        .map_err(|error| JsValue::from_str(&error))
+        .map_err(|error| JsValue::from_str(&serde_json::to_string(&error).unwrap_or_default()))
 }
 
 /// Presents one progress frame and returns the renderer's cumulative presented-frame count.
 ///
 /// # Errors
 ///
-/// Returns a JavaScript error when the renderer is unavailable, its device was lost, or surface
-/// acquisition or presentation fails.
+/// Returns a JavaScript error when the renderer is unavailable.
 #[wasm_bindgen]
 pub fn render_bar_frame(progress: f64) -> Result<u32, JsValue> {
     crate::render_bar::frame(progress).map_err(|error| JsValue::from_str(&error))
@@ -310,7 +260,6 @@ pub fn faer_wasm_verdict_json() -> String {
 pub fn reset_run_state() {
     KERNELS.with_borrow_mut(|kernels| *kernels = KernelSuite::new());
     SUBMISSION.with_borrow_mut(|slot| *slot = None);
-    crate::gpu::reset();
     crate::render_bar::reset();
 }
 

@@ -200,11 +200,15 @@ None of these can be settled by reading, and none was run for this document. Eac
 
 **M2 — payload composition.** Compare `twiggy top` and `twiggy dominators` for the same game's browser artifact before and after the GL-only feature change: how much is backend support, how much is `serde_json`, how much is the game. Record the resolved features and artifact sizes rather than assuming both backends survive into the final module.
 
-For the [What Is This renderer migration](webgl2-design.md), add this before/after row to the M1/M2 evidence; the artifact naming is recorded at base `9c5414bd` in `deploy/deploy-pages.sh:214-216`. Measure the final shipped wasm after identical release, wasm-bindgen and optimization steps on both source revisions, with tool versions, feature graphs and artifact digests recorded; use byte counts, not rounded file sizes. Also record compressed transfer bytes under the same content encoding and `twiggy` composition, so removing compute and adding the engine cannot hide behind an assumed download saving. Both values remain unmeasured until the implementation builds exist.
+For the [What Is This renderer migration](webgl2-design.md), the node built `what-is-this` from base `cb95be3882db4a07b3c5c82776387c3338946839` and this migration tree with the same locked release target and `wasm-bindgen --target web`. That is the deployment's wasm path (`deploy/deploy-pages.sh`); it does not call `wasm-opt`. The node used rustc 1.100.0-nightly (0dfb098f3, 2026-08-31) and wasm-bindgen 0.2.127. Gzip uses `gzip -n` on each generated wasm. The base feature tree has `webgpu` and `wgsl`; the migration tree has `webgl`, `wgc` and `wgsl`. The node has neither `twiggy` nor `wasm-opt`, so composition and alternate optimization-profile measurements remain open.
 
-|Artifact|Before: base `9c5414bd`|After: renderer migration commit|Delta|
-|---|---|---|---|
-|What Is This `what_is_this_bg.wasm`, shipped bytes / compressed transfer bytes|Unmeasured|Unmeasured; record full source id|Unmeasured bytes and percent|
+|Artifact|Before: base `cb95be3882db4a07b3c5c82776387c3338946839`|After: renderer migration tree|Delta|
+|---|---:|---:|---:|
+|Release `what_is_this.wasm` bytes|2,215,684|6,366,138|+4,150,454|
+|Generated `what_is_this_bg.wasm` bytes|1,122,274|5,311,998|+4,189,724 (+373.32%)|
+|Generated wasm, gzip bytes|303,944|1,346,879|+1,042,935 (+343.13%)|
+
+Generated wasm SHA-256: base `e3cd4757efc6947b3393c25d48728a72b65b66cd1911bc4f34c8a42fbea3a8fc`; migration `d64c49c2b5ed27e2b24aa3e05fc43e72a530d254fe41130b3dee85b33717ebc8`. The size increase is the cost of linking the engine renderer into the diagnostic, not a measured runtime slowdown.
 
 **M3 — the WebGL2 downlevel limits table.** Inspect the locked wgpu 24 limits table, including `max_storage_buffers_per_shader_stage` and `max_compute_workgroup_size_x`, and validate the browser shaders and requested resources against it. This checks the floor in §10; it does not authorize a WebGPU path.
 

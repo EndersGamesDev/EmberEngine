@@ -628,12 +628,27 @@ struct MeshEntry {
     bind: wgpu::BindGroup,
 }
 
+/// Browser canvas and adapter facts from a successfully initialized renderer.
+#[cfg(target_arch = "wasm32")]
+pub struct CanvasFacts {
+    /// Adapter identity as reported by wgpu.
+    pub adapter_identity: String,
+    /// Configured presentation format.
+    pub surface_format: String,
+    /// Drawing-buffer width in pixels.
+    pub width: u32,
+    /// Drawing-buffer height in pixels.
+    pub height: u32,
+}
+
 /// Owns the GPU. The only place in the engine that touches wgpu.
 pub struct Renderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    #[cfg(target_arch = "wasm32")]
+    adapter_identity: String,
     // Scene pass.
     scene: SceneTargets,
     scene_scale: f32,
@@ -766,17 +781,7 @@ impl RendererInitError {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn browser_context_floor(window: &Window) -> Result<(), RendererInitError> {
-    use winit::platform::web::WindowExtWebSys;
-
-    let canvas = window.canvas().ok_or_else(|| {
-        RendererInitError::new(
-            InitFailureKind::Context,
-            "window.canvas",
-            "WebGL2 canvas",
-            "window has no canvas",
-        )
-    })?;
+fn browser_context_floor(canvas: &web_sys::HtmlCanvasElement) -> Result<(), RendererInitError> {
     let context = canvas
         .get_context("webgl2")
         .map_err(|error| {
@@ -806,6 +811,14 @@ fn browser_context_floor(window: &Window) -> Result<(), RendererInitError> {
                 "context has unexpected type",
             )
         })?;
+    if gl.is_context_lost() {
+        return Err(RendererInitError::new(
+            InitFailureKind::Context,
+            "isContextLost",
+            "WebGL2",
+            "canvas context is lost",
+        ));
+    }
     if gl
         .get_extension("EXT_color_buffer_float")
         .map_err(|error| {
@@ -843,7 +856,59 @@ impl Renderer {
         extra_meshes: Vec<MeshData>,
     ) -> Result<Self, RendererInitError> {
         let size = window.inner_size();
+        #[cfg(target_arch = "wasm32")]
+        let canvas = {
+            use winit::platform::web::WindowExtWebSys;
+            window.canvas().ok_or_else(|| {
+                RendererInitError::new(
+                    InitFailureKind::Context,
+                    "window.canvas",
+                    "WebGL2 canvas",
+                    "window has no canvas",
+                )
+            })?
+        };
+        Self::new_with_target(
+            Arc::clone(&window).into(),
+            size.width,
+            size.height,
+            #[cfg(target_arch = "wasm32")]
+            &canvas,
+            extra_meshes,
+        )
+        .await
+    }
 
+    /// Create a caller-driven renderer on a browser canvas, without a game event loop.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same typed graphics refusal as the window entry.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn from_canvas(
+        canvas: web_sys::HtmlCanvasElement,
+        extra_meshes: Vec<MeshData>,
+    ) -> Result<Self, RendererInitError> {
+        let width = canvas.width().max(1);
+        let height = canvas.height().max(1);
+        Self::new_with_target(
+            wgpu::SurfaceTarget::Canvas(canvas.clone()),
+            width,
+            height,
+            &canvas,
+            extra_meshes,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn new_with_target(
+        target: wgpu::SurfaceTarget<'static>,
+        width: u32,
+        height: u32,
+        #[cfg(target_arch = "wasm32")] canvas: &web_sys::HtmlCanvasElement,
+        extra_meshes: Vec<MeshData>,
+    ) -> Result<Self, RendererInitError> {
         #[cfg(target_arch = "wasm32")]
         let descriptor = wgpu::InstanceDescriptor {
             backends: wgpu::Backends::GL,
@@ -852,24 +917,22 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let descriptor = wgpu::InstanceDescriptor::default();
         let instance = wgpu::Instance::new(&descriptor);
-        let surface = instance
-            .create_surface(Arc::clone(&window))
-            .map_err(|error| {
-                RendererInitError::new(
-                    if cfg!(target_arch = "wasm32") {
-                        InitFailureKind::Context
-                    } else {
-                        InitFailureKind::Surface
-                    },
-                    "create_surface",
-                    "WebGL2 canvas surface",
-                    error.to_string(),
-                )
-            })?;
+        let surface = instance.create_surface(target).map_err(|error| {
+            RendererInitError::new(
+                if cfg!(target_arch = "wasm32") {
+                    InitFailureKind::Context
+                } else {
+                    InitFailureKind::Surface
+                },
+                "create_surface",
+                "WebGL2 canvas surface",
+                error.to_string(),
+            )
+        })?;
         // The GL surface owns the canvas context options (including antialias:
         // false). Query the context it created, never claim the canvas first.
         #[cfg(target_arch = "wasm32")]
-        browser_context_floor(&window)?;
+        browser_context_floor(canvas)?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -974,7 +1037,7 @@ impl Renderer {
 
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&adapter, width.max(1), height.max(1))
             .ok_or_else(|| {
                 RendererInitError::new(
                     InitFailureKind::Surface,
@@ -1323,6 +1386,12 @@ impl Renderer {
             device,
             queue,
             config,
+            #[cfg(target_arch = "wasm32")]
+            adapter_identity: if info.name.is_empty() {
+                format!("vendor {:#06x}, {:?}", info.vendor, info.device_type)
+            } else {
+                format!("{} ({:?})", info.name, info.device_type)
+            },
             scene,
             scene_scale,
             presented_size: [0, 0],
@@ -1417,11 +1486,29 @@ impl Renderer {
     }
 
     pub fn render(&mut self, frame: &Frame) {
-        self.render_impl(
+        let _ = self.render_impl(
             frame,
             #[cfg(not(target_arch = "wasm32"))]
             None,
         );
+    }
+
+    /// Submit one caller-driven browser frame and report whether its surface was presented.
+    #[cfg(target_arch = "wasm32")]
+    pub fn render_canvas_frame(&mut self, frame: &Frame) -> bool {
+        self.render_impl(frame)
+    }
+
+    /// Safe initialization facts for a caller that owns the canvas.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn canvas_facts(&self) -> CanvasFacts {
+        CanvasFacts {
+            adapter_identity: self.adapter_identity.clone(),
+            surface_format: format!("{:?}", self.config.format),
+            width: self.config.width,
+            height: self.config.height,
+        }
     }
 
     /// Save only the rendered scene, without reading the desktop or taking focus.
@@ -1494,7 +1581,7 @@ impl Renderer {
         frame: &Frame,
         overlay: Option<crate::overlay::OverlayDraw>,
     ) {
-        self.render_impl(frame, overlay);
+        let _ = self.render_impl(frame, overlay);
     }
 
     // The render pass remains linear so GPU resource lifetimes and submission order stay visible.
@@ -1503,7 +1590,7 @@ impl Renderer {
         &mut self,
         frame: &Frame,
         #[cfg(not(target_arch = "wasm32"))] overlay: Option<crate::overlay::OverlayDraw>,
-    ) {
+    ) -> bool {
         // ATW rig throttle: skip the scene pass while capped — the presenter
         // below keeps re-presenting the last SceneFrame (that staleness is
         // exactly what the rig exists to demonstrate).
@@ -1539,11 +1626,11 @@ impl Renderer {
                     "surface lost or outdated; reconfiguring"
                 );
                 self.surface.configure(&self.device, &self.config);
-                return;
+                return false;
             }
             Err(e) => {
                 tracing::warn!(error = ?e, "dropped frame");
-                return;
+                return false;
             }
         };
         if surface_tex.texture.width() != self.presented_size[0]
@@ -1819,6 +1906,7 @@ impl Renderer {
         self.queue
             .submit(scene_cmd.into_iter().chain([present_enc.finish()]));
         surface_tex.present();
+        true
     }
 }
 
