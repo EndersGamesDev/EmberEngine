@@ -38,7 +38,7 @@ case "${1:-}" in
                 mkdir -p "$dest"
                 cp -R "${SHIM_PAGES_SEED:?}/." "$dest/"
                 if [ "${SHIM_MUTATE_CARED_SIBLING:-}" = 1 ]; then
-                    printf 'unexpected served edit\n' >> "$dest/games/end-game/v4/index.html"
+                    printf 'unexpected served edit\n' >> "$dest/games/arena/v0/pkg/arena.js"
                 fi
                 ;;
             remove) ;;
@@ -48,8 +48,16 @@ case "${1:-}" in
     show)
         case "${2:-}" in
             FETCH_HEAD:*) cat "${SHIM_PAGES_SEED:?}/${2#FETCH_HEAD:}" ;;
+            *:docs/retained-webgl2-admissions.md)
+                [ -n "${SHIM_ADMISSION_RECORD:-}" ] || exit 1
+                cat "$SHIM_ADMISSION_RECORD"
+                ;;
             *) echo "git shim: unexpected archive materialization" >&2; exit 97 ;;
         esac
+        ;;
+    merge-base)
+        [ "${2:-}" = --is-ancestor ] || exit 97
+        [ "${SHIM_ADMISSION_NOT_ANCESTOR:-0}" != 1 ]
         ;;
     ls-tree)
         [ "${2:-}" = -r ] && [ "${3:-}" = -z ] && [ "${4:-}" = FETCH_HEAD ] && [ "${5:-}" = -- ] || { echo "git shim: unsupported ls-tree: $*" >&2; exit 97; }

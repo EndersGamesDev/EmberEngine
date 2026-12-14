@@ -84,6 +84,26 @@ for module in hosts loader wasm-progress hub; do
     fi
     [ ! -e "web/$module.ts" ] || die "web/$module.ts is a bare compiler input; use web/$module.ts.j2"
 done
+"$PY" - deploy/cared-pages.txt "${EMBER_RETAINED_STAGE_DIR:-}" "${EMBER_PAGES_ARCHIVE:-}" "${EMBER_PAGES_COMPARE:-}" <<'PY'
+import pathlib, re, sys
+
+declaration, stage, archive, compare = sys.argv[1:]
+states = []
+slots = {}
+for line in pathlib.Path(declaration).read_text(encoding="utf-8").splitlines():
+    fields = line.split("|")
+    if len(fields) not in (7, 8):
+        raise SystemExit("FAILED: every cared slot needs one graphics state")
+    slot = fields[0].rsplit("/", 1)[0]
+    if not re.fullmatch(r"D|F|C|A@[0-9a-f]{40}@[0-9a-f]{64}", fields[6]) or (slot in slots and slots[slot] != fields[6]):
+        raise SystemExit(f"FAILED: invalid or conflicting graphics state for {slot}")
+    slots[slot] = fields[6]
+    states.append(fields[6])
+if "C" in states and (not stage or archive or compare):
+    raise SystemExit("FAILED: candidate care requires a staging directory and cannot publish an archive")
+if stage and (archive or compare):
+    raise SystemExit("FAILED: staging output cannot publish or compare a release archive")
+PY
 SOURCE_SHA="${EMBER_SOURCE_SHA:-$(git rev-parse HEAD)}"
 [ -n "$SOURCE_SHA" ] || die "source SHA is empty"
 case "$SOURCE_SHA" in
@@ -344,6 +364,8 @@ for module in "${EMITTED_WEB_MODULES[@]}"; do
     [ -f "target/web-generated/js/$module" ] \
         || die "TypeScript did not emit target/web-generated/js/$module"
 done
+[ -f target/web-generated/js/retained-webgl2.js ] \
+    || die "TypeScript did not emit the inline retained bootstrap"
 for module in "${EMITTED_WORKER_MODULES[@]}"; do
     [ -f "target/web-generated/worker-js/$module" ] \
         || die "TypeScript did not emit target/web-generated/worker-js/$module"
@@ -534,7 +556,7 @@ fi
 
 # Overlay only declared historical units after every seed materialization and
 # retained shared-art copy. Paths are checked before a source can be copied.
-while IFS='|' read -r unit baseline wasm bytes before after; do
+while IFS='|' read -r unit baseline wasm bytes before after graphics declared_companion; do
     [ -n "$unit" ] || continue
     [[ "$unit" =~ ^games/[a-z-]+/v[0-9]+/[^/]+\.(js|html)$ ]] || die "invalid cared unit path: $unit"
     slot="${unit%/*}"
@@ -545,14 +567,128 @@ while IFS='|' read -r unit baseline wasm bytes before after; do
     [ -f "$PAGES_DIR/$unit" ] || die "missing cared archive unit: $unit"
     cp "web/$unit" "$PAGES_DIR/$unit"
     printf '%s\n' "$unit" >> "$PLACED_PATHS"
-    if [[ "$unit" == games/league/v2/ui.js || "$unit" == games/league/v3/ui.js ]]; then
-        companion="$slot/index.html"
-        [ -f "web/$companion" ] || die "missing cared companion: web/$companion"
+    if [[ "$unit" == *.js ]]; then
+        [ "$declared_companion" = "$slot/index.html" ] || die "cared companion declaration differs: $unit"
+        companion="$declared_companion"
         [ -f "$PAGES_DIR/$companion" ] || die "missing cared archive companion: $companion"
-        cp "web/$companion" "$PAGES_DIR/$companion"
+        if [[ "$unit" == games/league/v2/ui.js || "$unit" == games/league/v3/ui.js ]]; then
+            [ -f "web/$companion" ] || die "missing cared companion: web/$companion"
+            cp "web/$companion" "$PAGES_DIR/$companion"
+        fi
         printf '%s\n' "$companion" >> "$PLACED_PATHS"
     fi
 done < deploy/cared-pages.txt
+
+# Graphics care changes only declared HTML and, for End Game, its declared
+# script. Candidate output has the admission edits; only the link commit differs.
+# An ordinary release archive refuses a candidate.
+"$PY" - "$PAGES_DIR" deploy/cared-pages.txt target/web-generated/js/retained-webgl2.js "$SOURCE_SHA" <<'PY'
+import pathlib, re, sys
+from html.parser import HTMLParser
+
+served, declaration, bootstrap_path = map(pathlib.Path, sys.argv[1:4])
+source_sha = sys.argv[4]
+bootstrap = bootstrap_path.read_bytes()
+notices = {
+    "D": "This archived version keeps its original graphics behavior; WebGL2-only play has not been verified.",
+    "F": "This archived version keeps its original graphics behavior; the WebGL2-only play check did not pass.",
+    "A": "The original game bundle has been checked on WebGL2 through play and one scene or level change.",
+}
+
+class AnchorClose(HTMLParser):
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self, markup, target):
+        super().__init__()
+        self.markup = markup
+        self.starts = [0]
+        self.starts.extend(match.end() for match in re.finditer("\n", markup))
+        self.target = target
+        self.stack = []
+        self.matches = []
+
+    def position(self):
+        line, column = self.getpos()
+        return self.starts[line - 1] + column
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        name = fields.get("id")
+        if "title-art" in (fields.get("class") or "").split():
+            name = "title-art"
+        if tag not in self.void:
+            self.stack.append((tag, name))
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                if self.stack[index][1] == self.target:
+                    close = self.markup.find(">", self.position())
+                    if close < 0:
+                        raise SystemExit(f"FAILED: notice anchor {self.target} does not close")
+                    self.matches.append(close + 1)
+                del self.stack[index:]
+                return
+
+def after_element(markup, target):
+    parser = AnchorClose(markup, target)
+    parser.feed(markup)
+    if len(parser.matches) != 1:
+        raise SystemExit(f"FAILED: notice anchor {target} differs")
+    return parser.matches[0]
+
+seen = set()
+for line in declaration.read_text(encoding="utf-8").splitlines():
+    fields = line.split("|")
+    unit, state = fields[0], fields[6]
+    slot = unit.rsplit("/", 1)[0]
+    if slot in seen:
+        continue
+    seen.add(slot)
+    game, version = slot.split("/")[1:]
+    page = served / slot / "index.html"
+    markup = page.read_text(encoding="utf-8")
+    target = "title-art" if game == "end-game" else "download-progress" if game == "league" or (game == "arena" and version != "v0") else "ember-root"
+    at = after_element(markup, target)
+    text = notices["A" if state == "C" or state.startswith("A@") else state]
+    if state == "C" or state.startswith("A@"):
+        anchor = f"{game}-{version}"
+        commit = source_sha if state == "C" else state.split("@")[1]
+        href = f"https://github.com/EndersGamesDev/EmberEngine/blob/{commit}/docs/retained-webgl2-admissions.md#{anchor}"
+        content = f'<a href="{href}" style="color:inherit">{text}</a>'
+    else:
+        content = text
+    style = "display:block;margin:3.75rem 9% 0;isolation:isolate;color:inherit;font:12px/1.35 sans-serif" if game == "end-game" else "display:block;margin:.4rem 0;color:inherit;font:12px/1.35 sans-serif"
+    note = f'<aside id="retained-graphics-notice" role="note" style="{style}">' + content + '</aside>'
+    newline = '\r\n' if '\r\n' in markup else '\n'
+    markup = markup[:at] + newline + note + markup[at:]
+    if state == "C" or state.startswith("A@"):
+        head = re.search(r'<head(?:\s[^>]*)?>', markup, re.I)
+        if head is None:
+            raise SystemExit(f"FAILED: {slot} has no head for the bootstrap")
+        end = re.search(r'</head\s*>', markup[head.end():], re.I)
+        if end is None:
+            raise SystemExit(f"FAILED: {slot} has no closing head")
+        head_end = head.end() + end.start()
+        charset = re.search(r'<meta\b[^>]*\bcharset\s*=\s*["\']?utf-8["\']?[^>]*>', markup[head.end():head_end], re.I)
+        insert = head.end() + charset.end() if charset else head.end()
+        if re.search(r'<script\b', markup[:insert], re.I):
+            raise SystemExit(f"FAILED: {slot} has a script before the bootstrap")
+        markup = markup[:insert] + newline + '<script>\n' + bootstrap.decode() + '</script>' + markup[insert:]
+    if (state == "C" or state.startswith("A@")) and slot == "games/pong/v1":
+        old = 'needs WebGPU or WebGL2'
+        if markup.count(old) != 1:
+            raise SystemExit("FAILED: admitted Pong v1 has no pinned graphics sentence")
+        markup = markup.replace(old, 'Uses the original game bundle on WebGL2.', 1)
+    page.write_bytes(markup.encode("utf-8"))
+    if (state == "C" or state.startswith("A@")) and game == "end-game":
+        script = served / unit
+        old = b'The renderer has not started. Try a browser with WebGPU or WebGL 2 and hardware acceleration enabled.'
+        code = script.read_bytes()
+        if code.count(old) != 1:
+            raise SystemExit(f"FAILED: admitted {slot} has no pinned renderer warning")
+        script.write_bytes(code.replace(old, b'The renderer has not started. Check that WebGL2 and hardware acceleration are available.', 1))
+PY
 
 # The catalog is the hub's promise. Refuse to archive a live link unless this
 # assembly actually produced its page, so games.json and this script cannot
@@ -1048,13 +1184,16 @@ PY
 # Check archived objects, not a mutable worktree snapshot. One slot may have
 # several cared units; compare its complete served tree after all overlays.
 timed_step care-proof "$PY" - "$PAGES_DIR" deploy/cared-pages.txt "$PLACED_PATHS" "$SEED_COMMIT" \
-    "$ARENA_LIVE" "$FIRE_LIVE" "$KINGS_LIVE" "$LEAGUE_LIVE" "$WHAT_LIVE" "$END_GAME_LIVE" <<'PY'
+    "$ARENA_LIVE" "$FIRE_LIVE" "$KINGS_LIVE" "$LEAGUE_LIVE" "$WHAT_LIVE" "$END_GAME_LIVE" \
+    target/web-generated/js/retained-webgl2.js "$SOURCE_SHA" <<'PY'
 import hashlib, pathlib, re, subprocess, sys
 from html.parser import HTMLParser
 
 served, data, placed_file = map(pathlib.Path, sys.argv[1:4])
 archive_ref = sys.argv[4]
-live = set(sys.argv[5:])
+live = set(sys.argv[5:11])
+bootstrap = pathlib.Path(sys.argv[11]).read_bytes()
+source_sha = sys.argv[12]
 import_line = b"import { emberWasm } from '../../../wasm-progress.js?api=1';\n"
 reservation = b'<div id="download-progress" style="height:5em;min-height:5em;max-height:5em;min-width:0;max-width:100%;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box"></div>'
 unit_pattern = re.compile(r"games/[a-z-]+/v[0-9]+/[^/]+\.(?:js|html)")
@@ -1063,25 +1202,46 @@ bundle_pattern = re.compile(r"[a-z0-9_]+\.wasm")
 path_call = re.compile(r"(await init|let ready = init)\(\{ module_or_path: `\./pkg/(arena|pong|fire)_bg\.wasm\?v=\$\{([vV])\}` \}\)(;?)")
 
 class WaitIds(HTMLParser):
-    def __init__(self):
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self, markup=None, anchor=None):
         super().__init__()
         self.ids = []
         self.stack = []
         self.reservation_places = []
+        self.markup = markup
+        self.anchor = anchor
+        self.lines = [0]
+        if markup is not None:
+            self.lines.extend(match.end() for match in re.finditer("\n", markup))
+        self.ends = []
+        self.notes = []
+
+    def position(self):
+        line, column = self.getpos()
+        return self.lines[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
         self.ids.extend(value for name, value in attrs if name == "id")
+        if self.markup is not None and fields.get("id") == "retained-graphics-notice":
+            self.notes.append((self.position(), tag, fields))
         if fields.get("id") == "download-progress":
             in_menu = any(parent.get("id") == "menu" for parent in self.stack)
             in_live = any(parent.get("role") in ("status", "alert", "log") or parent.get("aria-live") not in (None, "off") for parent in self.stack)
             self.reservation_places.append(tag == "div" and in_menu and not in_live and "role" not in fields and "aria-live" not in fields)
-        if tag not in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
-            self.stack.append(fields | {"_tag": tag})
+        if tag not in self.void:
+            found = self.anchor is not None and (fields.get("id") == self.anchor or (self.anchor == "title-art" and "title-art" in (fields.get("class") or "").split()))
+            self.stack.append(fields | {"_tag": tag, "_anchor": found})
 
     def handle_endtag(self, tag):
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index]["_tag"] == tag:
+                if self.markup is not None and self.stack[index]["_anchor"]:
+                    close = self.markup.find(">", self.position())
+                    if close < 0:
+                        raise SystemExit("FAILED: notice anchor does not close")
+                    self.ends.append(close + 1)
                 del self.stack[index:]
                 return
 
@@ -1125,21 +1285,103 @@ def blob_id(path):
             digest.update(chunk)
     return digest.hexdigest()
 
+def checked_graphics(slot, state, actual, source_markup):
+    game, version = slot.split("/")[1:]
+    target = "title-art" if game == "end-game" else "download-progress" if game == "league" or (game == "arena" and version != "v0") else "ember-root"
+    text = {
+        "D": b"This archived version keeps its original graphics behavior; WebGL2-only play has not been verified.",
+        "F": b"This archived version keeps its original graphics behavior; the WebGL2-only play check did not pass.",
+        "A": b"The original game bundle has been checked on WebGL2 through play and one scene or level change.",
+    }["A" if state == "C" or state.startswith("A@") else state]
+    decoded = actual.decode("utf-8")
+    positions = WaitIds(decoded, target)
+    positions.feed(decoded)
+    if len(positions.notes) != 1:
+        raise SystemExit(f"FAILED: {slot} notice differs")
+    start_char, tag, attrs = positions.notes[0]
+    note_newline = b"\r\n" if b"\r\n" in source_markup else b"\n"
+    anchor_ok = len(positions.ends) == 1 and start_char == positions.ends[0] + len(note_newline)
+    if tag != "aside" or attrs.get("role") != "note":
+        raise SystemExit(f"FAILED: {slot} notice semantics differ")
+    start = len(decoded[:start_char].encode())
+    end = actual.find(b"</aside>", start)
+    if end < 0:
+        raise SystemExit(f"FAILED: {slot} notice does not close")
+    end += len(b"</aside>")
+    if state == "C" or state.startswith("A@"):
+        commit = source_sha if state == "C" else state.split("@")[1]
+        href = f"https://github.com/EndersGamesDev/EmberEngine/blob/{commit}/docs/retained-webgl2-admissions.md#{game}-{version}".encode()
+        content = b'<a href="' + href + b'" style="color:inherit">' + text + b'</a>'
+    else:
+        content = text
+    style = b"display:block;margin:3.75rem 9% 0;isolation:isolate;color:inherit;font:12px/1.35 sans-serif" if game == "end-game" else b"display:block;margin:.4rem 0;color:inherit;font:12px/1.35 sans-serif"
+    expected_note = b'<aside id="retained-graphics-notice" role="note" style="' + style + b'">' + content + b'</aside>'
+    if start < len(note_newline) or actual[start - len(note_newline):end] != note_newline + expected_note:
+        raise SystemExit(f"FAILED: {slot} notice bytes differ")
+    plain = actual[:start - len(note_newline)] + actual[end:]
+    if state == "C" or state.startswith("A@"):
+        inline = b"<script>\n" + bootstrap + b"</script>"
+        if plain.count(inline) != 1:
+            raise SystemExit(f"FAILED: {slot} inline bootstrap bytes differ")
+        at = plain.index(inline)
+        head = re.search(rb'<head(?:\s[^>]*)?>', plain, re.I)
+        head_end = re.search(rb'</head\s*>', plain, re.I)
+        if head is None or head_end is None or not head.end() <= at < head_end.start():
+            raise SystemExit(f"FAILED: {slot} bootstrap is outside the head")
+        charset = re.search(rb'<meta\b[^>]*\bcharset\s*=\s*["\']?utf-8["\']?[^>]*>', plain[head.end():head_end.start()], re.I)
+        expected_at = head.end() + charset.end() if charset else head.end()
+        if plain[expected_at:at] != note_newline or re.search(rb'<script\b', plain[:at], re.I) or (charset and expected_at > 1024):
+            raise SystemExit(f"FAILED: {slot} bootstrap position differs")
+        plain = plain[:expected_at] + plain[at + len(inline):]
+        if slot == "games/pong/v1":
+            new = b"Uses the original game bundle on WebGL2."
+            if plain.count(new) != 1:
+                raise SystemExit("FAILED: Pong v1 graphics sentence differs")
+            plain = plain.replace(new, b"needs WebGPU or WebGL2", 1)
+    elif bootstrap in plain:
+        raise SystemExit(f"FAILED: {slot} unadmitted page contains the bootstrap")
+    return plain, anchor_ok
+
+def check_admission(slot, state):
+    if not state.startswith("A@"):
+        return
+    commit, digest = state.split("@")[1:]
+    if hashlib.sha256(bootstrap).hexdigest() != digest:
+        raise SystemExit(f"FAILED: {slot} admitted bootstrap digest differs")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", commit, source_sha], check=False).returncode != 0:
+        raise SystemExit(f"FAILED: {slot} admission commit is not an ancestor of the source")
+    names = {"arena": "Arena", "end-game": "End Game", "fire": "Fire", "league": "League", "pong": "Pong"}
+    game, version = slot.split("/")[1:]
+    heading = f"## {names[game]} {version}"
+    try:
+        record = subprocess.check_output(["git", "show", f"{commit}:docs/retained-webgl2-admissions.md"], stderr=subprocess.DEVNULL).decode()
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"FAILED: {slot} admission record is absent") from None
+    if len(re.findall(r"(?m)^" + re.escape(heading) + r"\s*$", record)) != 1:
+        raise SystemExit(f"FAILED: {slot} admission anchor is absent")
+
 if not (served / "wasm-progress.js").is_file() or "wasm-progress.js" not in placed_file.read_text(encoding="utf-8").splitlines():
     raise SystemExit("FAILED: cared pages have no placed wasm-progress.js")
 expected_units = {}
+checked_units = {}
 slots = set()
+graphics_states = {}
 for line in data.read_text(encoding="utf-8").splitlines():
     fields = line.split("|")
-    if len(fields) != 6:
+    if len(fields) not in (7, 8):
         raise SystemExit("FAILED: malformed cared unit line")
-    unit, blob, wasm, size, before, after = fields
+    unit, blob, wasm, size, before, after, graphics = fields[:7]
     if not unit_pattern.fullmatch(unit) or unit in expected_units:
         raise SystemExit(f"FAILED: invalid or repeated cared unit path: {unit}")
     slot = unit.rsplit("/", 1)[0]
+    if slot in graphics_states and graphics_states[slot] != graphics:
+        raise SystemExit(f"FAILED: {slot} has conflicting graphics states")
+    graphics_states[slot] = graphics
     reserved = bool(re.fullmatch(r"games/arena/v(?:[3-9]|[12][0-9]|30)|games/league/v[123]", slot))
     if slot in live:
         raise SystemExit(f"FAILED: cared unit is live: {unit}")
+    if (unit.endswith(".js") and (len(fields) != 8 or fields[7] != f"{slot}/index.html")) or (unit.endswith(".html") and len(fields) != 7):
+        raise SystemExit(f"FAILED: {unit} companion declaration differs")
     if not size_pattern.fullmatch(size) or int(size) > 2**53 - 1:
         raise SystemExit(f"FAILED: {unit} selected size is not a positive decimal integer")
     prefix = f"{slot}/pkg/"
@@ -1211,6 +1453,7 @@ for line in data.read_text(encoding="utf-8").splitlines():
     initializer_line = re.compile(rb"(?m)^[ \t]*" + re.escape(before.encode()) + rb"[ \t]*$")
     if original.count(before.encode()) != 1 or len(initializer_line.findall(original)) != 1 or import_line in original:
         raise SystemExit(f"FAILED: {unit} archive initializer form differs")
+    check_admission(slot, graphics)
     expected_source = expected_markup if unit.endswith(".html") else original
     if unit.endswith(".html"):
         marker = b'<script type="module">\n'
@@ -1223,28 +1466,43 @@ for line in data.read_text(encoding="utf-8").splitlines():
     indent = following.group(1)
     expected = expected_source[:position] + indent + import_line + expected_source[position:]
     expected = expected.replace(before.encode(), after.encode(), 1)
+    if (graphics == "C" or graphics.startswith("A@")) and slot.startswith("games/end-game/"):
+        old = b'The renderer has not started. Try a browser with WebGPU or WebGL 2 and hardware acceleration enabled.'
+        if expected.count(old) != 1:
+            raise SystemExit(f"FAILED: admitted {slot} has no pinned renderer warning")
+        expected = expected.replace(old, b'The renderer has not started. Check that WebGL2 and hardware acceleration are available.', 1)
     actual_unit = (served / unit).read_bytes()
+    checked_unit, anchor_ok = checked_graphics(slot, graphics, actual_unit, expected) if unit.endswith(".html") else (actual_unit, True)
     if reserved and unit.endswith(".html"):
-        check_reservation(unit, actual_unit, expected)
-    if not actual_unit.startswith(indent + import_line, position):
+        check_reservation(unit, checked_unit, expected)
+    if not anchor_ok:
+        raise SystemExit(f"FAILED: {slot} notice position differs")
+    if not checked_unit.startswith(indent + import_line, position):
         raise SystemExit(f"FAILED: {unit} helper import is not the first module line")
-    if actual_unit != expected:
+    if checked_unit != expected:
         raise SystemExit(f"FAILED: {unit} has an extra edit or missing declared care")
     selected = served / wasm
     if not selected.is_file():
         raise SystemExit(f"FAILED: {unit} selected wasm is missing: {wasm}")
     if selected.stat().st_size != int(size):
         raise SystemExit(f"FAILED: {unit} selected wasm has wrong decoded size")
-    expected_units[unit] = expected
-    if slot in ("games/league/v2", "games/league/v3"):
+    expected_units[unit] = actual_unit
+    checked_units[unit] = checked_unit
+    if unit.endswith(".js"):
         companion = f"{slot}/index.html"
         if companion not in placed_file.read_text(encoding="utf-8").splitlines():
             raise SystemExit(f"FAILED: {unit} companion was not placed: {companion}")
         actual_companion = (served / companion).read_bytes()
-        check_reservation(companion, actual_companion, expected_markup)
-        if actual_companion != expected_markup:
-            raise SystemExit(f"FAILED: {unit} companion reservation differs: {companion}")
-        expected_units[companion] = expected_markup
+        companion_markup = checked_units.get(companion, expected_markup)
+        checked_companion, companion_anchor_ok = checked_graphics(slot, graphics, actual_companion, companion_markup)
+        if reserved:
+            check_reservation(companion, checked_companion, companion_markup)
+        if not companion_anchor_ok:
+            raise SystemExit(f"FAILED: {slot} notice position differs")
+        if checked_companion != companion_markup:
+            raise SystemExit(f"FAILED: {unit} companion care differs: {companion}")
+        expected_units[companion] = actual_companion
+        checked_units[companion] = checked_companion
     slots.add(slot)
     print(f"   cared {unit}: pinned {blob}, selected {size} bytes, only declared edits")
 
@@ -1279,8 +1537,9 @@ for slot in sorted(slots):
     for path, old_blob in archived.items():
         if actual[path].is_symlink():
             raise SystemExit(f"FAILED: {slot} changed another retained file: {path} is a symlink")
-        wanted_blob = hashlib.sha1(b"blob " + str(len(expected_units[path])).encode() + b"\0" + expected_units[path]).hexdigest() if path in expected_units else old_blob
-        if blob_id(actual[path]) != wanted_blob:
+        if path in expected_units:
+            continue  # The main care proof already checked this file's bytes.
+        if blob_id(actual[path]) != old_blob:
             raise SystemExit(f"FAILED: {slot} changed another retained file: {path}")
 PY
 
@@ -1310,6 +1569,18 @@ if [ -n "${EMBER_PAGES_ARCHIVE:-}" ]; then
     echo "== assembled release archive at $ARCHIVE_PATH; no branch was published =="
 fi
 
-if [ -z "${EMBER_PAGES_ARCHIVE:-}" ] && [ -z "${EMBER_PAGES_COMPARE:-}" ]; then
+if [ -n "${EMBER_RETAINED_STAGE_DIR:-}" ]; then
+    case "$EMBER_RETAINED_STAGE_DIR" in
+        /*) STAGE_DIR="$EMBER_RETAINED_STAGE_DIR" ;;
+        *) STAGE_DIR="$REPO_DIR/$EMBER_RETAINED_STAGE_DIR" ;;
+    esac
+    [ ! -e "$STAGE_DIR" ] || die "retained staging destination already exists: $STAGE_DIR"
+    mkdir -p "$(dirname "$STAGE_DIR")"
+    cp -a "$PAGES_DIR" "$STAGE_DIR"
+    rm -rf "$STAGE_DIR/.git"
+    echo "== assembled retained staging tree at $STAGE_DIR; no release archive was published =="
+fi
+
+if [ -z "${EMBER_PAGES_ARCHIVE:-}" ] && [ -z "${EMBER_PAGES_COMPARE:-}" ] && [ -z "${EMBER_RETAINED_STAGE_DIR:-}" ]; then
     echo "== local dry-run complete; no branch or release asset was published =="
 fi
