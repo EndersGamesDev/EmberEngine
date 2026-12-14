@@ -246,6 +246,8 @@ const MEMCPY_MIB_PER_BASE_INVOCATION = 16;
 const RENDER_INIT_DEADLINE_MS = 8_000;
 const RENDER_PRESENT_WARMUPS = 3;
 const RENDER_PRESENT_SAMPLES = 15;
+const RENDER_LOSS = 'Graphics stopped during the test. The results already collected are still available.';
+const RENDER_INTERNAL = 'This test could not start or return a valid result. You can still download the available results.';
 const WASM_LOAD_DEADLINE_MS = 8_000;
 const SERVER_LOOKUP_DEADLINE_MS = 8_000;
 const SUBMISSION_DEADLINE_MS = 15_000;
@@ -276,6 +278,7 @@ let compactReport = '';
 let submissionGeneration = 0;
 let renderGeneration = 0;
 let renderState: RenderState | null = null;
+let renderContextLost = false;
 
 function element<T extends HTMLElement>(selector: string, ctor: { new(): T }): T {
   const found = document.querySelector(selector);
@@ -298,7 +301,7 @@ const telemetry = element('#telemetry', HTMLDivElement);
 const telemetryKernel = element('#telemetry-kernel', HTMLSpanElement);
 const telemetryCount = element('#telemetry-count', HTMLSpanElement);
 const telemetryMedian = element('#telemetry-median', HTMLSpanElement);
-const gpuCanvas = element('#gpu-bar', HTMLCanvasElement);
+let gpuCanvas = element('#gpu-bar', HTMLCanvasElement);
 const gpuPlaceholder = element('#gpu-placeholder', HTMLDivElement);
 const gpuWindowStatus = element('#gpu-window-status', HTMLSpanElement);
 const verdict = element('#verdict', HTMLElement);
@@ -306,6 +309,25 @@ const downloadButton = element('#download', HTMLButtonElement);
 const submitButton = element('#submit', HTMLButtonElement);
 const runAgainButton = element('#run-again', HTMLButtonElement);
 const actionStatus = element('#action-status', HTMLParagraphElement);
+
+function watchCanvasLoss(canvas: HTMLCanvasElement): void {
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    if (canvas !== gpuCanvas) return;
+    renderContextLost = true;
+    if (activeRun?.running) failRenderWindow(activeRun, RENDER_LOSS);
+    else showRenderPlaceholder(RENDER_LOSS, true);
+  });
+}
+
+watchCanvasLoss(gpuCanvas);
+
+function canvasIsLost(run: Run): boolean {
+  if (!renderContextLost && !gpuCanvas.getContext('webgl2')?.isContextLost()) return false;
+  if (!renderContextLost) renderContextLost = true;
+  if (run.renderUnavailable !== RENDER_LOSS) failRenderWindow(run, RENDER_LOSS);
+  return true;
+}
 
 function reason(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -360,14 +382,14 @@ function resetRenderWindow(message = 'The 3D bar is waiting for a real progress 
 }
 
 function failRenderWindow(run: Run, message: string, capability = '', detail = ''): void {
-  if (run) run.renderUnavailable = message;
+  run.renderUnavailable = message;
   if (detail) run.renderFailureDetail = detail.slice(0, 240);
   renderGeneration += 1;
   stopRenderLoop();
   renderState = null;
   if (wasm) wasm.reset_render_bar();
-  showRenderPlaceholder(message, true);
-  if (capability) gpuWindowStatus.textContent = `capability: ${capability}; the other tests will continue`;
+  showRenderPlaceholder(`${message} The other tests will continue.`, true);
+  if (capability) gpuWindowStatus.textContent = `capability: ${capability}`;
 }
 
 function renderRefusal(error: unknown): { message: string; capability: string; detail: string } {
@@ -396,12 +418,15 @@ function scheduleRenderFrame(run: Run) {
     const distance = state.target - state.displayed;
     state.displayed = Math.abs(distance) < 0.0005 ? state.target : state.displayed + distance * 0.18;
     try {
-    if (!wasm) throw new Error('diagnostic wasm is unavailable');
-    state.frames = wasm.render_bar_frame(state.displayed);
+      if (canvasIsLost(run)) return;
+      if (!wasm) throw new Error('diagnostic wasm is unavailable');
+      const frames = wasm.render_bar_frame(state.displayed);
+      if (canvasIsLost(run)) return;
+      state.frames = frames;
       gpuWindowStatus.textContent = `${(state.target * 100).toFixed(1)}% measured target · ${state.frames} frames presented`;
       scheduleRenderFrame(run);
     } catch (error) {
-      failRenderWindow(run, 'Graphics stopped during the test. The results already collected are still available.');
+      failRenderWindow(run, RENDER_LOSS, '', reason(error));
     }
   });
 }
@@ -437,18 +462,28 @@ function finishRenderBar(run: Run) {
   renderState.target = 1;
   renderState.displayed = 1;
   try {
+    if (canvasIsLost(run)) return;
     if (!wasm) throw new Error('diagnostic wasm is unavailable');
-    renderState.frames = wasm.render_bar_frame(1);
+    const frames = wasm.render_bar_frame(1);
+    if (canvasIsLost(run) || !renderState) return;
+    renderState.frames = frames;
     gpuWindowStatus.textContent = `100.0% measured target · ${renderState.frames} frames presented`;
   } catch (error) {
-    failRenderWindow(run, 'Graphics stopped during the test. The results already collected are still available.');
+    failRenderWindow(run, RENDER_LOSS, '', reason(error));
   }
 }
 
 async function initializeRenderWindow(run: Run) {
   if (!wasm) {
-    failRenderWindow(run, 'This test could not start or return a valid result. You can still download the available results.');
+    failRenderWindow(run, RENDER_INTERNAL);
     return;
+  }
+  if (renderContextLost) {
+    const freshCanvas = gpuCanvas.cloneNode(false) as HTMLCanvasElement;
+    gpuCanvas.replaceWith(freshCanvas);
+    gpuCanvas = freshCanvas;
+    renderContextLost = false;
+    watchCanvasLoss(gpuCanvas);
   }
   const generation = ++renderGeneration;
   const pixelRatio = Number.isFinite(devicePixelRatio) ? Math.min(devicePixelRatio, 2) : 1;
@@ -462,12 +497,12 @@ async function initializeRenderWindow(run: Run) {
   const initialization = wasm.initialize_render_bar_json(gpuCanvas);
   initialization.catch(() => {});
   try {
-  const deadline = new Promise<string>((_, reject) => {
+    const deadline = new Promise<string>((_, reject) => {
       deadlineTimer = setTimeout(() => reject(new Error(`3D progress initialization exceeded ${RENDER_INIT_DEADLINE_MS} ms`)), RENDER_INIT_DEADLINE_MS);
     });
-  const facts = decode(await Promise.race([initialization, deadline]), isRenderFacts, 'render facts');
+    const facts = decode(await Promise.race([initialization, deadline]), isRenderFacts, 'render facts');
     if (generation !== renderGeneration || activeRun !== run || !run.running) {
-      wasm.reset_render_bar();
+      if (generation === renderGeneration) wasm.reset_render_bar();
       return;
     }
     renderState = {
@@ -1007,13 +1042,17 @@ async function presentedFrameTimestamp(run: Run, token: StageToken) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const timestamp = await animationFrame(run, token);
     requireActive(run, token);
-    if (!renderState || renderState.runId !== run.id) throw new Error(run.renderUnavailable || 'the 3D progress renderer stopped before presentation');
-    const before = renderState.frames;
-    renderState.displayed = renderState.target;
+    if (canvasIsLost(run)) throw new Error(RENDER_LOSS);
+    const state = renderState;
+    if (!state || state.runId !== run.id) throw new Error(run.renderUnavailable || RENDER_INTERNAL);
+    const before = state.frames;
+    state.displayed = state.target;
     if (!wasm) throw new Error('diagnostic wasm is unavailable');
-    renderState.frames = wasm.render_bar_frame(renderState.displayed);
-    if (renderState.frames > before) return timestamp;
-    renderState.skippedAcquisitions += 1;
+    const frames = wasm.render_bar_frame(state.displayed);
+    if (canvasIsLost(run) || renderState !== state) throw new Error(run.renderUnavailable || RENDER_LOSS);
+    state.frames = frames;
+    if (state.frames > before) return timestamp;
+    state.skippedAcquisitions += 1;
   }
   throw new Error('The browser did not provide enough frames to measure this test.');
 }
@@ -1054,6 +1093,7 @@ async function measureRenderPresent(run: Run, token: StageToken) {
       previous = timestamp;
       updateTelemetry('gpu.webgl2-render-cadence.v1', samples, run, 0, 1, RENDER_PRESENT_SAMPLES);
     }
+    if (canvasIsLost(run) || !renderState) throw new Error(RENDER_LOSS);
     const presented = renderState.frames - framesBefore;
     completeKernel(run, token, 'gpu.webgl2-render-cadence.v1', workload, 'ms', RENDER_PRESENT_WARMUPS, samples, [
       TIMER_CAVEAT,
@@ -1063,7 +1103,7 @@ async function measureRenderPresent(run: Run, token: StageToken) {
       `render adapter identity: ${renderState.facts.adapter_identity}`,
       `surface format: ${renderState.facts.surface_format}; drawing buffer ${renderState.facts.width}x${renderState.facts.height}`,
       `backend: ${renderState.facts.backend}; app version: ${wasm?.package_version() ?? "unavailable"}`,
-      'present cadence includes requestAnimationFrame scheduling, compositor/vsync pacing, surface acquisition, queue submission, and the browser presentation path; it is a display-path fact, not shader execution time',
+      'present cadence includes requestAnimationFrame scheduling, compositor/vsync pacing, surface acquisition, queue submission, and the browser presentation path; it is a display-path fact, not shader execution time or proof that pixels became visible',
       `document visibility at completion: ${document.visibilityState}`,
     ]);
   } catch (error) {

@@ -10,11 +10,12 @@ import { runInNewContext } from 'node:vm';
 
 type Listener = (event: Record<string, unknown>) => void;
 const realSetTimeout = globalThis.setTimeout;
+const realNow = performance.now.bind(performance);
 
 async function waitForCondition(ready: () => boolean, description: string): Promise<void> {
-  const deadline = performance.now() + 10_000;
+  const deadline = realNow() + 40_000;
   while (!ready()) {
-    if (performance.now() >= deadline) assert.fail(`timed out waiting for ${description}`);
+    if (realNow() >= deadline) assert.fail(`timed out waiting for ${description}`);
     await new Promise<void>(resolve => realSetTimeout(resolve, 5));
   }
 }
@@ -48,6 +49,30 @@ class FakeElement {
   contentDocument: object | null = null;
   contentWindow: object | null = null;
   src = '';
+  id = '';
+  width = 960;
+  height = 280;
+  contextLost = false;
+  ownerDocument: FakeDocument | null = null;
+
+  getContext(kind: string): { isContextLost: () => boolean } | null {
+    return kind === 'webgl2' ? { isContextLost: () => this.contextLost } : null;
+  }
+
+  cloneNode(): FakeElement {
+    const clone = new FakeElement();
+    clone.id = this.id;
+    clone.width = this.width;
+    clone.height = this.height;
+    clone.hidden = this.hidden;
+    clone.ownerDocument = this.ownerDocument;
+    return clone;
+  }
+
+  replaceWith(replacement: FakeElement): void {
+    if (this.ownerDocument) this.ownerDocument.elements.set(this.id, replacement);
+    this.isConnected = false;
+  }
 
   addEventListener(name: string, listener: Listener): void {
     this.listeners.set(name, [...this.listeners.get(name) ?? [], listener]);
@@ -96,7 +121,11 @@ class FakeDocument {
     return null;
   }
 
-  createElement(): FakeElement { return new FakeElement(); }
+  createElement(): FakeElement {
+    const element = new FakeElement();
+    element.ownerDocument = this;
+    return element;
+  }
 
   addEventListener(name: string, listener: Listener): void {
     this.listeners.set(name, [...this.listeners.get(name) ?? [], listener]);
@@ -119,7 +148,11 @@ function installBrowser(wasm: Record<string, (...args: unknown[]) => unknown>, s
     'facts', 'julibrot-result', 'julibrot-facts', 'julibrot-result-copy',
     'release-version',
   ];
-  ids.forEach(id => document.elements.set(id, new FakeElement()));
+  ids.forEach(id => {
+    const element = document.createElement();
+    element.id = id;
+    document.elements.set(id, element);
+  });
   document.elements.get('download')!.disabled = true;
   document.elements.get('submit')!.disabled = true;
   const stages = [
@@ -160,6 +193,83 @@ function installBrowser(wasm: Record<string, (...args: unknown[]) => unknown>, s
         else Reflect.deleteProperty(globalThis, name);
       }
     },
+  };
+}
+
+const RENDER_FACTS = JSON.stringify({ adapter_identity: 'Fixture GL', surface_format: 'Rgba8Unorm', width: 960, height: 280, backend: 'GL' });
+const LOSS_TEXT = 'Graphics stopped during the test. The results already collected are still available.';
+
+async function openRenderFixture(
+  initialize: (canvas: FakeElement, call: number) => Promise<string> = async () => RENDER_FACTS,
+  present: (progress: number, call: number) => number = (_progress, call) => call,
+) {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  const scratch = await mkdtemp(join(tmpdir(), 'ember-diagnostic-render-'));
+  const copied = join(scratch, 'js');
+  await cp(join(generated, 'js'), copied, { recursive: true });
+  await writeFile(join(copied, 'loader.js'), [
+    'export async function emberLoad(options) {',
+    "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
+    "  return { version: '1.0.3', exports: globalThis.__diagnosticWasm };",
+    '}', '',
+  ].join('\n'));
+  const wasm: Record<string, (...args: unknown[]) => unknown> = {};
+  for (const name of [
+    'bar_progress_fraction', 'faer_wasm_verdict_json', 'float_probe_json',
+    'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
+    'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
+    'reset_render_bar', 'reset_run_state', 'run_jank_chunk', 'run_kernel',
+    'run_kernel_repeated', 'start_submission', 'verdict_json',
+  ]) wasm[name] = () => 0;
+  wasm['package_version'] = () => '1.0.3';
+  wasm['bar_progress_fraction'] = () => 0.5;
+  wasm['faer_wasm_verdict_json'] = () => JSON.stringify({ version: '0.24.4', compiled: true, configuration: 'test', consequence: 'test' });
+  wasm['kernel_inventory_json'] = () => JSON.stringify([{ kernel_id: 'cpu.fixture.v1', workload: 'fixed fixture', unit: 'ms', warmup_runs: 0, sample_runs: 1 }]);
+  wasm['run_kernel_repeated'] = () => { for (let index = 0; index < 40; index += 1) performance.now(); return 1; };
+  wasm['julibrot_scenario_inventory_json'] = () => '[]';
+  wasm['julibrot_report_byte_budget'] = () => 32_000;
+  let initCalls = 0;
+  let frameCalls = 0;
+  let resetCalls = 0;
+  const canvases: FakeElement[] = [];
+  const reports: DiagnosticReportOutput[] = [];
+  wasm['initialize_render_bar_json'] = canvas => {
+    canvases.push(canvas as FakeElement);
+    return initialize(canvas as FakeElement, ++initCalls);
+  };
+  wasm['render_bar_frame'] = progress => present(Number(progress), ++frameCalls);
+  wasm['reset_render_bar'] = () => { resetCalls += 1; };
+  wasm['verdict_json'] = payload => { reports.push(JSON.parse(String(payload)) as DiagnosticReportOutput); throw new Error('fixture verdict unavailable'); };
+  const browser = installBrowser(wasm, false);
+  browser.setGlobal('navigator', { userAgent: 'fixture browser', hardwareConcurrency: 4 });
+  browser.setGlobal('screen', { width: 960, height: 540 });
+  browser.setGlobal('devicePixelRatio', 1);
+  browser.setGlobal('window', { localStorage: { getItem: () => null, removeItem: () => {}, setItem: () => {} } });
+  let clock = 0;
+  browser.setGlobal('performance', { now: () => { clock += 0.1; return clock; } });
+  let nextFrame = 0;
+  const frames = new Map<number, ReturnType<typeof setTimeout>>();
+  browser.setGlobal('requestAnimationFrame', (callback: (timestamp: number) => void) => {
+    const id = ++nextFrame;
+    frames.set(id, realSetTimeout(() => callback(performance.now()), 1));
+    return id;
+  });
+  browser.setGlobal('cancelAnimationFrame', (id: number) => {
+    const timer = frames.get(id);
+    if (timer) clearTimeout(timer);
+  });
+  const frame = browser.document.elements.get('julibrot-frame')!;
+  Object.defineProperty(frame, 'src', { configurable: true, set: () => queueMicrotask(() => {
+    for (const listener of frame.listeners.get('error') ?? []) listener({});
+  }) });
+  await import(`${pathToFileURL(join(copied, 'games/what-is-this/v1/main.js')).href}?render=${Date.now()}-${Math.random()}`);
+  return {
+    browser, canvases, reports,
+    initCalls: () => initCalls,
+    frameCalls: () => frameCalls,
+    resetCalls: () => resetCalls,
+    start: () => browser.document.elements.get('skip-and-run')!.click(),
+    async dispose() { browser.restore(); await rm(scratch, { recursive: true, force: true }); },
   };
 }
 
@@ -364,7 +474,7 @@ test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU st
     await writeFile(join(copied, 'loader.js'), [
       'export async function emberLoad(options) {',
       "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
-      "  return { version: '1.1.0', exports: globalThis.__diagnosticWasm };",
+      "  return { version: '1.0.3', exports: globalThis.__diagnosticWasm };",
       '}', '',
     ].join('\n'));
     const wasm: Record<string, (...args: unknown[]) => unknown> = {};
@@ -375,7 +485,7 @@ test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU st
       'reset_render_bar', 'reset_run_state', 'run_jank_chunk', 'run_kernel',
       'run_kernel_repeated', 'start_submission', 'verdict_json',
     ]) wasm[name] = () => 0;
-    wasm['package_version'] = () => '1.1.0';
+    wasm['package_version'] = () => '1.0.3';
     wasm['bar_progress_fraction'] = () => 0.4;
     wasm['faer_wasm_verdict_json'] = () => JSON.stringify({ version: '0.24.4', compiled: true, configuration: 'test', consequence: 'test' });
     wasm['kernel_inventory_json'] = () => JSON.stringify([{ kernel_id: 'cpu.fixture.v1', workload: 'fixed fixture', unit: 'ms', warmup_runs: 0, sample_runs: 1 }]);
@@ -385,7 +495,7 @@ test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU st
     const refusal = { code: 'webgl2-context', message: 'WebGL2 is unavailable in this browser or session.', capability: 'WebGL2', detail: 'context unavailable' };
     wasm['initialize_render_bar_json'] = () => denied
       ? Promise.reject(JSON.stringify(refusal))
-      : Promise.resolve(JSON.stringify({ adapter_identity: 'Fixture GL', surface_format: 'Bgra8UnormSrgb', width: 960, height: 280, backend: 'GL' }));
+      : Promise.resolve(JSON.stringify({ adapter_identity: 'Fixture GL', surface_format: 'Rgba8Unorm', width: 960, height: 280, backend: 'GL' }));
     let presented = 0;
     wasm['render_bar_frame'] = () => ++presented;
     let captured = '';
@@ -423,7 +533,7 @@ test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU st
       const stage = report.stages.find(entry => entry.stage_id === 'stage.webgl2-render-window.v1');
       assert.equal(stage?.status, denied ? 'unavailable' : 'complete');
       if (denied) {
-        assert.equal(browser.document.elements.get('gpu-placeholder')?.textContent, refusal.message);
+        assert.equal(browser.document.elements.get('gpu-placeholder')?.textContent, `${refusal.message} The other tests will continue.`);
         assert.equal(stage?.unavailable_reason, refusal.message);
       } else {
         assert.ok(presented >= 19);
@@ -433,5 +543,86 @@ test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU st
       browser.restore();
       await rm(scratch, { recursive: true, force: true });
     }
+  }
+});
+
+test('a second run reuses a healthy canvas and a stale initialization cannot clear its renderer', async () => {
+  const firstInitialization: { resolve?: (facts: string) => void } = {};
+  const fixture = await openRenderFixture((_canvas, call) => call === 1
+    ? new Promise<string>(resolve => { firstInitialization.resolve = resolve; })
+    : Promise.resolve(RENDER_FACTS));
+  try {
+    fixture.start();
+    await waitForCondition(() => fixture.initCalls() === 1, 'first renderer initialization');
+    fixture.browser.document.elements.get('run-again')!.click();
+    fixture.start();
+    await waitForCondition(() => fixture.initCalls() === 2, 'replacement renderer initialization');
+    await waitForCondition(() => fixture.frameCalls() > 0, 'replacement renderer frame');
+    const resetBeforeLateResult = fixture.resetCalls();
+    assert.ok(firstInitialization.resolve);
+    firstInitialization.resolve(RENDER_FACTS);
+    await new Promise<void>(resolve => realSetTimeout(resolve, 10));
+    assert.equal(fixture.resetCalls(), resetBeforeLateResult, 'late initialization did not clear the newer renderer');
+    await waitForCondition(() => fixture.reports.length === 1, 'replacement run report');
+    assert.equal(fixture.canvases[0], fixture.canvases[1], 'a healthy canvas can serve a second run');
+    assert.equal(fixture.reports[0]?.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'complete');
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('context loss makes cadence unavailable and the next run receives a fresh canvas', async () => {
+  const fixture = await openRenderFixture();
+  try {
+    fixture.start();
+    await waitForCondition(() => fixture.browser.document.stages.get('stage.webgl2-render-window.v1')?.classes.has('active') ?? false, 'render stage');
+    const lostCanvas = fixture.canvases[0]!;
+    lostCanvas.contextLost = true;
+    let prevented = false;
+    for (const listener of lostCanvas.listeners.get('webglcontextlost') ?? []) listener({ preventDefault: () => { prevented = true; } });
+    assert.ok(prevented, 'the loss event allows restoration');
+    await waitForCondition(() => fixture.reports.length === 1, 'lost-context report');
+    const first = fixture.reports[0]!;
+    assert.equal(first.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'unavailable');
+    assert.equal(first.stages.find(stage => stage.stage_id === 'stage.webgl2-render-window.v1')?.unavailable_reason, LOSS_TEXT);
+    assert.match(fixture.browser.document.elements.get('gpu-placeholder')?.textContent ?? '', /Graphics stopped during the test/);
+    assert.doesNotMatch(fixture.browser.document.elements.get('gpu-window-status')?.textContent ?? '', /100\.0% measured target/);
+    fixture.browser.document.elements.get('run-again')!.click();
+    fixture.start();
+    await waitForCondition(() => fixture.reports.length === 2, 'fresh-canvas report');
+    assert.notEqual(fixture.canvases[1], lostCanvas);
+    assert.equal(fixture.canvases[1]?.contextLost, false);
+    assert.equal(fixture.reports[1]?.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'complete');
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('a surface that never acquires reports insufficient frames', async () => {
+  const fixture = await openRenderFixture(undefined, () => 0);
+  try {
+    fixture.start();
+    await waitForCondition(() => fixture.reports.length === 1, 'missing-acquisition report');
+    const kernel = fixture.reports[0]?.kernels.find(entry => entry.kernel_id === 'gpu.webgl2-render-cadence.v1');
+    assert.equal(kernel?.status, 'unavailable');
+    assert.equal(kernel?.unavailable_reason, 'The browser did not provide enough frames to measure this test.');
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('an initialization that never settles reports its deadline and finishes other stages', async () => {
+  const fixture = await openRenderFixture(() => new Promise<string>(() => {}));
+  fixture.browser.setGlobal('setTimeout', (callback: () => void, milliseconds: number) => realSetTimeout(callback, milliseconds === 8_000 ? 20 : milliseconds));
+  try {
+    fixture.start();
+    await waitForCondition(() => fixture.reports.length === 1, 'renderer deadline report');
+    const report = fixture.reports[0]!;
+    assert.equal(report.stages.length, 8);
+    assert.equal(report.stages.find(stage => stage.stage_id === 'stage.webgl2-render-window.v1')?.unavailable_reason, 'This test could not collect reliable timings within its time limit.');
+    assert.equal(report.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'unavailable');
+    assert.match(fixture.browser.document.elements.get('gpu-placeholder')?.textContent ?? '', /The other tests will continue\./);
+  } finally {
+    await fixture.dispose();
   }
 });

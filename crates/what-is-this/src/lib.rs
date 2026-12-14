@@ -7,7 +7,6 @@ mod kernels;
 
 // Keep the wasm-only module declarations after the shared modules.
 #[cfg(target_arch = "wasm32")]
-#[cfg(target_arch = "wasm32")]
 mod render_bar;
 
 use ember_game_what_is_this_v1::{DiagnosticReport, KernelMeasurement, KernelStatus};
@@ -289,12 +288,11 @@ pub fn derive_verdict(report: &DiagnosticReport) -> VerdictPersonality {
                         )
                     },
                 ),
-                KernelStatus::Unavailable => format!(
-                    "The GPU stage declined with a shrug: {}",
-                    gpu.unavailable_reason
-                        .as_deref()
-                        .unwrap_or("no unavailable reason was recorded")
-                ),
+                KernelStatus::Unavailable => gpu
+                    .unavailable_reason
+                    .as_deref()
+                    .unwrap_or("The engine calibration workload is unavailable.")
+                    .to_string(),
             },
         });
     }

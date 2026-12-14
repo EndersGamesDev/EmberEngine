@@ -628,12 +628,26 @@ struct MeshEntry {
     bind: wgpu::BindGroup,
 }
 
+/// Browser canvas and adapter facts from a successfully initialized renderer.
+#[cfg(target_arch = "wasm32")]
+pub struct CanvasFacts {
+    /// Adapter identity as reported by wgpu.
+    pub adapter_identity: String,
+    /// Configured presentation format.
+    pub surface_format: String,
+    /// Drawing-buffer width in pixels.
+    pub width: u32,
+    /// Drawing-buffer height in pixels.
+    pub height: u32,
+}
+
 /// Owns the GPU. The only place in the engine that touches wgpu.
 pub struct Renderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    #[cfg(target_arch = "wasm32")]
     adapter_identity: String,
     // Scene pass.
     scene: SceneTargets,
@@ -797,6 +811,14 @@ fn browser_context_floor(canvas: &web_sys::HtmlCanvasElement) -> Result<(), Rend
                 "context has unexpected type",
             )
         })?;
+    if gl.is_context_lost() {
+        return Err(RendererInitError::new(
+            InitFailureKind::Context,
+            "isContextLost",
+            "WebGL2",
+            "canvas context is lost",
+        ));
+    }
     if gl
         .get_extension("EXT_color_buffer_float")
         .map_err(|error| {
@@ -1364,6 +1386,7 @@ impl Renderer {
             device,
             queue,
             config,
+            #[cfg(target_arch = "wasm32")]
             adapter_identity: if info.name.is_empty() {
                 format!("vendor {:#06x}, {:?}", info.vendor, info.device_type)
             } else {
@@ -1477,14 +1500,15 @@ impl Renderer {
     }
 
     /// Safe initialization facts for a caller that owns the canvas.
+    #[cfg(target_arch = "wasm32")]
     #[must_use]
-    pub fn canvas_facts(&self) -> (&str, String, u32, u32) {
-        (
-            &self.adapter_identity,
-            format!("{:?}", self.config.format),
-            self.config.width,
-            self.config.height,
-        )
+    pub fn canvas_facts(&self) -> CanvasFacts {
+        CanvasFacts {
+            adapter_identity: self.adapter_identity.clone(),
+            surface_format: format!("{:?}", self.config.format),
+            width: self.config.width,
+            height: self.config.height,
+        }
     }
 
     /// Save only the rendered scene, without reading the desktop or taking focus.

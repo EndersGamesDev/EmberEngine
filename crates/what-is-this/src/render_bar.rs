@@ -3,8 +3,9 @@
 use std::cell::{Cell, RefCell};
 
 use ember_engine::{
-    Camera, Frame, Instance, Renderer,
+    Camera, Environment, Fog, Frame, Instance,
     glam::{Quat, Vec3},
+    renderer::Renderer,
 };
 use serde::Serialize;
 
@@ -59,12 +60,12 @@ pub(crate) async fn initialize(
                 detail: error.detail,
             }
         })?;
-    let (identity, format, width, height) = renderer.canvas_facts();
+    let canvas_facts = renderer.canvas_facts();
     let facts = RenderFacts {
-        adapter_identity: identity.to_string(),
-        surface_format: format,
-        width,
-        height,
+        adapter_identity: canvas_facts.adapter_identity,
+        surface_format: canvas_facts.surface_format,
+        width: canvas_facts.width,
+        height: canvas_facts.height,
         backend: "GL",
     };
     let json = serde_json::to_string(&facts).unwrap_or_default();
@@ -89,9 +90,22 @@ pub(crate) fn frame(progress: f64) -> Result<u32, &'static str> {
         let rotation = Quat::from_rotation_x(-0.34) * Quat::from_rotation_y(0.48);
         let mut frame = Frame {
             camera: Camera {
-                eye: Vec3::new(0.0, 0.0, 7.0),
+                eye: Vec3::new(0.0, 0.0, 5.0),
                 target: Vec3::ZERO,
-                fov_y_deg: 42.0,
+                fov_y_deg: 13.0,
+            },
+            environment: Environment {
+                enabled: true,
+                sun_direction: Vec3::new(-0.35, 0.80, 0.48).normalize(),
+                sun_intensity: 0.75,
+                sky_zenith: Vec3::new(0.008, 0.020, 0.012),
+                sky_horizon: Vec3::new(0.018, 0.050, 0.032),
+                cloud_coverage: 0.0,
+                ..Environment::default()
+            },
+            fog: Fog {
+                color: [0.018, 0.050, 0.032],
+                density: 0.005,
             },
             ..Frame::default()
         };
