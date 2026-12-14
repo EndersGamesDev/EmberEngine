@@ -218,6 +218,8 @@ The first bounded cross-client waits removed scheduler races from the Kings onli
 
 ### what is this engineering
 
+What Is This 1.1.0 draws its 3D progress bar through the shared WebGL2 renderer and replaces its WebGPU compute measurements with adapter facts and render cadence inside report schema 1. Its page names WebGL2 and shows the plain floor refusal; the feature gate now requires its wasm build to resolve without WebGPU. Shared engine crates advance to patch version 1.1.2 with the renderer change. The diagnostic wasm build, locked feature graph, generated glue, schema consumer tests and page fixtures passed on the node; browser runs with WebGPU hidden or WebGL2 denied remain unverified (`c56d6c05`).
+
 What Is This explicitly requests WebGPU and WGSL for its existing compute stage while workspace defaults are disabled. Its browser behavior remains for the next migration series, and its patch version advances with the rebuilt bundle. The wasm build passed; browser diagnostics were not exercised (`38828c23`).
 
 The frozen diagnostic source keeps its historical behavior while its lint annotation now states why plumbing may change without changing the hosted contract (`9918e39c`).
