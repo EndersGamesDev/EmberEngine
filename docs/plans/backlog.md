@@ -61,6 +61,7 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 
 ## platform-web-deploy
 
+- The What Is This WebGL2 bundle grew from 1,122,274 to 5,311,998 bytes after adopting the engine renderer (`docs/weak-device-performance.md`); needs: attribute naga, wgpu-core and wgpu-hal with twiggy, measure a pinned `wasm-opt` pass and size-tuned `opt-level` across browser bundles, and adopt a reduction only with initialization-time and frame-time evidence.
 - Implement the engine and What Is This browser migration and repository-wide checks in [WebGL2 conformance](../webgl2-design.md); prove every current browser entry with WebGPU exposed and hidden, typed refusal without WebGL2, diagnostic download and opt-in submission, and retained publication preservation.
 - The [WebGL2 conformance design](../webgl2-design.md) starts with direct template API checks, locked wasm features, runtime GL assertions, shader translation and browser smokes; reflection and alias detection and assembled-glue scanning remain outside that static coverage. Extend the existing typed-web AST and deploy owners after the minimal checks land, with focused fixtures and explicit handling of admitted retained glue; do not add a parallel scanner or treat a lexical word ban as proof.
 - `deploy/tests/test-typescript.sh` still permits assigning `JSON.parse` directly to an implicit `any` in a template; extend the existing source-AST gate with a negative fixture that rejects an unannotated parse result without rejecting guarded `unknown` decoders.

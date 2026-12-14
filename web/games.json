@@ -456,7 +456,7 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.1.0",
+          "version": "1.0.3",
           "path": "games/what-is-this/v1/",
           "live": true,
           "note": "eight-stage WebGL2 diagnostic suite with CPU, presentation and Julibrot measurements; report submission remains optional"
