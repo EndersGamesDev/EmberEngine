@@ -124,8 +124,8 @@ function installBrowser(wasm: Record<string, (...args: unknown[]) => unknown>, s
   document.elements.get('submit')!.disabled = true;
   const stages = [
     'stage.environment.v1', 'stage.wasm-capabilities.v1', 'stage.cpu.v1',
-    'stage.gpu-compute.v1', 'stage.float-behavior.v1', 'stage.timing.v1',
-    'stage.gpu-render-bar.v1', 'stage.gpu.v1', 'stage.julibrot-slide.v1',
+    'stage.float-behavior.v1', 'stage.timing.v1',
+    'stage.webgl2-render-window.v1', 'stage.gpu.v1', 'stage.julibrot-slide.v1',
   ];
   stages.forEach(id => {
     const row = new FakeElement();
@@ -179,11 +179,10 @@ test('emitted diagnostic keeps a failed stage downloadable and submits only on c
     '',
   ].join('\n'));
   const names = [
-    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
-    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'bar_progress_fraction', 'faer_wasm_verdict_json', 'float_probe_json',
     'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
     'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
-    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'reset_render_bar', 'reset_run_state', 'run_jank_chunk',
     'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
   ];
   const wasm: Record<string, (...args: unknown[]) => unknown> = {};
@@ -242,7 +241,7 @@ test('a failed wasm load leaves every diagnostic stage and download available', 
     for (const [id, stage] of browser.document.stages) {
       assert.ok(stage.classes.has('complete') || stage.classes.has('unavailable'), id);
     }
-    for (const id of ['stage.cpu.v1', 'stage.gpu-compute.v1', 'stage.float-behavior.v1', 'stage.julibrot-slide.v1']) {
+    for (const id of ['stage.cpu.v1', 'stage.webgl2-render-window.v1', 'stage.float-behavior.v1', 'stage.julibrot-slide.v1']) {
       assert.ok(browser.document.stages.get(id)?.classes.has('unavailable'), id);
     }
     assert.equal(browser.fetches(), 0);
@@ -265,11 +264,10 @@ test('the Julibrot stage accepts controls from the iframe realm and partial firs
   ].join('\n'));
   const wasm: Record<string, (...args: unknown[]) => unknown> = {};
   for (const name of [
-    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
-    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'bar_progress_fraction', 'faer_wasm_verdict_json', 'float_probe_json',
     'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
     'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
-    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'reset_render_bar', 'reset_run_state', 'run_jank_chunk',
     'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
   ]) wasm[name] = () => 0;
   wasm['package_version'] = () => '1.0.4+smoke';
@@ -354,5 +352,86 @@ test('the Julibrot stage accepts controls from the iframe realm and partial firs
   } finally {
     browser.restore();
     await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test('a denied WebGL2 canvas shows the plain refusal and a run without WebGPU still measures render cadence', async () => {
+  const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
+  for (const denied of [true, false]) {
+    const scratch = await mkdtemp(join(tmpdir(), 'ember-diagnostic-webgl2-'));
+    const copied = join(scratch, 'js');
+    await cp(join(generated, 'js'), copied, { recursive: true });
+    await writeFile(join(copied, 'loader.js'), [
+      'export async function emberLoad(options) {',
+      "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
+      "  return { version: '1.1.0', exports: globalThis.__diagnosticWasm };",
+      '}', '',
+    ].join('\n'));
+    const wasm: Record<string, (...args: unknown[]) => unknown> = {};
+    for (const name of [
+      'bar_progress_fraction', 'faer_wasm_verdict_json', 'float_probe_json',
+      'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
+      'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
+      'reset_render_bar', 'reset_run_state', 'run_jank_chunk', 'run_kernel',
+      'run_kernel_repeated', 'start_submission', 'verdict_json',
+    ]) wasm[name] = () => 0;
+    wasm['package_version'] = () => '1.1.0';
+    wasm['bar_progress_fraction'] = () => 0.4;
+    wasm['faer_wasm_verdict_json'] = () => JSON.stringify({ version: '0.24.4', compiled: true, configuration: 'test', consequence: 'test' });
+    wasm['kernel_inventory_json'] = () => JSON.stringify([{ kernel_id: 'cpu.fixture.v1', workload: 'fixed fixture', unit: 'ms', warmup_runs: 0, sample_runs: 1 }]);
+    wasm['run_kernel_repeated'] = () => { for (let index = 0; index < 40; index += 1) performance.now(); return 1; };
+    wasm['julibrot_scenario_inventory_json'] = () => '[]';
+    wasm['julibrot_report_byte_budget'] = () => 32_000;
+    const refusal = { code: 'webgl2-context', message: 'WebGL2 is unavailable in this browser or session.', capability: 'WebGL2', detail: 'context unavailable' };
+    wasm['initialize_render_bar_json'] = () => denied
+      ? Promise.reject(JSON.stringify(refusal))
+      : Promise.resolve(JSON.stringify({ adapter_identity: 'Fixture GL', surface_format: 'Bgra8UnormSrgb', width: 960, height: 280, backend: 'GL' }));
+    let presented = 0;
+    wasm['render_bar_frame'] = () => ++presented;
+    let captured = '';
+    wasm['verdict_json'] = payload => { captured = String(payload); throw new Error('fixture verdict unavailable'); };
+    const browser = installBrowser(wasm, false);
+    browser.setGlobal('navigator', { userAgent: 'fixture browser', hardwareConcurrency: 4 });
+    browser.setGlobal('screen', { width: 960, height: 540 });
+    browser.setGlobal('devicePixelRatio', 1);
+    browser.setGlobal('window', { localStorage: { getItem: () => null, removeItem: () => {}, setItem: () => {} } });
+    let clock = 0;
+    browser.setGlobal('performance', { now: () => { clock += 0.1; return clock; } });
+    let nextFrame = 0;
+    const frames = new Map<number, ReturnType<typeof setTimeout>>();
+    browser.setGlobal('requestAnimationFrame', (callback: (timestamp: number) => void) => {
+      const id = ++nextFrame;
+      frames.set(id, realSetTimeout(() => callback(performance.now()), 1));
+      return id;
+    });
+    browser.setGlobal('cancelAnimationFrame', (id: number) => {
+      const timer = frames.get(id);
+      if (timer) clearTimeout(timer);
+    });
+    const frame = browser.document.elements.get('julibrot-frame')!;
+    Object.defineProperty(frame, 'src', { configurable: true, set: () => queueMicrotask(() => {
+      for (const listener of frame.listeners.get('error') ?? []) listener({});
+    }) });
+    try {
+      await import(`${pathToFileURL(join(copied, 'games/what-is-this/v1/main.js')).href}?webgl2=${denied}-${Date.now()}`);
+      browser.document.elements.get('skip-and-run')?.click();
+      await waitForCondition(() => browser.document.elements.get('download')?.disabled === false, 'WebGL2 suite report');
+      assert.equal('gpu' in (globalThis.navigator as object), false);
+      const report = JSON.parse(captured) as DiagnosticReportOutput;
+      assert.equal(report.stages.length, 8);
+      assert.equal(report.kernels.some(kernel => kernel.kernel_id.startsWith('gpu.compute-')), false);
+      const stage = report.stages.find(entry => entry.stage_id === 'stage.webgl2-render-window.v1');
+      assert.equal(stage?.status, denied ? 'unavailable' : 'complete');
+      if (denied) {
+        assert.equal(browser.document.elements.get('gpu-placeholder')?.textContent, refusal.message);
+        assert.equal(stage?.unavailable_reason, refusal.message);
+      } else {
+        assert.ok(presented >= 19);
+        assert.equal(report.kernels.find(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')?.status, 'complete');
+      }
+    } finally {
+      browser.restore();
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 });

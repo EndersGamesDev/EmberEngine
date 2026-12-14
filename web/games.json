@@ -456,10 +456,10 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.0.2",
+          "version": "1.1.0",
           "path": "games/what-is-this/v1/",
           "live": true,
-          "note": "nine-stage diagnostic suite, now with a Julibrot fast-slide test; report submission remains optional"
+          "note": "eight-stage WebGL2 diagnostic suite with CPU, presentation and Julibrot measurements; report submission remains optional"
         }
       ]
     },

@@ -109,7 +109,8 @@
     <div class="eyebrow">ember diagnostic game · report schema 1</div>
     <h1>what is this?</h1>
     <div id="release-version" class="eyebrow" title="full version unavailable">Version …</div>
-    <p class="lede">Let’s find out what this browser is running on. Nine stages reveal only what the page can measure directly; a missing feature becomes an honest “unavailable,” never a dead end.</p>
+    <p class="lede">Let’s find out what this browser is running on. Eight stages reveal only what the page can measure directly; a missing feature becomes an honest “unavailable,” never a dead end.</p>
+    <p>This version measures CPU work, WebGL2 presentation and Julibrot behavior. It does not benchmark GPU compute throughput or GPU memory bandwidth.</p>
     <section id="guess-card" class="card">
       <div class="eyebrow">optional opening wager</div>
       <h2>How many logical threads does this machine claim?</h2>
@@ -121,7 +122,7 @@
       </div>
       <p id="guess-note">The laboratory waits for either choice.</p>
     </section>
-    <section id="gpu-window" aria-label="WebGPU 3D suite progress">
+    <section id="gpu-window" aria-label="WebGL2 3D suite progress">
       <div class="gpu-window-head"><span class="eyebrow">machine interrogation viewport</span><span id="gpu-window-status">waiting for a real progress value</span></div>
       <div class="gpu-viewport">
         <canvas id="gpu-bar" width="960" height="280" hidden aria-label="3D bar showing measured suite progress"></canvas>
@@ -136,11 +137,10 @@
       <li class="stage" data-stage="stage.environment.v1"><span class="mark">○</span><span>environment facts</span><span class="detail">waiting</span></li>
       <li class="stage" data-stage="stage.wasm-capabilities.v1"><span class="mark">○</span><span>wasm capability probes</span><span class="detail">waiting</span></li>
       <li class="stage" data-stage="stage.cpu.v1"><span class="mark">○</span><span>CPU kernels</span><span class="detail">waiting</span></li>
-      <li class="stage" data-stage="stage.gpu-compute.v1"><span class="mark">○</span><span>GPU compute</span><span class="detail">waiting</span></li>
       <li class="stage" data-stage="stage.float-behavior.v1"><span class="mark">○</span><span>float behavior</span><span class="detail">waiting</span></li>
       <li class="stage" data-stage="stage.timing.v1"><span class="mark">○</span><span>display + jank timing</span><span class="detail">waiting</span></li>
-      <li class="stage" data-stage="stage.gpu-render-bar.v1"><span class="mark">○</span><span>GPU render window</span><span class="detail">waiting</span></li>
-      <li class="stage" data-stage="stage.gpu.v1"><span class="mark">○</span><span>engine GPU calibration</span><span class="detail">waiting</span></li>
+      <li class="stage" data-stage="stage.webgl2-render-window.v1"><span class="mark">○</span><span>WebGL2 render window</span><span class="detail">waiting</span></li>
+      <li class="stage" data-stage="stage.gpu.v1"><span class="mark">○</span><span>engine calibration</span><span class="detail">waiting</span></li>
       <li class="stage" data-stage="stage.julibrot-slide.v1"><span class="mark">○</span><span>Julibrot fast-slide</span><span class="detail">waiting</span></li>
     </ol>
     <section id="julibrot-window" class="card" hidden>

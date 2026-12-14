@@ -21,8 +21,6 @@ inline|ember-lab-heap|crates/labs/heap/src/spike.rs|CONSUMER_SHADER|SH-HEAP
 inline|ember-lab-heap|crates/labs/heap/src/spike.rs|PRODUCER_SHADER|SH-HEAP
 inline|ember-lab-layer|crates/labs/layer/src/compute.rs|assemble|SH-LAYER
 inline|ember-lab-layer|crates/labs/layer/src/demo.rs|RENDER_SHADER|SH-LAYER
-inline|what-is-this|crates/what-is-this/src/gpu.rs|SHADER|SH-WHAT-IS-THIS
-inline|what-is-this|crates/what-is-this/src/render_bar.rs|SHADER|SH-WHAT-IS-THIS
 lowering|ember-lab-heap|crates/labs/heap/src/executor.rs|compute_pipeline|SH-HEAP
 lowering|ember-lab-heap|crates/labs/heap/src/lattice_gpu.rs|draw_pipeline|SH-HEAP
 lowering|ember-lab-heap|crates/labs/heap/src/lattice_gpu.rs|layer_compute_pipeline|SH-HEAP
@@ -30,5 +28,3 @@ lowering|ember-lab-heap|crates/labs/heap/src/spike.rs|pipeline|SH-HEAP
 lowering|ember-lab-heap|crates/labs/heap/src/wasm.rs|create_pipeline|SH-HEAP
 lowering|ember-lab-layer|crates/labs/layer/src/compute.rs|create_kernel|SH-LAYER
 lowering|ember-lab-layer|crates/labs/layer/src/demo.rs|new|SH-LAYER
-lowering|what-is-this|crates/what-is-this/src/gpu.rs|new|SH-WHAT-IS-THIS
-lowering|what-is-this|crates/what-is-this/src/render_bar.rs|new|SH-WHAT-IS-THIS

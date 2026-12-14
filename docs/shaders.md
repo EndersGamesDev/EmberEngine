@@ -8,7 +8,7 @@ The repository renders production WGSL at runtime from the Rust types, enum disc
 
 Every shared production template has one absolute `::ember_shader::production_template_test!` invocation in its owning crate. The deployment checker authenticates that reserved extern-prelude name through locked Cargo metadata, confirms the derived test in the compiled test listing, and runs the exact production renderer normally and with a nonce-bearing invalid-WGSL probe. Every compiled confirmation passes `--locked` with `CARGO_NET_OFFLINE=true`, so it can use only the already-cached locked graph.
 
-The served `arena`, `end-game`, `fire`, `kings`, `league` and `what-is-this` bundles all create their scene and presentation pipelines through these two engine templates. Every frozen client version under `games/` reaches the same current engine renderer through `ember-legacy` rather than owning a private copy of the engine WGSL, so the engine proof is also the port of every served frozen version. The merge candidate must exercise at least one of these game bundles in a browser in addition to the native shader and pixel proofs.
+The served `arena`, `end-game`, `fire`, `kings`, `league` and `what-is-this` bundles all create their scene and presentation pipelines through these two engine templates. What Is This reaches them through `Renderer::from_canvas`; its former private bar shader and compute shader were removed. Every frozen client version under `games/` reaches the same current engine renderer through `ember-legacy` rather than owning a private copy of the engine WGSL, so the engine proof is also the port of every served frozen version. The merge candidate must exercise at least one of these game bundles in a browser in addition to the native shader and pixel proofs.
 
 ## Closed migration debt
 
@@ -17,7 +17,7 @@ The served `arena`, `end-game`, `fire`, `kings`, `league` and `what-is-this` bun
 |Row|Owner|Order and evidence|
 |---|-----|------------------|
 |`SH-ENGINE`|`ember-engine`|First shared production proof: scene and present shaders leave the allowlist together after native naga validation, structural pins and GPU pixel readback.|
-|`SH-WHAT-IS-THIS`|`what-is-this`|Migrate the diagnostic compute and progress renderer after the engine proof.|
+|`SH-WHAT-IS-THIS`|`what-is-this`|The compute shader was removed and the diagnostic bar now supplies mesh instances to the engine scene and present templates.|
 |`SH-HEAP`|`ember-lab-heap`|Migrate heap kernel templates, generated stages and their test fixtures after what-is-this.|
 |`SH-LAYER`|`ember-lab-layer`|Migrate layer's generated compute and demo renderer last, reusing the heap generator boundary where applicable.|
 

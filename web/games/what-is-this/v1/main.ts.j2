@@ -3,12 +3,8 @@
 type LoaderModule = typeof import('../../../loader.js');
 import type {
   bar_progress_fraction as wasmBarProgressFraction,
-  cancel_gpu_compute as wasmCancelGpuCompute,
   faer_wasm_verdict_json as wasmFaerWasmVerdictJson,
   float_probe_json as wasmFloatProbeJson,
-  gpu_compute_inventory_json as wasmGpuComputeInventoryJson,
-  gpu_compute_status_json as wasmGpuComputeStatusJson,
-  initialize_gpu_compute_json as wasmInitializeGpuComputeJson,
   initialize_render_bar_json as wasmInitializeRenderBarJson,
   julibrot_scenario_inventory_json as wasmJulibrotScenarioInventoryJson,
   julibrot_report_byte_budget as wasmJulibrotReportByteBudget,
@@ -18,7 +14,6 @@ import type {
   render_bar_frame as wasmRenderBarFrame,
   reset_render_bar as wasmResetRenderBar,
   reset_run_state as wasmResetRunState,
-  run_gpu_compute_json as wasmRunGpuComputeJson,
   run_jank_chunk as wasmRunJankChunk,
   run_kernel as wasmRunKernel,
   run_kernel_repeated as wasmRunKernelRepeated,
@@ -27,12 +22,8 @@ import type {
 } from '../../../wasm/what_is_this/what_is_this.js';
 type DiagnosticWasm = {
   bar_progress_fraction: typeof wasmBarProgressFraction;
-  cancel_gpu_compute: typeof wasmCancelGpuCompute;
   faer_wasm_verdict_json: typeof wasmFaerWasmVerdictJson;
   float_probe_json: typeof wasmFloatProbeJson;
-  gpu_compute_inventory_json: typeof wasmGpuComputeInventoryJson;
-  gpu_compute_status_json: typeof wasmGpuComputeStatusJson;
-  initialize_gpu_compute_json: typeof wasmInitializeGpuComputeJson;
   initialize_render_bar_json: typeof wasmInitializeRenderBarJson;
   julibrot_scenario_inventory_json: typeof wasmJulibrotScenarioInventoryJson;
   julibrot_report_byte_budget: typeof wasmJulibrotReportByteBudget;
@@ -42,7 +33,6 @@ type DiagnosticWasm = {
   render_bar_frame: typeof wasmRenderBarFrame;
   reset_render_bar: typeof wasmResetRenderBar;
   reset_run_state: typeof wasmResetRunState;
-  run_gpu_compute_json: typeof wasmRunGpuComputeJson;
   run_jank_chunk: typeof wasmRunJankChunk;
   run_kernel: typeof wasmRunKernel;
   run_kernel_repeated: typeof wasmRunKernelRepeated;
@@ -61,11 +51,10 @@ function loaderFrom(value: unknown): Pick<LoaderModule, 'emberLoad'> {
 function isDiagnosticWasm(value: unknown): value is DiagnosticWasm {
   if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
   return [
-    'bar_progress_fraction', 'cancel_gpu_compute', 'faer_wasm_verdict_json', 'float_probe_json',
-    'gpu_compute_inventory_json', 'gpu_compute_status_json', 'initialize_gpu_compute_json',
+    'bar_progress_fraction', 'faer_wasm_verdict_json', 'float_probe_json',
     'initialize_render_bar_json', 'julibrot_report_byte_budget', 'julibrot_scenario_inventory_json',
     'kernel_inventory_json', 'package_version', 'poll_submission_json', 'render_bar_frame',
-    'reset_render_bar', 'reset_run_state', 'run_gpu_compute_json', 'run_jank_chunk',
+    'reset_render_bar', 'reset_run_state', 'run_jank_chunk',
     'run_kernel', 'run_kernel_repeated', 'start_submission', 'verdict_json',
   ].every(name => typeof Reflect.get(value, name) === 'function');
 }
@@ -93,26 +82,6 @@ interface CpuSpec {
   warmup_runs: number;
 }
 
-type GpuSpec = CpuSpec;
-
-interface GpuFacts {
-  adapter_identity: string;
-  name: string;
-  vendor: string;
-  architecture: string;
-  device_class: string;
-  backend: string;
-  timestamp_query: boolean;
-  optional_features: string[];
-  all_exposed_features: string;
-  max_buffer_size: number;
-  max_storage_buffer_binding_size: number;
-  max_storage_buffers_per_shader_stage: number;
-  max_compute_invocations_per_workgroup: number;
-  max_compute_workgroup_size_x: number;
-  max_compute_workgroups_per_dimension: number;
-}
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -131,38 +100,8 @@ function isCpuSpec(value: unknown): value is CpuSpec {
   return hasFields(value, { kernel_id: 'string', workload: 'string', unit: 'string', sample_runs: 'number', warmup_runs: 'number' });
 }
 
-function isGpuSpec(value: unknown): value is GpuSpec {
-  return isCpuSpec(value);
-}
-
 function isRenderFacts(value: unknown): value is RenderFacts {
-  return hasFields(value, { adapter_identity: 'string', surface_format: 'string', width: 'number', height: 'number', device_policy: 'string' });
-}
-
-function isGpuFacts(value: unknown): value is GpuFacts {
-  return hasFields(value, {
-    adapter_identity: 'string', name: 'string', vendor: 'string', architecture: 'string', device_class: 'string', backend: 'string',
-    timestamp_query: 'boolean', all_exposed_features: 'string', max_buffer_size: 'number',
-    max_storage_buffer_binding_size: 'number', max_storage_buffers_per_shader_stage: 'number',
-    max_compute_invocations_per_workgroup: 'number', max_compute_workgroup_size_x: 'number', max_compute_workgroups_per_dimension: 'number',
-  }) && Array.isArray(value['optional_features']) && value['optional_features'].every((feature: unknown) => typeof feature === 'string');
-}
-
-interface GpuRunResult {
-  checksum: number;
-  queue_elapsed_ms: number;
-  gpu_elapsed_ms?: number | null;
-  timing_method: string;
-  dispatch_count: number;
-}
-function isGpuRunResult(value: unknown): value is GpuRunResult {
-  return hasFields(value, { checksum: 'number', queue_elapsed_ms: 'number', timing_method: 'string', dispatch_count: 'number' })
-    && (value['gpu_elapsed_ms'] == null || typeof value['gpu_elapsed_ms'] === 'number');
-}
-
-interface GpuStatus { available: boolean; reason?: string | null }
-function isGpuStatus(value: unknown): value is GpuStatus {
-  return hasFields(value, { available: 'boolean' }) && (value['reason'] == null || typeof value['reason'] === 'string');
+  return hasFields(value, { adapter_identity: 'string', surface_format: 'string', width: 'number', height: 'number', backend: 'string' });
 }
 
 function isFloatProbe(value: unknown): value is { fma: NonNullable<ReportFloatBehavior['fma']>; transcendentals: ReportFloatBehavior['transcendentals'] } {
@@ -252,8 +191,8 @@ interface Run {
   faerWasm: ReportFaerWasm;
   wasmFailure: string | null;
   renderUnavailable: string | null;
+  renderFailureDetail: string | null;
   renderFacts: RenderFacts | null;
-  gpuComputeTimedOut: boolean;
   julibrotSummary: unknown;
   currentStageIndex: number;
   guess: number | null;
@@ -264,7 +203,7 @@ interface RenderFacts {
   surface_format: string;
   width: number;
   height: number;
-  device_policy: string;
+  backend: string;
 }
 
 interface RenderState {
@@ -274,6 +213,7 @@ interface RenderState {
   target: number;
   displayed: number;
   frames: number;
+  skippedAcquisitions: number;
   rafId: number;
   paused: boolean;
 }
@@ -303,12 +243,6 @@ const KERNEL_MAX_REPEAT_COUNT = 1_048_576;
 const KERNEL_MAX_BATCH_TARGET_MS = 320;
 const KERNEL_TOTAL_BUDGET_MS = 5_000;
 const MEMCPY_MIB_PER_BASE_INVOCATION = 16;
-const GPU_TARGET_TIMER_QUANTA = 32;
-const GPU_TIMESTAMP_TARGET_MS = 0.25;
-const GPU_MAX_REPEAT_COUNT = 4_096;
-const GPU_MAX_BATCH_TARGET_MS = 640;
-const GPU_KERNEL_TOTAL_BUDGET_MS = 15_000;
-const GPU_STORAGE_MIB_PER_BASE_INVOCATION = 16;
 const RENDER_INIT_DEADLINE_MS = 8_000;
 const RENDER_PRESENT_WARMUPS = 3;
 const RENDER_PRESENT_SAMPLES = 15;
@@ -316,24 +250,17 @@ const WASM_LOAD_DEADLINE_MS = 8_000;
 const SERVER_LOOKUP_DEADLINE_MS = 8_000;
 const SUBMISSION_DEADLINE_MS = 15_000;
 const TIMER_CAVEAT = 'Browser timer precision, privacy rounding, page visibility, thermal state, background work, and scheduler decisions bound the meaning of every duration; values below the observed performance.now() resolution are not distinguishable, and exact multiples of that quantum are bucketed observations rather than exact durations.';
-const GPU_UNAVAILABLE = 'ember-engine v1 exposes Renderer only through a winit-owned surface event loop; Renderer::new panics on adapter or device failure and exposes no fallible offscreen timing or adapter-info seam, so this optional stage cannot run without risking the rest of the suite.';
+const CALIBRATION_UNAVAILABLE = 'This version does not include an engine calibration workload.';
 const STAGES = [
   ['stage.environment.v1', 'environment facts', 2_000],
   ['stage.wasm-capabilities.v1', 'wasm capability probes', 2_000],
   ['stage.cpu.v1', 'CPU kernels', 100_000],
-  ['stage.gpu-compute.v1', 'GPU compute', 120_000],
   ['stage.float-behavior.v1', 'float behavior', 5_000],
   ['stage.timing.v1', 'display + jank timing', 15_000],
-  ['stage.gpu-render-bar.v1', 'GPU render window', 12_000],
-  ['stage.gpu.v1', 'engine GPU calibration', 3_000],
+  ['stage.webgl2-render-window.v1', 'WebGL2 render window', 12_000],
+  ['stage.gpu.v1', 'engine calibration', 3_000],
   ['stage.julibrot-slide.v1', 'Julibrot fast-slide', JULIBROT_STAGE_DEADLINE_MS],
 ] as const;
-const GPU_KERNEL_FALLBACK = [
-  { kernel_id: 'gpu.compute-rank4-soa.n256.v1', workload: 'WebGPU f32 SoA 4xN projection; N=256; 64 dispatches per base invocation; same shape and batch count as cpu.rank4-soa.n256.v2 but different precision and execution substrate', unit: 'ms' },
-  { kernel_id: 'gpu.compute-rank4-soa.n1024.v1', workload: 'WebGPU f32 SoA 4xN projection; N=1024; 64 dispatches per base invocation; same shape and batch count as cpu.rank4-soa.n1024.v2 but different precision and execution substrate', unit: 'ms' },
-  { kernel_id: 'gpu.storage-copy.4m.v1', workload: 'WebGPU storage-buffer copy at 4194304 bytes; 4 dispatches and 16 MiB copied per base invocation', unit: 'MiB/s' },
-  { kernel_id: 'gpu.dispatch-roundtrip.tiny.v1', workload: '8 sequential one-workgroup submit-to-completion round trips per base invocation; reported samples normalize to one round trip; a timestamp query, when available, separates the first shader dispatch without replacing the wall-clock measurement', unit: 'ms' },
-];
 const DEFAULT_FAER_VERDICT = {
   version: '0.24.4',
   compiled: true,
@@ -432,13 +359,32 @@ function resetRenderWindow(message = 'The 3D bar is waiting for a real progress 
   showRenderPlaceholder(message);
 }
 
-function failRenderWindow(run: Run, detail: string): void {
-  if (run) run.renderUnavailable = detail;
+function failRenderWindow(run: Run, message: string, capability = '', detail = ''): void {
+  if (run) run.renderUnavailable = message;
+  if (detail) run.renderFailureDetail = detail.slice(0, 240);
   renderGeneration += 1;
   stopRenderLoop();
   renderState = null;
   if (wasm) wasm.reset_render_bar();
-  showRenderPlaceholder(`The 3D bar sat this one out: ${detail}`, true);
+  showRenderPlaceholder(message, true);
+  if (capability) gpuWindowStatus.textContent = `capability: ${capability}; the other tests will continue`;
+}
+
+function renderRefusal(error: unknown): { message: string; capability: string; detail: string } {
+  if (typeof error === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(error);
+      const knownCodes = new Set(['webgl2-context', 'float-targets', 'graphics-floor', 'graphics-adapter', 'graphics-surface', 'graphics-device', 'graphics-resource', 'graphics-shader']);
+      if (isObject(parsed) && typeof parsed['code'] === 'string' && typeof parsed['message'] === 'string'
+          && typeof parsed['capability'] === 'string' && knownCodes.has(parsed['code'])) {
+        return { message: parsed['message'], capability: parsed['capability'], detail: typeof parsed['detail'] === 'string' ? parsed['detail'] : '' };
+      }
+    } catch (_) { /* A non-JSON start failure is handled below. */ }
+  }
+  if (error instanceof Error && error.message.includes('exceeded')) {
+    return { message: 'This test could not collect reliable timings within its time limit.', capability: '', detail: error.message };
+  }
+  return { message: 'This test could not start or return a valid result. You can still download the available results.', capability: '', detail: reason(error) };
 }
 
 function scheduleRenderFrame(run: Run) {
@@ -455,7 +401,7 @@ function scheduleRenderFrame(run: Run) {
       gpuWindowStatus.textContent = `${(state.target * 100).toFixed(1)}% measured target · ${state.frames} frames presented`;
       scheduleRenderFrame(run);
     } catch (error) {
-      failRenderWindow(run, reason(error));
+      failRenderWindow(run, 'Graphics stopped during the test. The results already collected are still available.');
     }
   });
 }
@@ -469,10 +415,6 @@ function pauseRenderBar(note: string): void {
 
 function resumeRenderBar(run: Run) {
   if (!renderState || renderState.runId !== run.id) return;
-  if (run.gpuComputeTimedOut) {
-    gpuWindowStatus.textContent = 'frozen — timed-out GPU compute may still be settling';
-    return;
-  }
   renderState.paused = false;
   if (document.hidden) {
     gpuWindowStatus.textContent = 'hidden — suite continues without waiting for frames';
@@ -489,7 +431,7 @@ function setRealProgress(run: Run, stageIndex: number, kernelIndex = 0, kernelCo
 }
 
 function finishRenderBar(run: Run) {
-  if (!renderState || renderState.runId !== run.id || run.gpuComputeTimedOut) return;
+  if (!renderState || renderState.runId !== run.id) return;
   stopRenderLoop();
   renderState.paused = false;
   renderState.target = 1;
@@ -499,13 +441,13 @@ function finishRenderBar(run: Run) {
     renderState.frames = wasm.render_bar_frame(1);
     gpuWindowStatus.textContent = `100.0% measured target · ${renderState.frames} frames presented`;
   } catch (error) {
-    failRenderWindow(run, reason(error));
+    failRenderWindow(run, 'Graphics stopped during the test. The results already collected are still available.');
   }
 }
 
 async function initializeRenderWindow(run: Run) {
   if (!wasm) {
-    failRenderWindow(run, run.wasmFailure || 'the diagnostic wasm client is unavailable');
+    failRenderWindow(run, 'This test could not start or return a valid result. You can still download the available results.');
     return;
   }
   const generation = ++renderGeneration;
@@ -514,7 +456,7 @@ async function initializeRenderWindow(run: Run) {
   gpuCanvas.width = Math.min(1_440, Math.round(cssWidth * pixelRatio));
   gpuCanvas.height = Math.max(160, Math.round(gpuCanvas.width * 7 / 24));
   gpuPlaceholder.classList.remove('bad');
-  gpuPlaceholder.textContent = 'Asking WebGPU for a canvas-compatible adapter…';
+  gpuPlaceholder.textContent = 'Starting WebGL2 on this canvas…';
   gpuWindowStatus.textContent = 'named renderer warmup; not timed';
   let deadlineTimer = 0;
   const initialization = wasm.initialize_render_bar_json(gpuCanvas);
@@ -535,6 +477,7 @@ async function initializeRenderWindow(run: Run) {
       target: 0,
       displayed: 0,
       frames: 0,
+      skippedAcquisitions: 0,
       rafId: 0,
       paused: false,
     };
@@ -543,7 +486,10 @@ async function initializeRenderWindow(run: Run) {
     gpuPlaceholder.hidden = true;
     scheduleRenderFrame(run);
   } catch (error) {
-    if (generation === renderGeneration && activeRun === run && run.running) failRenderWindow(run, reason(error));
+    if (generation === renderGeneration && activeRun === run && run.running) {
+      const refusal = renderRefusal(error);
+      failRenderWindow(run, refusal.message, refusal.capability, refusal.detail);
+    }
   } finally {
     clearTimeout(deadlineTimer);
   }
@@ -648,7 +594,9 @@ async function runStage(run: Run, stageId: string, name: string, deadlineMs: num
     deadlineTimer = setTimeout(() => {
       resolve({
         state: 'unavailable',
-        unavailableReason: `${name} exceeded its ${deadlineMs} ms stage deadline; page visibility over the stage: ${stageVisibilityDetail()}`,
+        unavailableReason: stageId === 'stage.webgl2-render-window.v1'
+          ? 'This test could not collect reliable timings within its time limit.'
+          : `${name} exceeded its ${deadlineMs} ms stage deadline; page visibility over the stage: ${stageVisibilityDetail()}`,
         timedOut: true,
       });
     }, deadlineMs);
@@ -658,11 +606,6 @@ async function runStage(run: Run, stageId: string, name: string, deadlineMs: num
   document.removeEventListener('visibilitychange', observeStageVisibility);
   if (outcome.timedOut && outcome.unavailableReason !== null) {
     cancelStageToken(token, outcome.unavailableReason);
-    if (stageId === 'stage.gpu-compute.v1' && wasm) {
-      run.gpuComputeTimedOut = true;
-      wasm.cancel_gpu_compute();
-    }
-    if (stageId === 'stage.gpu-render-bar.v1') resumeRenderBar(run);
     if (stageId === 'stage.julibrot-slide.v1') {
       const stoppedWork = await workResult;
       if (stoppedWork.state === 'complete') outcome = stoppedWork;
@@ -889,7 +832,7 @@ async function measureCpu(run: Run, token: StageToken) {
         await cooperativeYield(run, token);
       }
       const normalizationNote = spec.unit === 'MiB/s' ? `${MEMCPY_MIB_PER_BASE_INVOCATION} MiB per base invocation × repeat count ÷ batch seconds; reported samples are bandwidth, not elapsed milliseconds` : 'batch elapsed milliseconds ÷ repeat count';
-      completeKernel(run, token, spec.kernel_id, workload, spec.unit, spec.warmup_runs, samples, [TIMER_CAVEAT, `measured timer quantum ${quantum} ms; batch target ${KERNEL_TARGET_TIMER_QUANTA} quanta (${targetElapsedMs} ms)`, `adaptive repeat counts per recorded sample: ${repeatCounts.join(', ')}`, `batch elapsed milliseconds per recorded sample: ${batchElapsedMs.join(', ')}`, `normalization: ${normalizationNote}`, `opaque checksum ${checksum}`, 'the dedicated WebGPU progress renderer was frozen before the CPU stage and no progress frame was scheduled between warmups or timed samples']);
+      completeKernel(run, token, spec.kernel_id, workload, spec.unit, spec.warmup_runs, samples, [TIMER_CAVEAT, `measured timer quantum ${quantum} ms; batch target ${KERNEL_TARGET_TIMER_QUANTA} quanta (${targetElapsedMs} ms)`, `adaptive repeat counts per recorded sample: ${repeatCounts.join(', ')}`, `batch elapsed milliseconds per recorded sample: ${batchElapsedMs.join(', ')}`, `normalization: ${normalizationNote}`, `opaque checksum ${checksum}`, 'the WebGL2 progress renderer was frozen before the CPU stage and no progress frame was scheduled between warmups or timed samples']);
       recorded = true;
     } catch (error) {
       if (tokenActive(run, token)) {
@@ -901,173 +844,6 @@ async function measureCpu(run: Run, token: StageToken) {
     await cooperativeYield(run, token, true);
   }
   telemetry.classList.remove('visible');
-}
-
-function gpuAdapterNotes(facts: GpuFacts): string[] {
-  return [
-    `adapter identity: ${facts.adapter_identity}`,
-    `adapter name: ${facts.name}`,
-    `vendor: ${facts.vendor}`,
-    `architecture: ${facts.architecture}`,
-    `device class: ${facts.device_class}`,
-    `backend: ${facts.backend}`,
-    `timestamp-query: ${facts.timestamp_query}`,
-    `optional features: ${facts.optional_features.length ? facts.optional_features.join(', ') : 'none of timestamp-query, shader-f16, or subgroups exposed'}`,
-    `all wgpu feature flags exposed by the adapter: ${facts.all_exposed_features}`,
-    `limits: max_buffer_size=${facts.max_buffer_size}, max_storage_buffer_binding_size=${facts.max_storage_buffer_binding_size}, max_storage_buffers_per_shader_stage=${facts.max_storage_buffers_per_shader_stage}, max_compute_invocations_per_workgroup=${facts.max_compute_invocations_per_workgroup}, max_compute_workgroup_size_x=${facts.max_compute_workgroup_size_x}, max_compute_workgroups_per_dimension=${facts.max_compute_workgroups_per_dimension}`,
-    'wgpu 24 AdapterInfo does not expose a separate architecture field on the browser WebGPU backend; the report says so instead of guessing from the user agent',
-  ];
-}
-
-function gpuUnavailableInventory(run: Run, token: StageToken, inventory: GpuSpec[], unavailableReason: string): void {
-  unavailableKernel(run, token, 'gpu.adapter-facts.v1', 'compute-only WebGPU Instance → Adapter → Device facts; no surface, window, or renderer', 'facts', unavailableReason);
-  for (const spec of inventory.length ? inventory : GPU_KERNEL_FALLBACK) unavailableKernel(run, token, spec.kernel_id, spec.workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
-}
-
-function normalizedGpuSample(spec: GpuSpec, elapsedMs: number, repeatCount: number, dispatchCount: number): number {
-  if (spec.kernel_id === 'gpu.storage-copy.4m.v1') return GPU_STORAGE_MIB_PER_BASE_INVOCATION * repeatCount * 1000 / elapsedMs;
-  if (spec.kernel_id === 'gpu.dispatch-roundtrip.tiny.v1') return elapsedMs / dispatchCount;
-  return elapsedMs / repeatCount;
-}
-
-async function measureGpuCompute(run: Run, token: StageToken) {
-  if (!wasm) {
-    const unavailableReason = run.wasmFailure || 'diagnostic wasm client is unavailable';
-    gpuUnavailableInventory(run, token, [], unavailableReason);
-    throw new Error(unavailableReason);
-  }
-  const inventory = decode(wasm.gpu_compute_inventory_json(), (value): value is GpuSpec[] => Array.isArray(value) && value.every(isGpuSpec), 'WebGPU compute inventory');
-  if (!Array.isArray(inventory) || inventory.length !== 4) throw new Error('diagnostic wasm returned an invalid WebGPU compute inventory');
-  let facts: GpuFacts;
-  try {
-    progressLabel.textContent = 'GPU compute: requesting an adapter and compiling the named warmup…';
-    facts = decode(await wasm.initialize_gpu_compute_json(), isGpuFacts, 'WebGPU adapter facts');
-    requireActive(run, token);
-  } catch (error) {
-    const unavailableReason = `WebGPU compute initialization unavailable: ${reason(error)}`;
-    if (tokenActive(run, token)) gpuUnavailableInventory(run, token, inventory, unavailableReason);
-    throw new Error(unavailableReason);
-  }
-  completeKernel(
-    run,
-    token,
-    'gpu.adapter-facts.v1',
-    'compute-only wgpu 24 Instance → Adapter → Device; high-performance preference, no compatible surface, fixed shader and pipeline creation before timed dispatches',
-    'facts',
-    0,
-    [],
-    gpuAdapterNotes(facts),
-  );
-  const quantum = run.environment?.timer?.resolution_ms;
-  let completeCount = 0;
-  let deviceFailure = null;
-  let firstFailure = null;
-  for (const [kernelIndex, spec] of inventory.entries()) {
-    requireActive(run, token);
-    const isDispatchRoundTrip = spec.kernel_id === 'gpu.dispatch-roundtrip.tiny.v1';
-    const usesTimestamp = facts.timestamp_query && !isDispatchRoundTrip;
-    const needsWallClock = !usesTimestamp;
-    const targetElapsedMs = usesTimestamp ? GPU_TIMESTAMP_TARGET_MS : (quantum ?? 0) * GPU_TARGET_TIMER_QUANTA;
-    const workload = `${spec.workload}; every reported sample normalizes one adaptive repeated batch to ${isDispatchRoundTrip ? 'one submit-to-completion round trip' : 'one base invocation'}`;
-    if (deviceFailure) {
-      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, deviceFailure, [TIMER_CAVEAT]);
-      continue;
-    }
-    if (needsWallClock && (typeof quantum !== 'number' || !Number.isFinite(quantum) || quantum <= 0)) {
-      const unavailableReason = 'GPU queue completion is unresolvable because the bounded timer probe measured no positive performance.now() transition';
-      firstFailure ||= unavailableReason;
-      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
-      continue;
-    }
-    if (needsWallClock && targetElapsedMs > GPU_MAX_BATCH_TARGET_MS) {
-      const unavailableReason = unresolvableKernelReason(quantum ?? 0, `the GPU ${GPU_TARGET_TIMER_QUANTA}-quantum target is ${targetElapsedMs} ms, above the ${GPU_MAX_BATCH_TARGET_MS} ms batch-target cap`);
-      firstFailure ||= unavailableReason;
-      unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
-      continue;
-    }
-    let recorded = false;
-    try {
-      updateTelemetry(spec.kernel_id, [], run, kernelIndex, inventory.length, spec.sample_runs);
-      for (let index = 0; index < spec.warmup_runs; index += 1) {
-        requireActive(run, token);
-        const warmup = decode(await wasm.run_gpu_compute_json(spec.kernel_id, 1), isGpuRunResult, 'WebGPU warmup result');
-        requireActive(run, token);
-        if (!Number.isFinite(warmup.checksum)) throw new Error(`GPU checksum was non-finite during named warmup ${index + 1}`);
-      }
-      const samples: number[] = [];
-      const repeatCounts: number[] = [];
-      const dispatchTimestampProbes: number[] = [];
-      const kernelStarted = Date.now();
-      let repeatCount = 1;
-      let checksum = 0;
-      let dispatchesPerBase = 0;
-      let timingMethod = '';
-      for (let index = 0; index < spec.sample_runs; index += 1) {
-        requireActive(run, token);
-        while (true) {
-          requireActive(run, token);
-          if (Date.now() - kernelStarted >= GPU_KERNEL_TOTAL_BUDGET_MS) throw new Error(`GPU kernel could not collect ${spec.sample_runs} resolved samples within its ${GPU_KERNEL_TOTAL_BUDGET_MS} ms budget`);
-          const measured = decode(await wasm.run_gpu_compute_json(spec.kernel_id, repeatCount), isGpuRunResult, 'WebGPU measured result');
-          requireActive(run, token);
-          checksum = measured.checksum;
-          if (!Number.isFinite(checksum)) throw new Error(`GPU checksum was non-finite after ${repeatCount} adaptive repeats`);
-          const elapsed = usesTimestamp ? measured.gpu_elapsed_ms : measured.queue_elapsed_ms;
-          if (typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed > 0 && elapsed >= targetElapsedMs) {
-            const normalized = normalizedGpuSample(spec, elapsed, repeatCount, measured.dispatch_count);
-            if (!Number.isFinite(normalized) || normalized <= 0) throw new Error(`GPU timing normalization was non-finite or non-positive after ${repeatCount} repeats`);
-            samples.push(normalized);
-            repeatCounts.push(repeatCount);
-            dispatchesPerBase = measured.dispatch_count / repeatCount;
-            timingMethod = measured.timing_method;
-            if (isDispatchRoundTrip && typeof measured.gpu_elapsed_ms === 'number' && Number.isFinite(measured.gpu_elapsed_ms)) dispatchTimestampProbes.push(measured.gpu_elapsed_ms);
-            updateTelemetry(spec.kernel_id, samples, run, kernelIndex, inventory.length, spec.sample_runs);
-            break;
-          }
-          if (repeatCount >= GPU_MAX_REPEAT_COUNT) {
-            const clock = usesTimestamp ? 'GPU timestamp query' : `measured performance.now() quantum of ${quantum} ms`;
-            throw new Error(`GPU kernel remained unresolvable under the ${clock}: ${GPU_MAX_REPEAT_COUNT} repeats spanned ${elapsed} ms, below the ${targetElapsedMs} ms target`);
-          }
-          const scaled = typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed > 0 ? Math.ceil(repeatCount * targetElapsedMs / elapsed * 1.125) : repeatCount * 8;
-          repeatCount = Math.min(GPU_MAX_REPEAT_COUNT, Math.max(repeatCount + 1, scaled));
-        }
-        await cooperativeYield(run, token);
-      }
-      const timingNote = usesTimestamp
-        ? 'primary samples use WebGPU timestamp-query around the compute pass and exclude submit, queue scheduling, completion-fence mapping, and validation readback time'
-        : isDispatchRoundTrip && facts.timestamp_query
-          ? 'primary samples are submit → 4-byte validation-buffer mapAsync completion-fence wall-clock per round trip because dispatch overhead includes queue and scheduling; a timestamp query on the first tiny shader dispatch is recorded separately'
-          : 'primary samples are submit → 4-byte validation-buffer mapAsync completion-fence wall-clock and include queue/scheduling overhead, GPU execution, the fence copy, and promise/mapping scheduling, but exclude the full validation-buffer mapping after completion';
-      const normalizationNote = spec.kernel_id === 'gpu.storage-copy.4m.v1'
-        ? `${GPU_STORAGE_MIB_PER_BASE_INVOCATION} MiB copied per base invocation × repeat count ÷ primary batch seconds`
-        : isDispatchRoundTrip ? 'primary batch milliseconds ÷ actual sequential dispatch count' : 'primary batch milliseconds ÷ repeat count';
-      const timestampProbeSummary = summarize(dispatchTimestampProbes);
-      const timestampProbeNote = timestampProbeSummary ? `timestamp-query probe of the first tiny shader dispatch in each batch: median ${timestampProbeSummary.median} ms, p95 ${timestampProbeSummary.p95} ms over ${timestampProbeSummary.sample_count} probes` : 'timestamp-query probe: unavailable';
-      completeKernel(run, token, spec.kernel_id, workload, spec.unit, spec.warmup_runs, samples, [TIMER_CAVEAT, '3 named untimed warmups precede the 15 timed samples; the first dispatch absorbs lazy pipeline compilation outside timed regions', timingNote, `timing method: ${timingMethod}`, `adaptive repeat counts per recorded sample: ${repeatCounts.join(', ')}`, `dispatches per base invocation: ${dispatchesPerBase}`, ...(isDispatchRoundTrip ? [timestampProbeNote] : []), `normalization: ${normalizationNote}`, `last validated checksum ${checksum}`, '15 observations report median and p95; thermal state and downclocking can move them, so the report claims no stability beyond this run', 'the progress surface uses a separate logical wgpu device that may map to the same physical adapter; its rAF loop was frozen before compute initialization, warmups, and every timed dispatch']);
-      completeCount += 1;
-      recorded = true;
-    } catch (error) {
-      if (tokenActive(run, token)) {
-        let unavailableReason = reason(error);
-        try {
-          const status = decode(wasm.gpu_compute_status_json(), isGpuStatus, 'WebGPU device status');
-          if (!status.available && status.reason) {
-            unavailableReason = `WebGPU device stopped during the run: ${status.reason}`;
-            deviceFailure = unavailableReason;
-          }
-        } catch (_) {
-          unavailableReason = `${unavailableReason}; WebGPU device status could not be decoded`;
-        }
-        firstFailure ||= unavailableReason;
-        unavailableKernel(run, token, spec.kernel_id, workload, spec.unit, unavailableReason, [TIMER_CAVEAT]);
-        recorded = true;
-      }
-    }
-    if (!recorded) requireActive(run, token);
-    await cooperativeYield(run, token, true);
-  }
-  telemetry.classList.remove('visible');
-  if (deviceFailure) throw new Error(`${deviceFailure}; ${completeCount} earlier timed kernel${completeCount === 1 ? '' : 's'} remain in the report`);
-  if (completeCount === 0) throw new Error(`WebGPU adapter facts were recorded, but no timed compute kernel completed: ${firstFailure || 'no kernel supplied a reason'}`);
 }
 
 function measureFloats(run: Run, token: StageToken) {
@@ -1153,7 +929,7 @@ async function measureRafCadence(run: Run, token: StageToken) {
     'ms',
     0,
     deltas,
-    [`estimated refresh ${Number.isFinite(1000 / baseline) ? (1000 / baseline).toFixed(2) : 'unavailable'} Hz`, `${missedFrames} estimated missed frames`, `document visibility at completion: ${document.visibilityState}`, timerQuantumNote(run, 'requestAnimationFrame cadence'), 'rAF timestamps remain scheduler observations; coarse timer precision can quantize intervals and the refresh estimate', 'the WebGPU progress renderer remained frozen for this timing stage, so its own rAF loop did not compete for callbacks'],
+    [`estimated refresh ${Number.isFinite(1000 / baseline) ? (1000 / baseline).toFixed(2) : 'unavailable'} Hz`, `${missedFrames} estimated missed frames`, `document visibility at completion: ${document.visibilityState}`, timerQuantumNote(run, 'requestAnimationFrame cadence'), 'rAF timestamps remain scheduler observations; coarse timer precision can quantize intervals and the refresh estimate', 'the WebGL2 progress renderer remained frozen for this timing stage, so its own rAF loop did not compete for callbacks'],
   );
   return { refreshHz: 1000 / baseline, missedFrames };
 }
@@ -1189,7 +965,7 @@ async function measureJank(run: Run, token: StageToken) {
     'ms',
     0,
     [burstDuration],
-    [`opaque checksum ${checksum}`, TIMER_CAVEAT, timerQuantumNote(run, 'the 50 ms burst deadline and duration'), 'the actual compute burst may overshoot the displayed 50 ms by roughly one timer quantum plus one arithmetic chunk; quantized values such as 50 ms are bounds, not exact sub-quantum timings', 'the WebGPU progress renderer remained frozen for the controlled burst and its surrounding frame observations'],
+    [`opaque checksum ${checksum}`, TIMER_CAVEAT, timerQuantumNote(run, 'the 50 ms burst deadline and duration'), 'the actual compute burst may overshoot the displayed 50 ms by roughly one timer quantum plus one arithmetic chunk; quantized values such as 50 ms are bounds, not exact sub-quantum timings', 'the WebGL2 progress renderer remained frozen for the controlled burst and its surrounding frame observations'],
   );
   if (beforeFrame == null || document.hidden) {
     unavailableKernel(run, token, 'timing.post-burst-frame-gap.v1', 'requestAnimationFrame interval spanning the controlled 50 ms compute burst', 'ms', frameUnavailableReason || 'requestAnimationFrame timing became unavailable because the document was hidden', [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst')]);
@@ -1205,7 +981,7 @@ async function measureJank(run: Run, token: StageToken) {
       'ms',
       0,
       [afterFrame - beforeFrame],
-      [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst'), 'a coarse timer can quantize the observed frame gap; the report does not claim precision below its measured quantum', 'the WebGPU progress renderer remained frozen across this frame gap'],
+      [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst'), 'a coarse timer can quantize the observed frame gap; the report does not claim precision below its measured quantum', 'the WebGL2 progress renderer remained frozen across this frame gap'],
     );
   } catch (error) {
     unavailableKernel(run, token, 'timing.post-burst-frame-gap.v1', 'requestAnimationFrame interval spanning the controlled 50 ms compute burst', 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'the frame gap spanning the compute burst')]);
@@ -1237,31 +1013,34 @@ async function presentedFrameTimestamp(run: Run, token: StageToken) {
     if (!wasm) throw new Error('diagnostic wasm is unavailable');
     renderState.frames = wasm.render_bar_frame(renderState.displayed);
     if (renderState.frames > before) return timestamp;
+    renderState.skippedAcquisitions += 1;
   }
-  throw new Error('the progress surface skipped eight consecutive acquisition attempts, so visible frame cadence was not measurable');
+  throw new Error('The browser did not provide enough frames to measure this test.');
 }
 
 async function measureRenderPresent(run: Run, token: StageToken) {
-  const workload = '3 untimed visible canvas warmups, then 15 consecutive requestAnimationFrame timestamp intervals whose callbacks each submit and present the fixed 3D progress scene';
-  if (run.gpuComputeTimedOut) {
-    const unavailableReason = 'render cadence was skipped because the earlier WebGPU compute watchdog expired and its device work could still contend for the physical adapter';
-    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
-    throw new Error(unavailableReason);
-  }
+  const workload = 'WebGL2 render callback cadence: 3 untimed warmups, then 15 positive requestAnimationFrame intervals with successful surface handoffs';
+  const factsWorkload = 'WebGL2 adapter and surface facts';
+  if (run.renderFacts) completeKernel(run, token, 'gpu.webgl2-adapter-facts.v1', factsWorkload, 'facts', 0, [], [
+    `adapter identity: ${run.renderFacts.adapter_identity}`,
+    `backend: ${run.renderFacts.backend}; surface format: ${run.renderFacts.surface_format}; drawing buffer ${run.renderFacts.width}x${run.renderFacts.height}`,
+  ]);
+  else unavailableKernel(run, token, 'gpu.webgl2-adapter-facts.v1', factsWorkload, 'facts', run.renderUnavailable || 'WebGL2 renderer unavailable', run.renderFailureDetail ? [run.renderFailureDetail] : []);
   if (document.hidden) {
-    const unavailableReason = 'render cadence is unavailable because the document is hidden and requestAnimationFrame is suspended or throttled';
-    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
+    const unavailableReason = 'Keep this tab visible to measure frame timing.';
+    unavailableKernel(run, token, 'gpu.webgl2-render-cadence.v1', workload, 'ms', unavailableReason);
     throw new Error(unavailableReason);
   }
   if (!renderState || renderState.runId !== run.id) {
-    const unavailableReason = run.renderUnavailable || 'the browser did not initialize the surface-backed WebGPU progress renderer';
-    unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', unavailableReason);
+    const unavailableReason = run.renderUnavailable || 'the browser did not initialize the WebGL2 progress renderer';
+    unavailableKernel(run, token, 'gpu.webgl2-render-cadence.v1', workload, 'ms', unavailableReason, run.renderFailureDetail ? [run.renderFailureDetail] : []);
     throw new Error(unavailableReason);
   }
   pauseRenderBar('measuring its own visible present cadence');
   const framesBefore = renderState.frames;
+  const skipsBefore = renderState.skippedAcquisitions;
   try {
-    updateTelemetry('gpu.render-present.v1', [], run, 0, 1, RENDER_PRESENT_SAMPLES);
+    updateTelemetry('gpu.webgl2-render-cadence.v1', [], run, 0, 1, RENDER_PRESENT_SAMPLES);
     for (let index = 0; index < RENDER_PRESENT_WARMUPS; index += 1) await presentedFrameTimestamp(run, token);
     let previous = await presentedFrameTimestamp(run, token);
     const samples: number[] = [];
@@ -1269,27 +1048,27 @@ async function measureRenderPresent(run: Run, token: StageToken) {
       const timestamp = await presentedFrameTimestamp(run, token);
       const delta = timestamp - previous;
       if (!Number.isFinite(delta) || delta <= 0) {
-        throw new Error(`canvas cadence was unresolvable under the measured performance.now() quantum of ${run.environment?.timer?.resolution_ms ?? 'unknown'} ms`);
+        throw new Error('This test could not collect reliable timings within its time limit.');
       }
       samples.push(delta);
       previous = timestamp;
-      updateTelemetry('gpu.render-present.v1', samples, run, 0, 1, RENDER_PRESENT_SAMPLES);
+      updateTelemetry('gpu.webgl2-render-cadence.v1', samples, run, 0, 1, RENDER_PRESENT_SAMPLES);
     }
     const presented = renderState.frames - framesBefore;
-    completeKernel(run, token, 'gpu.render-present.v1', workload, 'ms', RENDER_PRESENT_WARMUPS, samples, [
+    completeKernel(run, token, 'gpu.webgl2-render-cadence.v1', workload, 'ms', RENDER_PRESENT_WARMUPS, samples, [
       TIMER_CAVEAT,
       timerQuantumNote(run, 'canvas presentation cadence'),
       `frames presented during kernel: ${presented}`,
+      `skipped surface acquisitions during kernel: ${renderState.skippedAcquisitions - skipsBefore}`,
       `render adapter identity: ${renderState.facts.adapter_identity}`,
       `surface format: ${renderState.facts.surface_format}; drawing buffer ${renderState.facts.width}x${renderState.facts.height}`,
-      `device policy: ${renderState.facts.device_policy}`,
+      `backend: ${renderState.facts.backend}; app version: ${wasm?.package_version() ?? "unavailable"}`,
       'present cadence includes requestAnimationFrame scheduling, compositor/vsync pacing, surface acquisition, queue submission, and the browser presentation path; it is a display-path fact, not shader execution time',
-      'the surface renderer owns a separate logical wgpu device from compute; the compute stage had completed before this visible-only measurement began',
       `document visibility at completion: ${document.visibilityState}`,
     ]);
   } catch (error) {
-    if (tokenActive(run, token) && !run.kernels.some(kernel => kernel.kernel_id === 'gpu.render-present.v1')) {
-      unavailableKernel(run, token, 'gpu.render-present.v1', workload, 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'canvas presentation cadence')]);
+    if (tokenActive(run, token) && !run.kernels.some(kernel => kernel.kernel_id === 'gpu.webgl2-render-cadence.v1')) {
+      unavailableKernel(run, token, 'gpu.webgl2-render-cadence.v1', workload, 'ms', reason(error), [TIMER_CAVEAT, timerQuantumNote(run, 'canvas presentation cadence')]);
     }
     throw error;
   } finally {
@@ -2415,7 +2194,7 @@ async function runSuite(run: Run) {
     await loadWasm(run);
     if (activeRun !== run || !run.running) return;
     if (JULIBROT_STAGE_ONLY) {
-      await runStage(run, ...STAGES[8], measureJulibrotSlide);
+      await runStage(run, ...STAGES[7], measureJulibrotSlide);
       return;
     }
     await initializeRenderWindow(run);
@@ -2444,28 +2223,27 @@ async function runSuite(run: Run) {
       requireActive(currentRun, token);
       currentRun.capabilities = wasmCapabilities();
     });
-    pauseRenderBar('CPU and GPU compute measurements have the laboratory');
+    pauseRenderBar('CPU and float measurements have the laboratory');
     try {
       await runStage(run, ...STAGES[2], measureCpu);
-      await runStage(run, ...STAGES[3], measureGpuCompute);
+      await runStage(run, ...STAGES[3], async (currentRun, token) => measureFloats(currentRun, token));
     } finally {
       resumeRenderBar(run);
     }
-    await runStage(run, ...STAGES[4], async (currentRun, token) => measureFloats(currentRun, token));
     pauseRenderBar('display and main-thread timing measurements have the laboratory');
     try {
-      await runStage(run, ...STAGES[5], measureTiming);
+      await runStage(run, ...STAGES[4], measureTiming);
     } finally {
       resumeRenderBar(run);
     }
-    await runStage(run, ...STAGES[6], measureRenderPresent);
-    await runStage(run, ...STAGES[7], async (currentRun, token) => {
-      unavailableKernel(currentRun, token, 'gpu.ember-fixed-scene.v1', 'fixed instanced ember-engine scene rendered offscreen for a multi-second frame-time distribution', 'ms', GPU_UNAVAILABLE);
-      throw new Error(GPU_UNAVAILABLE);
+    await runStage(run, ...STAGES[5], measureRenderPresent);
+    await runStage(run, ...STAGES[6], async (currentRun, token) => {
+      unavailableKernel(currentRun, token, 'gpu.ember-fixed-scene.v1', 'fixed instanced ember-engine scene rendered offscreen for a multi-second frame-time distribution', 'ms', CALIBRATION_UNAVAILABLE);
+      throw new Error(CALIBRATION_UNAVAILABLE);
     });
     pauseRenderBar('the Julibrot slide measurement has the laboratory');
     try {
-      await runStage(run, ...STAGES[8], measureJulibrotSlide);
+      await runStage(run, ...STAGES[7], measureJulibrotSlide);
     } finally {
       resumeRenderBar(run);
     }
@@ -2546,8 +2324,8 @@ function beginRun(guess: number | null) {
     faerWasm: { ...DEFAULT_FAER_VERDICT },
     wasmFailure: null,
     renderUnavailable: null,
+    renderFailureDetail: null,
     renderFacts: null,
-    gpuComputeTimedOut: false,
     julibrotSummary: null,
     currentStageIndex: 0,
     guess,

@@ -31,7 +31,9 @@ pub use environment::{Environment, Particle, Weather};
 pub use feedback::{Feedback, Rumble};
 pub use input::{InputState, PadButton, PadState};
 pub use occlusion::{OcclusionBox, OcclusionField, OcclusionSettings};
-pub use renderer::{Camera, Fog, Frame, Instance, MeshData, MeshVertex, Surface, TextureData};
+pub use renderer::{
+    Camera, Fog, Frame, Instance, MeshData, MeshVertex, Renderer, Surface, TextureData,
+};
 
 // Re-exported so game code doesn't need its own winit/glam dependency for
 // the common cases.

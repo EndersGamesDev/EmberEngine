@@ -52,12 +52,8 @@ def build_invocations(source, owner):
                 raise SystemExit(f'{owner}: unknown dynamic browser package')
             for package in sorted(stage_packages):
                 expanded = [package if item == '$package' else item for item in selected]
-                if 'what-is-this' in expanded and len(set(expanded)) != 1:
-                    raise SystemExit(f'{owner}: what-is-this must build separately')
                 yield expanded
         else:
-            if 'what-is-this' in selected and len(set(selected)) != 1:
-                raise SystemExit(f'{owner}: what-is-this must build separately')
             yield selected
 
 invocations = list(build_invocations(stage, 'deploy/stage-wasm-types.sh'))
@@ -68,21 +64,10 @@ for manifest in (root / 'crates/labs').rglob('Cargo.toml'):
     with manifest.open('rb') as stream:
         packages.add(tomllib.load(stream)['package']['name'])
 
-# One temporary exception, and no configurable allowlist: What Is This still
-# measures WebGPU compute until its 1.1.0 replacement removes this clause.
-exception = 'what-is-this'
-requirements = (root / 'docs/minimum-requirements.md').read_text(encoding='utf-8')
-if f'Only the live `{exception}` package may resolve' not in requirements:
-    raise SystemExit('GPU exception lacks its minimum-requirements statement')
-if exception not in packages or not invocations:
-    raise SystemExit('GPU exception is absent from deploy package inventory')
-
 def features(output):
     return set(re.findall(r'wgpu feature "([^"]+)"', output))
 
 def check(package, resolved):
-    if package == exception:
-        return {'webgpu', 'wgsl'} <= resolved and 'default' not in resolved
     return 'webgpu' not in resolved and 'default' not in resolved and (
         not resolved or 'webgl' in resolved
     )
@@ -115,26 +100,12 @@ for selected in invocations:
     ):
         raise SystemExit(f'{selected}: browser build resolves forbidden wgpu features')
 
-try:
-    list(build_invocations('cargo build --target wasm32-unknown-unknown --release '
-                           '-p arena -p what-is-this --lib', 'deploy/deploy-pages.sh'))
-except SystemExit as error:
-    assert 'what-is-this must build separately' in str(error)
-else:
-    raise SystemExit('combined What Is This build fixture was accepted')
+assert list(build_invocations('timed_step browser cargo build --target wasm32-unknown-unknown '
+                              '--release -p arena -p what-is-this --lib', 'deploy/deploy-pages.sh')) == [['arena', 'what-is-this']]
 
-try:
-    list(build_invocations('timed_step browser cargo build --target wasm32-unknown-unknown '
-                           '--release -p arena -p what-is-this --lib', 'deploy/deploy-pages.sh'))
-except SystemExit as error:
-    assert 'what-is-this must build separately' in str(error)
-else:
-    raise SystemExit('wrapped combined What Is This build fixture was accepted')
-
-# A restored wgpu default necessarily restores webgpu; a second exception is
-# rejected by the same predicate. These are refusal fixtures, not a bypass.
+# A restored wgpu default or any WebGPU feature is rejected for every package.
 assert not check('arena', features('wgpu feature "default"\nwgpu feature "webgpu"\n'))
-assert not check('another-exception', features('wgpu feature "webgpu"\n'))
+assert not check('what-is-this', features('wgpu feature "webgpu"\n'))
 
 def browser_initializers(source):
     lines = source.splitlines()
@@ -158,8 +129,6 @@ for manifest in (root / 'crates').rglob('Cargo.toml'):
     with manifest.open('rb') as stream:
         manifest_by_package[tomllib.load(stream)['package']['name']] = manifest.parent
 for package in sorted(packages | {'ember-engine'}):
-    if package == exception:
-        continue
     directory = manifest_by_package.get(package)
     if directory is None:
         continue

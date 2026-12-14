@@ -7,8 +7,6 @@ mod kernels;
 
 // Keep the wasm-only module declarations after the shared modules.
 #[cfg(target_arch = "wasm32")]
-mod gpu;
-
 #[cfg(target_arch = "wasm32")]
 mod render_bar;
 
@@ -72,35 +70,6 @@ fn best_memcpy(report: &DiagnosticReport) -> Option<&KernelMeasurement> {
         })
 }
 
-fn complete_gpu_compute(report: &DiagnosticReport) -> Vec<&KernelMeasurement> {
-    report
-        .kernels
-        .iter()
-        .filter(|kernel| {
-            matches!(
-                kernel.kernel_id.as_str(),
-                "gpu.compute-rank4-soa.n256.v1"
-                    | "gpu.compute-rank4-soa.n1024.v1"
-                    | "gpu.storage-copy.4m.v1"
-                    | "gpu.dispatch-roundtrip.tiny.v1"
-            ) && kernel.status == KernelStatus::Complete
-        })
-        .collect()
-}
-
-fn gpu_adapter_identity(report: &DiagnosticReport) -> Option<&str> {
-    report
-        .kernels
-        .iter()
-        .find(|kernel| kernel.kernel_id == "gpu.adapter-facts.v1")
-        .and_then(|kernel| {
-            kernel
-                .notes
-                .iter()
-                .find_map(|note| note.strip_prefix("adapter identity: "))
-        })
-}
-
 fn render_present_frames(kernel: &KernelMeasurement) -> Option<u32> {
     kernel.notes.iter().find_map(|note| {
         note.strip_prefix("frames presented during kernel: ")
@@ -113,7 +82,7 @@ fn complete_render_present(report: &DiagnosticReport) -> Option<(&KernelMeasurem
         .kernels
         .iter()
         .find(|kernel| {
-            kernel.kernel_id == "gpu.render-present.v1"
+            kernel.kernel_id == "gpu.webgl2-render-cadence.v1"
                 && kernel.status == KernelStatus::Complete
                 && kernel
                     .summary
@@ -164,9 +133,8 @@ pub fn bar_progress(
 /// `fma-contractor` and `strict-multiplier` mirror the contraction bit; `timer-truthful` requires
 /// a measured timer quantum no larger than 0.1 ms while `timer-coy` covers coarser or unobserved
 /// clocks; `thread-rich` requires at least eight exposed logical processors; and `memory-mover`
-/// requires a complete memcpy kernel with a finite positive median; `gpu-compute` requires at least
-/// one complete timed WebGPU compute kernel and cites the adapter identity recorded by
-/// `gpu.adapter-facts.v1`; and `gpu-render` requires a complete `gpu.render-present.v1` record with
+/// requires a complete memcpy kernel with a finite positive median; `gpu-render` requires a complete
+/// `gpu.webgl2-render-cadence.v1` record with
 /// a positive measured cadence and a positive frame count in its notes. Observations use the same
 /// report facts and never invent a score or substitute measurement.
 #[must_use]
@@ -267,50 +235,6 @@ pub fn derive_verdict(report: &DiagnosticReport) -> VerdictPersonality {
         });
     }
 
-    let complete_gpu = complete_gpu_compute(report);
-    if !complete_gpu.is_empty() {
-        let identity = gpu_adapter_identity(report).unwrap_or("adapter identity not exposed");
-        observations.push(VerdictObservation {
-            text: format!(
-                "WebGPU compute woke up on {identity} and completed {} timed kernel{} — no surface or window required.",
-                complete_gpu.len(),
-                if complete_gpu.len() == 1 { "" } else { "s" }
-            ),
-        });
-        if let Some(storage) = complete_gpu.iter().find(|kernel| {
-            kernel.kernel_id == "gpu.storage-copy.4m.v1"
-                && kernel
-                    .summary
-                    .is_some_and(|summary| summary.median.is_finite() && summary.median > 0.0)
-        }) {
-            let median_mib = storage
-                .summary
-                .map(|summary| summary.median)
-                .unwrap_or_default();
-            observations.push(VerdictObservation {
-                text: format!(
-                    "Your GPU moved {:.3} GiB/s through its storage buffers in {} — queue overhead is counted when timestamp queries are absent.",
-                    median_mib / 1_024.0,
-                    storage.kernel_id
-                ),
-            });
-        }
-    } else if let Some(stage) = report
-        .stages
-        .iter()
-        .find(|stage| stage.stage_id == "stage.gpu-compute.v1")
-    {
-        observations.push(VerdictObservation {
-            text: format!(
-                "WebGPU compute declined with a shrug: {}",
-                stage
-                    .unavailable_reason
-                    .as_deref()
-                    .unwrap_or("no timed compute kernel completed")
-            ),
-        });
-    }
-
     if let Some((kernel, frames)) = complete_render_present(report) {
         let median = kernel
             .summary
@@ -324,7 +248,7 @@ pub fn derive_verdict(report: &DiagnosticReport) -> VerdictPersonality {
     } else if let Some(kernel) = report
         .kernels
         .iter()
-        .find(|kernel| kernel.kernel_id == "gpu.render-present.v1")
+        .find(|kernel| kernel.kernel_id == "gpu.webgl2-render-cadence.v1")
     {
         observations.push(VerdictObservation {
             text: format!(
@@ -468,19 +392,6 @@ pub fn derive_verdict(report: &DiagnosticReport) -> VerdictPersonality {
             measurement: format!("{} median: {median:.2} MiB/s", kernel.kernel_id),
         });
     }
-    if !complete_gpu.is_empty() {
-        let identity = gpu_adapter_identity(report).unwrap_or("adapter identity not exposed");
-        badges.push(VerdictBadge {
-            id: "gpu-compute",
-            name: "Compute Awake",
-            glyph: "GC",
-            measurement: format!(
-                "{} timed WebGPU compute kernel{} completed on {identity}",
-                complete_gpu.len(),
-                if complete_gpu.len() == 1 { "" } else { "s" }
-            ),
-        });
-    }
     if let Some((kernel, frames)) = complete_render_present(report) {
         let median = kernel
             .summary
@@ -554,6 +465,57 @@ mod tests {
                 serde_json::to_value(decoded).expect("frozen type serializes"),
                 value
             );
+        }
+    }
+
+    #[test]
+    fn schema_one_consumers_accept_old_and_webgl2_measurement_ids() {
+        use ember_boundary::{View, json_schema};
+        use ember_game_what_is_this_v1::{ClientMessage, MAX_INNER_FRAME_BYTES, ServerMessage};
+
+        let schema = json_schema::<report_boundary::DiagnosticReport>(View::Input);
+        let validator = jsonschema::validator_for(&schema).expect("mirror schema compiles");
+        for (stage_id, kernel_id) in [
+            ("stage.gpu-render-bar.v1", "gpu.render-present.v1"),
+            (
+                "stage.webgl2-render-window.v1",
+                "gpu.webgl2-render-cadence.v1",
+            ),
+        ] {
+            let mut report = sample_report();
+            report.stages.push(StageReport {
+                stage_id: stage_id.to_string(),
+                name: "render window".to_string(),
+                status: StageStatus::Complete,
+                unavailable_reason: None,
+                duration_ms: 20.0,
+            });
+            report.kernels[0].kernel_id = kernel_id.to_string();
+            report.validate().expect("frozen receiver accepts the ID");
+            let value = serde_json::to_value(&report).expect("report serializes");
+            validator
+                .validate(&value)
+                .expect("boundary schema accepts the ID");
+            drop(
+                serde_json::from_value::<report_boundary::DiagnosticReport>(value.clone())
+                    .expect("boundary accepts the ID"),
+            );
+            let decoded: DiagnosticReport =
+                serde_json::from_value(value).expect("frozen type accepts the ID");
+            decoded
+                .validate()
+                .expect("frozen receiver accepts round trip");
+            let envelope = serde_json::to_vec(&ClientMessage::SubmitReport {
+                report: Box::new(decoded),
+            })
+            .expect("protocol envelope serializes");
+            assert!(envelope.len() <= MAX_INNER_FRAME_BYTES);
+            drop(
+                serde_json::from_slice::<ClientMessage>(&envelope)
+                    .expect("receiver decodes envelope"),
+            );
+            let receipt = br#"{"type":"accepted","receipt_id":"fixture-receipt"}"#;
+            drop(serde_json::from_slice::<ServerMessage>(receipt).expect("page decodes receipt"));
         }
     }
 
@@ -744,54 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn gpu_compute_personality_cites_adapter_and_measured_bandwidth() {
-        let mut report = sample_report();
-        report.kernels.push(KernelMeasurement {
-            kernel_id: "gpu.adapter-facts.v1".to_string(),
-            workload: "compute-only adapter facts".to_string(),
-            unit: "facts".to_string(),
-            warmup_runs: 0,
-            status: KernelStatus::Complete,
-            unavailable_reason: None,
-            raw_samples: Vec::new(),
-            summary: None,
-            notes: vec!["adapter identity: Test Adapter (DiscreteGpu)".to_string()],
-        });
-        report.kernels.push(KernelMeasurement {
-            kernel_id: "gpu.storage-copy.4m.v1".to_string(),
-            workload: "16 MiB storage-buffer copy".to_string(),
-            unit: "MiB/s".to_string(),
-            warmup_runs: 3,
-            status: KernelStatus::Complete,
-            unavailable_reason: None,
-            raw_samples: vec![2_048.0],
-            summary: Some(SummaryStats {
-                sample_count: 1,
-                median: 2_048.0,
-                p95: 2_048.0,
-                min: 2_048.0,
-                max: 2_048.0,
-            }),
-            notes: Vec::new(),
-        });
-        let verdict = derive_verdict(&report);
-        let badge = verdict
-            .badges
-            .iter()
-            .find(|badge| badge.id == "gpu-compute")
-            .expect("the complete GPU kernel earns the compute badge");
-        assert!(badge.measurement.contains("Test Adapter"));
-        let text = verdict
-            .observations
-            .iter()
-            .map(|observation| observation.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(text.contains("Test Adapter"));
-        assert!(text.contains("2.000 GiB/s"));
-    }
-
-    #[test]
     fn bar_progress_uses_only_completed_real_work() {
         assert_eq!(bar_progress(0, 0, 0, 0, 0, 0), 0.0);
         assert_eq!(bar_progress(8, 8, 0, 0, 0, 0), 1.0);
@@ -803,7 +717,7 @@ mod tests {
     fn render_badge_and_observation_cite_presented_frames() {
         let mut report = sample_report();
         report.kernels.push(KernelMeasurement {
-            kernel_id: "gpu.render-present.v1".to_string(),
+            kernel_id: "gpu.webgl2-render-cadence.v1".to_string(),
             workload: "15 visible canvas presents".to_string(),
             unit: "ms".to_string(),
             warmup_runs: 3,
@@ -910,7 +824,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../web/games/what-is-this/v1/index.html"
         ));
-        assert!(page.contains("Nine stages reveal"));
+        assert!(page.contains("Eight stages reveal"));
         assert!(page.contains("data-stage=\"stage.julibrot-slide.v1\""));
         assert!(page.contains("id=\"julibrot-result\""));
         assert!(page.contains("The game drove the same-origin Julibrot lab at labs/julibrot/, read the lab's own Facts display, and recorded none of your input."));
