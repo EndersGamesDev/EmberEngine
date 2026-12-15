@@ -677,7 +677,7 @@ pub struct Renderer {
     present_layout: wgpu::BindGroupLayout,
     present_bind: wgpu::BindGroup,
     present_sampler: wgpu::Sampler,
-    /// Set when the surface format itself is non-sRGB (WebGPU canvases):
+    /// Set when the surface offers no sRGB format and its format has an sRGB variant:
     /// the present pass renders into an sRGB reinterpreting view.
     surface_view_format: Option<wgpu::TextureFormat>,
     // Keep the validated runtime products beside the pipelines they created.
@@ -1062,8 +1062,8 @@ impl Renderer {
             {
                 config.format = srgb;
             } else {
-                // WebGPU canvases expose only non-sRGB formats; render the
-                // present pass into an sRGB *view* of the surface instead.
+                // This surface offers no sRGB format; render the present pass
+                // into an sRGB *view* of the surface instead.
                 let srgb = config.format.add_srgb_suffix();
                 if srgb != config.format {
                     config.view_formats.push(srgb);
