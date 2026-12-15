@@ -1604,4 +1604,5 @@ else
     exit "$status"
 fi
 
-"$PYTHON_BIN" "$HERE/repository_shader_check.py" --root "$ROOT"
+"$PYTHON_BIN" "$HERE/repository_shader_check.py" --root "$ROOT" || exit 1
+"${CARGO:-cargo}" test --locked -p ember-julibrot-present --lib every_present_shader_translates_for_webgl2 || exit 1

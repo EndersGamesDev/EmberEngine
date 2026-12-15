@@ -165,14 +165,56 @@ mod production_validation {
     use super::{present_shader, scene_shader};
     use ember_shader::{ENGINE_PRESENT_TEMPLATE, ENGINE_SCENE_TEMPLATE};
 
+    fn browser_shader_translates_for_webgl2(source: &str) {
+        let module =
+            naga::front::wgsl::parse_str(source).expect("engine browser shader must parse");
+        let information = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("engine browser shader must fit the required capabilities");
+        for entry in &module.entry_points {
+            let options = naga::back::glsl::Options {
+                version: naga::back::glsl::Version::Embedded {
+                    version: 300,
+                    is_webgl: true,
+                },
+                writer_flags: naga::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE
+                    | naga::back::glsl::WriterFlags::FORCE_POINT_SIZE,
+                ..Default::default()
+            };
+            let pipeline = naga::back::glsl::PipelineOptions {
+                shader_stage: entry.stage,
+                entry_point: entry.name.clone(),
+                multiview: None,
+            };
+            let mut output = String::new();
+            naga::back::glsl::Writer::new(
+                &mut output,
+                &module,
+                &information,
+                &options,
+                &pipeline,
+                naga::proc::BoundsCheckPolicies::default(),
+            )
+            .expect("engine browser shader must lower to WebGL2 GLSL")
+            .write()
+            .expect("engine browser GLSL must write");
+            assert!(output.starts_with("#version 300 es"));
+        }
+    }
+
     ::ember_shader::production_template_test!(
         ENGINE_SCENE_TEMPLATE,
         scene_shader,
         production_template_scene_shader_renders_and_validates,
+        browser_shader_translates_for_webgl2,
     );
     ::ember_shader::production_template_test!(
         ENGINE_PRESENT_TEMPLATE,
         present_shader,
         production_template_present_shader_renders_and_validates,
+        browser_shader_translates_for_webgl2,
     );
 }

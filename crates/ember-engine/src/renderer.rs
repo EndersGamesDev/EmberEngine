@@ -1004,7 +1004,7 @@ impl Renderer {
             }
         }
 
-        // On the web the GL/WebGL2 fallback path has tighter limits; request
+        // On the web the required GL/WebGL2 path has tighter limits; request
         // only what that path can give so one code path runs everywhere.
         let required_limits = if cfg!(target_arch = "wasm32") {
             wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
@@ -1150,7 +1150,7 @@ impl Renderer {
 
         let make_bind = |data: &TextureData, label: &str| -> wgpu::BindGroup {
             // The whole chain is uploaded, not just level 0: wgpu's GL
-            // backend (the WebGL2 fallback) allocates storage for every
+            // backend (the WebGL2 path) allocates storage for every
             // declared level and samples garbage from any it never received.
             let (mip_level_count, levels) = mip_chain(data);
             let tex = device.create_texture_with_data(
