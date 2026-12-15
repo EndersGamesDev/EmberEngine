@@ -439,7 +439,7 @@ inline = b'<script>\n' + bootstrap.read_bytes() + b'</script>'
 assert markup.count(inline) == 1, 'candidate bootstrap differs from emitted bytes'
 assert markup.index(b'<meta charset="utf-8">') < markup.index(inline) < markup.index(b'<script type="module">')
 assert markup.index(inline) < markup.index(b"import init from './pkg/pong.js';")
-assert b'The original game bundle has been checked on WebGL2 through play and one scene or level change.' in markup
+assert b'The original game bundle has been checked on WebGL2 through play and one transition named in the linked record.' in markup
 assert b'/blob/deadbee/docs/retained-webgl2-admissions.md#pong-v1' in markup
 assert b'Uses the original game bundle on WebGL2.' in markup
 PY

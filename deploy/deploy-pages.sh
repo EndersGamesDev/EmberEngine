@@ -592,7 +592,7 @@ bootstrap = bootstrap_path.read_bytes()
 notices = {
     "D": "This archived version keeps its original graphics behavior; WebGL2-only play has not been verified.",
     "F": "This archived version keeps its original graphics behavior; the WebGL2-only play check did not pass.",
-    "A": "The original game bundle has been checked on WebGL2 through play and one scene or level change.",
+    "A": "The original game bundle has been checked on WebGL2 through play and one transition named in the linked record.",
 }
 
 class AnchorClose(HTMLParser):
@@ -1291,7 +1291,7 @@ def checked_graphics(slot, state, actual, source_markup):
     text = {
         "D": b"This archived version keeps its original graphics behavior; WebGL2-only play has not been verified.",
         "F": b"This archived version keeps its original graphics behavior; the WebGL2-only play check did not pass.",
-        "A": b"The original game bundle has been checked on WebGL2 through play and one scene or level change.",
+        "A": b"The original game bundle has been checked on WebGL2 through play and one transition named in the linked record.",
     }["A" if state == "C" or state.startswith("A@") else state]
     decoded = actual.decode("utf-8")
     positions = WaitIds(decoded, target)
