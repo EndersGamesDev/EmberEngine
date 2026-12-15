@@ -531,6 +531,24 @@ function unwrap(expression) {
   return current;
 }
 
+function memberName(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && node.argumentExpression
+    && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+  return null;
+}
+
+function directNavigator(node) {
+  let expression = node;
+  while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)
+    || ts.isSatisfiesExpression(expression) || ts.isTypeAssertionExpression(expression)
+    || ts.isNonNullExpression(expression)) expression = expression.expression;
+  if (ts.isIdentifier(expression)) return expression.text === 'navigator';
+  return memberName(expression) === 'navigator'
+    && ts.isIdentifier(expression.expression)
+    && ['window', 'globalThis', 'self'].includes(expression.expression.text);
+}
+
 function declarationCandidates(sourcePath, specifier) {
   const resolved = path.resolve(path.dirname(sourcePath), specifier);
   const extension = path.extname(resolved);
@@ -1074,6 +1092,19 @@ function scan(file) {
   }
   function visit(node) {
     if (node.kind === ts.SyntaxKind.AnyKeyword) reject(source, node, 'forbidden AnyKeyword');
+    if (memberName(node) === 'gpu' && directNavigator(node.expression)) {
+      reject(source, node, 'direct navigator.gpu access is forbidden in browser source');
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword
+      && ts.isStringLiteralLike(node.left) && node.left.text === 'gpu'
+      && directNavigator(node.right)) {
+      reject(source, node, "'gpu' in navigator is forbidden in browser source");
+    }
+    if (ts.isCallExpression(node) && memberName(node.expression) === 'getContext'
+      && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0])
+      && node.arguments[0].text.toLowerCase() === 'webgpu') {
+      reject(source, node, "getContext('webgpu') is forbidden in browser source");
+    }
     if (ts.isAsExpression(node)) {
       const inner = unwrap(node.expression);
       if (ts.isAsExpression(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
@@ -1146,6 +1177,50 @@ mapfile -d '' production_sources < <(
         ! -name '*.test.ts' ! -name '*.test.mts' ! -name '*.test.cts' \
         -print0 2>/dev/null | LC_ALL=C sort -z
 )
+hand_written_browser_paths() {
+"$PY" - <<'PY'
+import json
+import subprocess
+import sys
+
+catalog = json.load(open('web/games.json', encoding='utf-8'))
+live_roots = tuple(
+    'web/' + version['path']
+    for game in catalog['games']
+    for version in game['versions']
+    if version.get('live') is True
+)
+tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', 'web'])
+for path in tracked.decode().split('\0'):
+    if not path.endswith(('.js', '.mjs', '.cjs')):
+        continue
+    landing = path.count('/') == 3 and path.startswith(('web/games/arena/', 'web/games/league/'))
+    if path.count('/') == 1 or path.startswith('web/labs/') or path.startswith(live_roots) or landing:
+        sys.stdout.buffer.write(path.encode() + b'\0')
+PY
+}
+mapfile -d '' hand_written_browser_sources < <(hand_written_browser_paths)
+selection_root="$TMP/browser-source-selection"
+mkdir -p "$selection_root/web"
+cat > "$selection_root/web/games.json" <<'JSON'
+{"games":[{"versions":[{"path":"games/arena/v31/","live":true}]}]}
+JSON
+for source_path in web/entry.js web/labs/unlisted/demo.js web/games/arena/landing.js \
+    web/games/league/landing.js web/games/arena/v31/main.js web/games/arena/v30/old.js; do
+    mkdir -p "$selection_root/${source_path%/*}"
+    : > "$selection_root/$source_path"
+done
+git -C "$selection_root" init -q
+git -C "$selection_root" add web
+printf '%s\n' web/entry.js web/labs/unlisted/demo.js web/games/arena/landing.js \
+    web/games/league/landing.js web/games/arena/v31/main.js | LC_ALL=C sort > "$TMP/selection-expected"
+(cd "$selection_root" && hand_written_browser_paths) | tr '\0' '\n' > "$TMP/selection-actual"
+if diff -u "$TMP/selection-expected" "$TMP/selection-actual"; then
+    ok "browser source selection includes root, live game, lab and landing scripts but excludes frozen games"
+else
+    bad "browser source selection missed a current source or included a frozen game"
+fi
+production_sources+=("${hand_written_browser_sources[@]}")
 if [ "${#production_sources[@]}" -eq 0 ]; then
     bad "the generator rendered no production TypeScript sources"
 elif source_ast_gate "${production_sources[@]}"; then
@@ -1181,8 +1256,37 @@ ast_fixture typescript-any "forbidden AnyKeyword"
 ast_fixture typescript-ignore "forbidden directive @ts-ignore"
 ast_fixture typescript-expect-error "forbidden directive @ts-expect-error"
 ast_fixture typescript-double-assertion "double assertion through unknown"
+ast_fixture typescript-direct-navigator-gpu "direct navigator.gpu access is forbidden"
+gpu_line=0
+while IFS= read -r gpu_form; do
+    gpu_line=$((gpu_line + 1))
+    printf '%s\n' "$gpu_form" > "$TMP/ast/direct-gpu-form.ts"
+    if source_ast_gate "$TMP/ast/direct-gpu-form.ts" > "$TMP/direct-gpu-form.log" 2>&1; then
+        bad "direct navigator GPU form $gpu_line was accepted"
+    elif [[ "$gpu_form" == "'gpu' in navigator;" ]]; then
+        contains "$(cat "$TMP/direct-gpu-form.log")" "'gpu' in navigator is forbidden" \
+            "direct navigator GPU probe form $gpu_line is refused"
+    else
+        contains "$(cat "$TMP/direct-gpu-form.log")" "direct navigator.gpu access is forbidden" \
+            "direct navigator GPU access form $gpu_line is refused"
+    fi
+done < deploy/tests/fixtures/typescript-direct-navigator-gpu.ts.j2
+ast_fixture typescript-direct-webgpu-context "getContext('webgpu') is forbidden"
 ast_fixture typescript-extensionless-import "relative import must name an emitted extension"
 ast_fixture typescript-source-import "relative import names a TypeScript source extension"
+cp deploy/tests/fixtures/typescript-gpu-mentions-allowed.ts.j2 "$TMP/ast/gpu-mentions-allowed.ts"
+if source_ast_gate "$TMP/ast/gpu-mentions-allowed.ts"; then
+    ok "quoted GPU API names and WebGL2 context requests stay allowed"
+else
+    bad "quoted GPU API names or WebGL2 context requests were refused"
+fi
+cp deploy/tests/fixtures/typescript-direct-webgpu-context.ts.j2 "$TMP/ast/hand-written-browser.js"
+if source_ast_gate "$TMP/ast/hand-written-browser.js" > "$TMP/hand-written-browser.log" 2>&1; then
+    bad "a hand-written browser script requested WebGPU without refusal"
+else
+    contains "$(cat "$TMP/hand-written-browser.log")" "getContext('webgpu') is forbidden" \
+        "hand-written browser scripts receive the same direct API check"
+fi
 mkdir -p "$TMP/ast/tools"
 cp deploy/tests/fixtures/typescript-browser-module-value.browser.ts.j2 "$TMP/ast/tools/module-value.browser.ts"
 if source_ast_gate "$TMP/ast/tools/module-value.browser.ts" > "$TMP/browser-module-value.log" 2>&1; then

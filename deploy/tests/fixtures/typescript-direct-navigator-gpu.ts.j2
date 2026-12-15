@@ -1,0 +1,8 @@
+navigator.gpu;
+(navigator as Navigator & { gpu?: unknown }).gpu;
+navigator['gpu'];
+window.navigator.gpu;
+'gpu' in navigator;
+navigator!.gpu;
+(navigator satisfies Navigator).gpu;
+(<Navigator>navigator).gpu;
