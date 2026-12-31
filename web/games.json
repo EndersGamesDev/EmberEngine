@@ -459,7 +459,7 @@
           "version": "1.1.0",
           "path": "games/what-is-this/v1/",
           "live": true,
-          "note": "The eight-stage diagnostic now renders its progress bar on WebGL2 without WebGPU compute; its report stays downloadable and submission remains optional."
+          "note": "The eight-stage diagnostic now draws its progress bar with WebGL2 and no longer needs WebGPU; it offers a report, and sending it stays optional."
         }
       ]
     },
@@ -475,7 +475,7 @@
           "version": "1.4.0",
           "path": "labs/julibrot/",
           "live": true,
-          "note": "Julibrot's slice viewer now uses a WebGL2-only browser build; deep navigation, covering relief zoom imagery and scene completion remain."
+          "note": "Julibrot's slice viewer now needs only WebGL2 and says so when it is unavailable; deep navigation and relief zoom remain."
         }
       ]
     }

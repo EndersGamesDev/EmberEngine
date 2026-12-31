@@ -1,6 +1,6 @@
 # Browser WebGL2 conformance
 
-Status: design for the [browser substrate invariant](minimum-requirements.md). The engine, diagnostic and retained care are implemented; the direct source check covers rendered templates and selects tracked handwritten browser scripts in the named current paths when they exist. Current live-page browser proof remains outstanding. All code locations below refer to base `9c5414bd09a62b2ae728a41813e999e382767022`, not moving line numbers in a later implementation. Reading establishes the source facts at that base; it does not establish browser behavior or the resolved wgpu feature graph.
+Status: design for the [browser substrate invariant](minimum-requirements.md). The engine, diagnostic and retained care are implemented; the direct source check covers rendered templates and selects tracked handwritten browser scripts in the named current paths when they exist. A Chromium desktop smoke of the seven live pages on 2026-12-31 covered startup with WebGPU offered and absent, and refusal with WebGL2 denied; play beyond start, connection close during play, diagnostic download and submission, and other browsers remain open. The release ledger records that scope. All code locations below refer to base `9c5414bd09a62b2ae728a41813e999e382767022`, not moving line numbers in a later implementation. Reading establishes the source facts at that base; it does not establish browser behavior or the resolved wgpu feature graph.
 
 ## Evidence and scope
 
