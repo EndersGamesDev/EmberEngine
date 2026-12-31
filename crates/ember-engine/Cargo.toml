@@ -52,3 +52,6 @@ web-sys = { version = "0.3", features = [
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+naga = { version = "=24.0.0", default-features = false, features = ["wgsl-in", "glsl-out"] }

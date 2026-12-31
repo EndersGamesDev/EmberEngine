@@ -11,8 +11,7 @@
 # Server-build/workstation dry-run recipe:
 #   npm ci
 #   Build each wasm package separately, as stage-wasm-types.sh does below.
-#   A combined build with what-is-this would unify its temporary WebGPU
-#   feature into the engine games and labs.
+#   Separate builds preserve the per-package feature graph checked by deploy.
 #   CARGO_WASM_RELEASE="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/fire.wasm"
 #   wasm-bindgen --target web --out-dir web/pkg "$CARGO_WASM_RELEASE/arena.wasm"

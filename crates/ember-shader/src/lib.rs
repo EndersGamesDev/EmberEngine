@@ -33,9 +33,10 @@ pub use type_meta::{
 /// nonce-bearing probe mode. The normal test makes the renderer's exact returned source flow
 /// through naga parsing and validation. Probe mode corrupts that source with an unresolved WGSL
 /// identifier and reports the first diagnostic line only after the crate's validator rejects it.
+/// The fourth argument validates the rendered source for its browser target.
 #[macro_export]
 macro_rules! production_template_test {
-    ($template:ident, $render:path, $test_name:ident $(,)?) => {
+    ($template:ident, $render:path, $test_name:ident, $browser_validation:path $(,)?) => {
         #[test]
         fn $test_name() {
             let template_name = $template;
@@ -76,6 +77,7 @@ macro_rules! production_template_test {
                         panic!("production template `{template_name}` failed validation: {error}")
                     },
                 );
+                $browser_validation(shader.source());
             }
         }
     };
@@ -94,10 +96,13 @@ mod probe_tests {
         crate::render(PROBE_TEMPLATE, &ShaderContext::new())
     }
 
+    fn probe_only_validation(_: &str) {}
+
     crate::production_template_test!(
         PROBE_TEMPLATE,
         render_probe,
         production_template_render_probe_renders_and_validates,
+        probe_only_validation,
     );
 
     #[test]

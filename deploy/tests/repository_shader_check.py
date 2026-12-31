@@ -509,7 +509,7 @@ def parse_validations(
         invocation = re.compile(
             rf"(?<![A-Za-z0-9_:])::ember_shader::production_template_test!\s*\(\s*"
             rf"{re.escape(template_symbol)}\s*,\s*{re.escape(render_function)}\s*,\s*"
-            rf"{re.escape(expected_function)}\s*,?\s*\)\s*;",
+            rf"{re.escape(expected_function)}\s*,\s*[A-Za-z_][A-Za-z0-9_]*\s*,?\s*\)\s*;",
             re.DOTALL,
         )
         invocation_count = 0
@@ -883,6 +883,7 @@ def self_test() -> int:
             "        EXAMPLE_TEMPLATE,\n"
             "        example_shader,\n"
             "        production_template_example_shader_renders_and_validates,\n"
+            "        browser_validation,\n"
             "    );\n"
             "}\n"
         )
