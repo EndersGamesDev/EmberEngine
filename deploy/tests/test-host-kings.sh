@@ -254,6 +254,136 @@ is "$(cat "$EMBER_HOME/run/deployed")" "$DEPLOYED_BEFORE" "the deployed marker i
 is "$(pidof_file "$EMBER_HOME/run/server-kings.pid")" "$SERVER_BEFORE" "the last server remains live after ref resolution fails"
 export EMBER_REF=main
 
+# A small source tree is enough for the fake compiler. Cross the rename in
+# both directions so the checkout cannot even supply the right crate name.
+protocol_commit() {
+    local parent="$1" arena="$2" game blob tree
+    shift 2
+    git -C "$EMBER_REPO" read-tree --empty
+    for game in "$arena" fire kings league; do
+        blob="$(printf 'pub const PROTO_VERSION: u16 = %s;\n' "$1" |
+            git -C "$EMBER_REPO" hash-object -w --stdin)"
+        git -C "$EMBER_REPO" update-index --add --cacheinfo "100644,$blob,crates/$game-core/src/proto.rs"
+        shift
+    done
+    tree="$(git -C "$EMBER_REPO" write-tree)"
+    git -C "$EMBER_REPO" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        commit-tree "$tree" -p "$parent" -m "Change protocols with $arena"
+}
+
+protocols() {
+    jget "$1" '[d["proto"], d.get("fire_proto"), d["kings_proto"], d["league_proto"]]'
+}
+
+check_entry() {
+    local file="$1" label="$2" address="$3" expected="$4" revision="$5" actual short version
+    local prefixes='("", "fire_", "kings_", "league_")'
+    if [ "${6:-}" = without-fire ]; then
+        prefixes='("", "kings_", "league_")'
+        is "$(jget "$file" 'sorted(k for k in d if k.startswith("fire_"))')" '[]' "$label dropped Fire completely"
+    fi
+    actual="$(protocols "$file")"
+    short="$(git -C "$EMBER_HOME/src" rev-parse --short "$revision")"
+    version="r$(git -C "$EMBER_HOME/src" rev-list --count "$revision")"
+    echo "    $label protocols=$actual commit=$(jget "$file" 'd["commit"]') version=$(jget "$file" 'd["version"]')"
+    is "$(jget "$file" 'd["ws"]')" "$address" "$label carries the new address"
+    is "$actual" "$expected" "$label has the expected protocols"
+    is "$(jget "$file" "sorted(set(d[p+'commit'] for p in $prefixes))")" "['$short']" "$label identifies the deployed commit for every listed game"
+    is "$(jget "$file" "sorted(set(d[p+'version'] for p in $prefixes))")" "['$version']" "$label identifies the deployed version for every listed game"
+}
+
+check_protocol_change() {
+    local game="$1" expected="$2" deployed failed short address book rc=0 id
+    shift 2
+    deployed="$(cat "$RUN/deployed")"
+    failed="$(protocol_commit "$deployed" "$game" "$@")"
+    git -C "$EMBER_REPO" update-ref refs/heads/main "$failed"
+    cp "$RUN"/server-*.pid "$TMP/before/"
+    echo "== failed $game build, deployed protocols=$(protocols "$LOCAL") =="
+    EMBER_FAKE_CARGO_FAIL_PACKAGES="$game-server" bash "$DEPLOY/host.sh" update > "$TMP/build.log" 2>&1 || rc=$?
+    is "$rc" 1 "the protocol-changing build failed"
+    contains "$(cat "$TMP/build.log")" "cargo shim: refused build for $game-server" "the checkout selected $game-server"
+    is "$(git -C "$EMBER_HOME/src" rev-parse HEAD)" "$failed" "checked out the changed protocols"
+    short="$(git -C "$EMBER_HOME/src" rev-parse --short "$failed")"
+    bash "$DEPLOY/host.sh" status > "$TMP/status.log" 2>&1 || bad "status failed"
+    grep -E '^(ref|deployed):' "$TMP/status.log" || bad "status omitted the checkout"
+    contains "$(cat "$TMP/status.log")" "ref:       main -> $short " "status shows the failed checkout"
+    # Characterize the fault: status omits the deployment and both writers
+    # pair its commit with the checkout's protocols.
+    if grep -q '^deployed:' "$TMP/status.log"; then bad "unexpected deployment line"; else ok "status shows the checkout only"; fi
+
+    # Change a fixture address so a no-op cannot pass by leaving old data.
+    address="ws://127.0.0.1:17780/$game"
+    echo "$address" > "$RUN/arena.url"
+    : > "$SHIM_LOG"
+    bash "$DEPLOY/host.sh" tunnels > "$TMP/tunnels.log" 2>&1 || bad "tunnels failed"
+    git -C "$PAGES" show refs/heads/host-book:host.json > "$TMP/published.json"
+    check_entry "$LOCAL" "tunnels local" "$address" "$expected" "$deployed"
+    check_entry "$TMP/published.json" "tunnels mirror" "$address" "$expected" "$deployed"
+
+    book="$(git -C "$PAGES" rev-parse refs/heads/host-book)"
+    git -C "$EMBER_REPO" update-ref refs/heads/main "$deployed" "$failed"
+    mv "$LOCAL" "$TMP/before/host.json"
+    bash "$DEPLOY/host.sh" update > "$TMP/update.log" 2>&1 || bad "rollback update failed"
+    contains "$(cat "$TMP/update.log")" "all four servers are running" "rollback refreshed only the local entry"
+    check_entry "$LOCAL" "rollback local" "$address" "$expected" "$deployed"
+    is "$(git -C "$PAGES" rev-parse refs/heads/host-book)" "$book" "rollback did not republish"
+    is "$(git -C "$EMBER_HOME/src" rev-parse HEAD)" "$failed" "rollback left the failed checkout in place"
+    is "$(cat "$RUN/deployed")" "$deployed" "the deployed revision stayed put"
+    is "$(grep -c '^cargo ' "$SHIM_LOG")" 0 "neither entry refresh rebuilt the servers"
+    for id in arena fire kings league; do check_surviving_server "$id"; done
+    FAILED_REV="$failed"
+}
+
+# Omit the branch from a disposable mirror destination. A fresh address
+# proves the local write happened before the destination was rejected.
+check_bad_destination() {
+    local action="$1" coverage="$2" rc=0 book address output
+    address="ws://127.0.0.1:17780/bad-destination-$action-$coverage"
+    echo "$address" > "$RUN/arena.url"
+    book="$(git -C "$PAGES" rev-parse refs/heads/host-book)"
+    EMBER_NO_MINT=1 EMBER_PUBLISH="$PAGES" bash "$DEPLOY/host.sh" "$action" > "$TMP/destination.log" 2>&1 || rc=$?
+    output="$(cat "$TMP/destination.log")"
+    echo "    $action $coverage malformed destination status=$rc"
+    contains "$output" "host.sh: EMBER_PUBLISH='$PAGES' is not none or <git url>#<branch>" "$action identified the missing branch"
+    if [ "$coverage" = partial ]; then
+        contains "$output" "dropping: fire" "$action still lacks a Fire tunnel"
+    fi
+    # The destination error currently exits past both callers.
+    is "$rc" 1 "$action exits 1 on a $coverage publication with no branch"
+    is "$(jget "$LOCAL" 'd["ws"]')" "$address" "$action wrote the local address"
+    is "$(git -C "$PAGES" rev-parse refs/heads/host-book)" "$book" "$action left the mirror unchanged"
+}
+
+check_partial() {
+    local action="$1" expected="$2" revision="$3" address="ws://127.0.0.1:17780/partial-$1" rc=0
+    echo "$address" > "$RUN/arena.url"
+    EMBER_NO_MINT=1 bash "$DEPLOY/host.sh" "$action" > "$TMP/partial.log" 2>&1 || rc=$?
+    is "$rc" 3 "$action returned 3 with Fire missing"
+    contains "$(cat "$TMP/partial.log")" "publishing the proven games only (dropping: fire)" "$action names the missing tunnel"
+    if [ "$action" = up ]; then
+        contains "$(cat "$TMP/partial.log")" "'host.sh tunnels' finishes the job" "up explains how to retry"
+    fi
+    git -C "$PAGES" show refs/heads/host-book:host.json > "$TMP/published.json"
+    check_entry "$LOCAL" "$action partial local" "$address" "$expected" "$revision" without-fire
+    check_entry "$TMP/published.json" "$action partial mirror" "$address" "$expected" "$revision" without-fire
+}
+
+check_protocol_change pong '[41, 42, 43, 44]' 41 42 43 44
+echo "== missing Fire tunnel after a failed Pong build =="
+kill -9 "$(pidof_file "$RUN/tunnel-fire.pid")"
+check_partial tunnels '[41, None, 43, 44]' "$DEPLOYED_BEFORE"
+# Deploy Pong with Fire still missing, then restore all four tunnels.
+git -C "$EMBER_REPO" update-ref refs/heads/main "$FAILED_REV" "$DEPLOYED_BEFORE"
+check_partial up '[41, None, 43, 44]' "$FAILED_REV"
+check_bad_destination tunnels partial
+check_bad_destination up partial
+bash "$DEPLOY/host.sh" tunnels > "$TMP/pong.log" 2>&1 || bad "restoring Fire failed"
+check_bad_destination up full
+is "$(cat "$RUN/deployed")" "$FAILED_REV" "the synthetic Pong revision was deployed"
+is "$(protocols "$LOCAL")" '[41, 42, 43, 44]' "Pong supplied its own protocols"
+check_protocol_change arena '[51, 52, 53, 54]' 51 52 53 54
+
 echo "== down stops exactly the four pairs =="
 PIDS=()
 for game in arena fire kings league; do
