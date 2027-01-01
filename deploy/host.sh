@@ -723,6 +723,8 @@ resolve_ref() {
 }
 
 # --- commands --------------------------------------------------------------
+# Call cmd_up and its callers as standalone commands. In a condition Bash
+# ignores set -e throughout the call, including the build subshell.
 cmd_up() {
     local t0; t0="$(date +%s)"
     [ -x "$EMBER_TUNNEL_BIN" ] || die "no tunnel binary at $EMBER_TUNNEL_BIN (set EMBER_TUNNEL_BIN)"
@@ -750,8 +752,13 @@ cmd_up() {
         commit="$(git -C "$SRC" rev-parse --short HEAD)"
         say "building $version · $commit from $EMBER_REF"
 
-        local tb; tb="$(date +%s)"
+        local tb build_status
+        tb="$(date +%s)"
+        # Testing the subshell with || would suppress errexit throughout it.
+        # Let the parent collect the first failure and report it before shutdown.
+        set +e
         (
+            set -e
             cd "$SRC"
             export EMBER_BUILD_VERSION="$version" EMBER_BUILD_COMMIT="$commit"
             # The health probes are built HERE, in the same niced and timed
@@ -776,7 +783,10 @@ cmd_up() {
             # shellcheck disable=SC2086
             $NICE cargo build --release -p "$(game_pkg league)" --example wsprobe
             cp "$(target_dir)/release/examples/wsprobe" "$(target_dir)/release/examples/league-probe"
-        ) || die "build failed"
+        )
+        build_status=$?
+        set -e
+        [ "$build_status" -eq 0 ] || die "build failed"
         echo "   built in $(( $(date +%s) - tb ))s"
     fi
 
