@@ -472,7 +472,7 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.4.0",
+          "version": "1.4.1",
           "path": "labs/julibrot/",
           "live": true,
           "note": "Julibrot's slice viewer now needs only WebGL2 and says so when it is unavailable; deep navigation and relief zoom remain."
