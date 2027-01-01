@@ -20,6 +20,8 @@ This is the repository's only ledger for finished work that has not yet been ass
 
 ### Integration and release process
 
+After the first tag on a shared release commit has successful release and Pages runs, the remaining series tags may be pushed one per push while the release queue runs them serially, saving Pages waits and operator turns; the Ember tag waits until all other release runs finish so it publishes last and keeps Latest. The archive comparison rule no longer claims separate builds are byte-identical merely because they share a source commit. The workflow paths, queue setting and archive command were checked by reading; cross-run archive contents and replacement of a pending Pages run were not verified (`f1dda3080eb0cfb1dff350edb71eb331db5ef41b`).
+
 Bulk reconciliation now nominates the unique eligible `ember-` tag for Latest and processes it last when several eligible tags share `main`; among several tags, no eligible Ember or more than one makes it refuse apply. The versioning rule cuts several releases on one merge one signed tag per push, with a repair path after a burned name, and keeps unserved labs on patch versions until their first public page. The publisher's repository checks and 58-check self-test passed on the node; no release was published (`71e2ffbc128fec9aaa3a35c28a34f979c382adcc`).
 
 The earlier release publisher change kept Pending prose out of release-entry lookup. Single-tag publication gives Latest to a stable tag at `origin/main` and otherwise publishes with Latest false; bulk apply then required one eligible annotated tag there and processed it last. Drafts nominate none. The changelog checker uses temporary files under `${TMPDIR:-/tmp}`. Node documentation, changelog, workflow, syntax and publisher suites passed; no live forge call or release occurred (`207d722fc1a06ef6df2bd300836a39c7497e50ef`, `68f48919218488b02bb71ed4a42bf49a8458e27d`, `535b451094c707d803a6bb2be3eac7ccc9ea3561`).
@@ -257,9 +259,9 @@ The public-presence pass established the developer landing page, contribution an
 
 ## Killshot (arena)
 
-### v31 — 2026-12-31
+### v31 — 2027-01-01
 
-proto 24 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `arena-31.1.0` (pending)
+proto 24 · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `arena-31.1.0`
 
 Killshot now uses WebGL2 only. If that browser floor is unavailable, the page shows a startup refusal instead of leaving a game waiting. The v31 maps, controls, Breach-12 shotgun and protocol 24 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, a match reached its first GL frame with WebGPU offered and absent, and the denied-WebGL2 case showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -549,9 +551,9 @@ The page itself is older than its arena path: it entered as `web/games/pong/v2/i
 
 ## End Game
 
-### v12 — 2026-12-31
+### v12 — 2027-01-01
 
-no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `end-game-12.1.0` (pending)
+no proto · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `end-game-12.1.0`
 
 End Game now uses WebGL2 only and keeps a visible startup refusal when that floor is unavailable. The v12 parry and castle chapter remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, Begin reached GL drawing with WebGPU offered and absent; denied WebGL2 showed the refusal and its capability. Play beyond start and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -633,9 +635,9 @@ The Awakening introduces the first Ember dungeon chapter, wolf armor, greatsword
 
 ## UltimateLegue (league)
 
-### v4 — 2026-12-31
+### v4 — 2027-01-01
 
-proto 2 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `league-2.1.0` (pending)
+proto 2 · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `league-2.1.0`
 
 League now uses WebGL2 only. A missing floor shows a startup refusal with a Return to lobby control; the Crystalforge lane and protocol 2 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, practice reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -689,9 +691,9 @@ Verified at the source: 47 core tests and all-target core Clippy, all twenty abi
 
 ## Fire Racer
 
-### v2 — 2026-12-31
+### v2 — 2027-01-01
 
-proto 2 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `fire-1.1.0` (pending)
+proto 2 · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `fire-1.1.0`
 
 Fire Racer now uses WebGL2 only and shows a startup refusal when it is unavailable. The GT Circuit garage, rematches and protocol 2 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, a practice race reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -715,9 +717,9 @@ The page was frozen at `5e240574`, "Add fire racer game — 8-player car racing"
 
 ## Four Kings
 
-### v1 — 2026-12-31
+### v1 — 2027-01-01
 
-proto 1 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `kings-1.1.0` (pending)
+proto 1 · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `kings-1.1.0`
 
 Four Kings now uses WebGL2 only and shows a startup refusal when it is unavailable. The four-corner board and protocol 1 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, hotseat reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -733,9 +735,9 @@ The page was frozen at `1c07df06` and first published at `fef6d6ff` from r383 `2
 
 ## what is this?
 
-### v1 — 2026-12-31
+### v1 — 2027-01-01
 
-no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `what-is-this-1.1.0` (pending)
+no proto · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `what-is-this-1.1.0`
 
 What Is This now draws its 3D progress bar through the shared WebGL2 renderer without WebGPU compute. Its eight stages report CPU, presentation and Julibrot measurements inside schema 1; the page offers a report and submission remains optional. A missing WebGL2 floor is reported plainly while the other stages continue (`c56d6c05`, `71e097f9`). In Chromium 156 on 2026-12-14, a build of `71e097f9` showed the loss text when context was lost during rendering, between runs or during initialization; the other stages and download remained available, and a fresh canvas completed a later run with 20 frames. Narrow windows were not checked in that observation. In a Chromium desktop smoke on 2026-12-31 of the tree merged as `924d84d2`, with WebGPU offered the run completed every stage; with WebGPU absent its WebGL2 stage completed; with WebGL2 denied the other stages completed and the report was offered. The download was not exercised, Submit was not pressed, the embedded Julibrot frame was not denied WebGL2, and other browsers were not checked against the release source.
 
@@ -751,9 +753,9 @@ The first publication, `070e4cd9`, was stamped r583 `b9ae7bb1` — a commit that
 
 ## Julibrot Lab
 
-### v1 — 2026-12-31
+### v1 — 2027-01-01
 
-no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `julibrot-1.4.0` (pending)
+no proto · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `julibrot-1.4.0`
 
 Julibrot's browser build now excludes WebGPU while keeping its existing WebGL2 selection and floor check. The slice viewer, deep navigation and relief zoom remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, the page requested WebGL2 contexts with WebGPU offered and absent and showed its floor refusal when WebGL2 was denied. It logged no backend line; navigation beyond start and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
@@ -809,15 +811,17 @@ The launcher lists the lab as a game, but it is a lab and its page is live, so e
 
 ## Ember
 
-### 1.2.0 — 2026-12-31
+### 1.2.0 — 2027-01-01
 
-no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `ember-1.2.0` (pending)
+no proto · stamp r2531 · source `3afa557f17b355630ccab5472b0253421c6c29d7` · tag `ember-1.2.0`
 
-Ember 1.2.0 prepares one whole-site WebGL2 release. The five live games select the GL backend, refuse a missing browser floor with visible messages and compile without WebGPU; the diagnostic uses the same renderer for its progress bar and replaces its compute stage with WebGL2 adapter facts and render cadence. The live hub says what graphics path games use. The locked feature graph, direct browser API check and shader translation gate cover current browser sources through their declared owners; browser pipeline creation, not the source gate, checks WebGL2 resource limits. Every connection drop now detaches handlers and closes its socket, including ordinary handover and game end; that behavior is unverified in play (`38828c23`, `0c16d67a`, `c56d6c05`, `0e44aa90`, `4adfc43e`, `a3441037`).
+Ember 1.2.0 publishes one whole-site WebGL2 release. The five live games select the GL backend, refuse a missing browser floor with visible messages and compile without WebGPU; the diagnostic uses the same renderer for its progress bar and replaces its compute stage with WebGL2 adapter facts and render cadence. The live hub says what graphics path games use. The locked feature graph, direct browser API check and shader translation gate cover current browser sources through their declared owners; browser pipeline creation, not the source gate, checks WebGL2 resource limits. Every connection drop now detaches handlers and closes its socket, including ordinary handover and game end; that behavior is unverified in play (`38828c23`, `0c16d67a`, `c56d6c05`, `0e44aa90`, `4adfc43e`, `a3441037`).
 
 Forty-five retained slots use their unchanged bundles on an admitted WebGL2 path, with a record and notice for each; Fire v1 keeps the original-graphics disclosure because its car cannot be driven on either backend. The care assembly pins the bootstrap, page edits and unchanged glue, wasm and sibling bytes. The browser play, transition and refusal evidence is in `docs/retained-webgl2-admissions.md`; the final declaration itself was not run in a browser (`52f563b9`, `84c91338`, `d7963149`, `666eb36c`). The migration design and its later corrections established the scope and limits of this care (`a2c054b5`, `387c0bad`, `f27cb639`, `5417449d`).
 
 On 2026-12-31, a private assembly of the source merged as `924d84d2` was checked in Chromium on desktop Linux with WebGPU offered, absent and WebGL2 denied. The seven live pages reached their named startup paths, and the diagnostic completed with WebGPU offered and with WebGL2 denied; the page realm requested no WebGPU adapter or context. This was a smoke of one browser and one machine. Play beyond start, connection close during play, other browsers, diagnostic download and submission, and a WebGL2-denied embedded Julibrot frame remain unverified for this release source.
+
+After the first 1.2.0 tag's Pages run, a published-site check on 2027-01-01 from 08:03Z to 08:09Z used one Chromium browser on desktop with WebGPU offered at stamp r2531 `3afa557f`. The hub rendered its catalog and build stamp; its known trailer poster request returned 404. End Game, League practice, Fire practice, Four Kings practice and Julibrot reached WebGL2 drawing, with first counted draws 10.8, 3.8, 4.1, 3.5 and 3.4 seconds after navigation respectively. Arena loaded its menu and reached a server, but no lobby was created on the live server and no game frame was seen. What Is This finished seven measured stages and showed its verdict; engine calibration was unavailable by design. Counters were installed after page load, so adapter and draw counts and first-draw times cover only what followed; the five drawing pages made no adapter request in that time. This check did not cover play beyond start, connection close during play, diagnostic download or submission, other browsers, or the later tag assets. The final Ember release's Pages run succeeded and the live stamp remained r2531; its page interactions were not separately repeated.
 
 ### 1.1.0 — 2026-12-13
 
