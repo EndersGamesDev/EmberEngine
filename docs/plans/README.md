@@ -10,6 +10,8 @@ For shader work, start with the [migration backlog](backlog.md#shader-migration)
 
 For Julibrot, the [presentation and drag design](julibrot-presentation-and-drag.md) connects the displayed picture and its captured pixels to the [base-plane gesture](../julibrot/navigation-calculations.md). Its [browser evidence](julibrot-presentation-and-drag.md#staged-browser-check) covers two builds in one configuration.
 
+For Killshot, the [objectives and lobby recovery design](killshot-objectives-and-lobby-recovery.md) puts match progress and results in the playing view, keeps Join on the selected server and gives players a way back after a refusal or disconnect. Its [staged browser checks](killshot-objectives-and-lobby-recovery.md#staged-browser-acceptance) use private servers.
+
 For Fire Racer, the [first turn and starting grid design](fire-racer-better.md) tests steering in the chase view, offers a drift lesson if the mapping passes and lets friends assemble before the countdown.
 
 For End Game, the [combat feedback design](end-game-combat-feedback.md) distinguishes a deflected cut from a wound and separates the Castellan's slam warning into preparation and the moment to dodge.
