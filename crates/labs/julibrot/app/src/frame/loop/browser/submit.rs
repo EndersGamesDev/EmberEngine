@@ -38,16 +38,11 @@ impl BrowserFrameLoop {
             let orbit = self.orbits.get(handle).ok()?;
             let receipt = self.accepted_reference_receipt.as_ref()?;
             let lease = receipt.lease;
-            if receipt.handle != handle
-                || lease.main_generation != self.main.generation_applied
+            if lease.main_generation != self.main.generation_applied
                 || lease.centre_revision != self.main.centre_revision
                 || lease.precision_mode != self.main.precision_mode
                 || lease.precision_bits != orbit.precision_bits
                 || lease.orbit_length != orbit.length
-                || facts.orbit_generation != Some(handle.generation)
-                || facts.mode != KernelMode::Perturbation
-                || orbit.precision_mode != facts.precision_mode
-                || orbit.length != facts.orbit_length
             {
                 return None;
             }
@@ -56,12 +51,19 @@ impl BrowserFrameLoop {
                 receipt.max_consumed_word_error_ulps,
                 receipt.precision_escalations,
             );
-            Some(ember_julibrot_present::ReferenceSample {
-                precision_bits: orbit.precision_bits,
-                verification: accepted.reference_verification,
-                consumed_word_error_ulps: accepted.consumed_word_error_ulps,
-                precision_escalations: accepted.precision_escalations,
-            })
+            super::super::dispatched_reference(
+                &facts,
+                handle,
+                receipt.handle,
+                orbit.precision_mode,
+                orbit.length,
+                ember_julibrot_present::ReferenceSample {
+                    precision_bits: orbit.precision_bits,
+                    verification: accepted.reference_verification,
+                    consumed_word_error_ulps: accepted.consumed_word_error_ulps,
+                    precision_escalations: accepted.precision_escalations,
+                },
+            )
         });
         ember_julibrot_present::SceneSample {
             generation: self.main.generation_applied,

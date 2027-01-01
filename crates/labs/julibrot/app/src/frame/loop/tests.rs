@@ -71,7 +71,7 @@ use ember_julibrot_worker::{
 };
 use ember_lab_heap::{GpuKernelExecutor, GpuKernelExecutorConfig, HeapPresentResources, SpanArena};
 
-/// Poll budget and wall the version-three present configuration refuses at.
+/// Poll budget and wall the present configuration refuses at.
 const SCENE_POLLS: u32 = 4_096;
 const SCENE_DEADLINE_MS: f64 = 30_000.0;
 /// Wall budget sized for a software adapter sharing a hosted runner.
@@ -10342,4 +10342,46 @@ fn capture_requires_the_same_presentation_and_map_in_either_order() {
         assert!(capture.refusal.is_some());
         entry.scene_id = None;
     }
+}
+
+#[test]
+fn only_the_dispatched_orbit_inherits_the_verification_receipt() {
+    use ember_julibrot_worker::OrbitHandle;
+    let registered = OrbitHandle {
+        id: 2,
+        generation: 17,
+    };
+    let evidence = ember_julibrot_present::ReferenceSample {
+        precision_bits: 192,
+        verification: "Deferred",
+        consumed_word_error_ulps: None,
+        precision_escalations: 0,
+    };
+    let match_dispatch = |facts: &DispatchFacts, accepted| {
+        super::dispatched_reference(facts, registered, accepted, "PictureFast", 9, evidence)
+    };
+    let mut facts = replay_dispatch_facts(&backdrop_perturbation_replay_job());
+    assert_eq!(match_dispatch(&facts, registered), Some(evidence));
+    assert_eq!(
+        match_dispatch(
+            &facts,
+            OrbitHandle {
+                id: 3,
+                ..registered
+            }
+        ),
+        None
+    );
+    facts.orbit_length = 8;
+    assert_eq!(match_dispatch(&facts, registered), None);
+    facts.orbit_length = 9;
+    facts.orbit_generation = Some(18);
+    assert_eq!(match_dispatch(&facts, registered), None);
+    assert_eq!(
+        match_dispatch(
+            &replay_dispatch_facts(&main_shallow_replay_job()),
+            registered
+        ),
+        None
+    );
 }

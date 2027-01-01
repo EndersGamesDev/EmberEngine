@@ -388,6 +388,23 @@ const fn accepted_reference_facts(
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
+fn dispatched_reference(
+    facts: &DispatchFacts,
+    registered: ember_julibrot_worker::OrbitHandle,
+    accepted: ember_julibrot_worker::OrbitHandle,
+    mode: &str,
+    length: u32,
+    evidence: ember_julibrot_present::ReferenceSample,
+) -> Option<ember_julibrot_present::ReferenceSample> {
+    (registered == accepted
+        && facts.mode == KernelMode::Perturbation
+        && facts.orbit_generation == Some(registered.generation)
+        && facts.precision_mode == mode
+        && facts.orbit_length == length)
+        .then_some(evidence)
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
 const fn renew_reference_lease_identity(
     lease: &mut ReferenceLeaseIdentity,
     main_generation: u32,

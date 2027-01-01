@@ -12,7 +12,7 @@ type WorkerReply =
 type WasmModule = Pick<typeof import('../../wasm/ember_lab_julibrot/ember_lab_julibrot.js'),
   'worker_main'> & { default: (source: string) => Promise<unknown> };
 
-const ABI = 3;
+const ABI = 4;
 const scope = self as DedicatedWorkerGlobalScope;
 
 function record(value: unknown): Record<string, unknown> | null {

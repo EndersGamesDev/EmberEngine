@@ -8,9 +8,9 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 type Call = [string, ...unknown[]];
-type Listener = () => void;
+type Listener = (event?: unknown) => void;
 
-test('emitted Julibrot main binds controls and lists a built-in row', async () => {
+test('emitted Julibrot main binds controls and lists a built-in row', async t => {
   const [modulePath, pagePath] = process.argv.slice(2);
   assert.ok(modulePath && pagePath, 'emitted module and tracked page paths are required');
   const html = fs.readFileSync(pagePath, 'utf8');
@@ -36,7 +36,11 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
   class HTMLInputDouble extends HTMLElementDouble {}
   class HTMLSelectDouble extends HTMLElementDouble {}
   class HTMLCanvasDouble extends HTMLElementDouble {
-    getBoundingClientRect() { return { width: 960, height: 540 }; }
+    captured: number | null = null;
+    setPointerCapture(id: number) { this.captured = id; }
+    hasPointerCapture(id: number) { return this.captured === id; }
+    releasePointerCapture() { this.captured = null; }
+    getBoundingClientRect() { return { left: 40, top: 10, width: 507.5, height: 285.46875 }; }
   }
   class HTMLTextAreaDouble extends HTMLElementDouble {}
   class HTMLButtonDouble extends HTMLElementDouble {}
@@ -83,6 +87,12 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
     t1: 0, t2: 0, t3: 0, t4: 0, t5: 0,
   };
   const calls: Call[] = [];
+  let pointerError: string | Error | undefined;
+  let copied = '';
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { async writeText(text: string) { copied = text; } } },
+  });
   const api = new Proxy({
     julibrot_package_version: () => '1.0.0',
     app_preset: (id: number) => {
@@ -90,19 +100,28 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
       throw new Error('no more presets');
     },
     app_crosshair_json: () => '{"crosshair_present":false}',
+    app_saved_view_json: () => JSON.stringify(preset),
     app_facts_json: () => '{"requested_zoom_log2":0}',
   }, {
     get(target, name) {
       if (name in target) return Reflect.get(target, name);
-      return (...args: unknown[]) => { calls.push([String(name), ...args]); };
+      return (...args: unknown[]) => {
+        calls.push([String(name), ...args]);
+        if ((name === 'app_pan_between' || name === 'app_set_target') && pointerError !== undefined) throw pointerError;
+      };
     },
   });
+  let turn: (facts: unknown) => void = () => assert.fail('missing turn listener');
+  const facts = { loop_stopped_reason: null, presentation_ledger: [], completed_scene_id: null };
+  let currentFacts: unknown = facts;
   Reflect.set(globalThis, '__julibrotSmoke', {
     openLab: async () => ({
       api,
-      facts: () => ({ loop_stopped_reason: null }),
+      facts: () => currentFacts,
       counts: () => ({}),
-      onTurn() {},
+      onTurn(listener: typeof turn) {
+        turn = next => { currentFacts = next; listener(next); };
+      },
       schedule() { calls.push(['schedule']); },
       turning: () => true,
     }),
@@ -113,6 +132,7 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
     fs.writeFileSync(path.join(temporary, 'package.json'), '{"type":"module"}\n');
     fs.copyFileSync(modulePath, path.join(temporary, 'main.js'));
     fs.writeFileSync(path.join(temporary, 'lab.js'),
+      'export const ABI = 4;\n' +
       'export const openLab = (...args) => globalThis.__julibrotSmoke.openLab(...args);\n');
     const imported: unknown = await import(pathToFileURL(path.join(temporary, 'main.js')).href);
     assert.ok(imported, 'emitted control module loaded');
@@ -130,6 +150,116 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
         option.value === 'preset:0' && option.textContent === preset.name),
       `built-in row is listed in ${box}`);
     }
+    const main = { precision_mode: 'PictureFast', extent: [120, 68], sampled_cap: 32, orbit_generation: null };
+    const entry = { main, scene_id: 37, level: 'Preview', warp_kind: 'AnchorHomography' };
+    turn({ ...facts, completed_scene_id: 38, presentation_ledger: [entry], presentation_current: true, stale_age_ms: null });
+    assert.match(element('status').textContent, /Scene 37.*PictureFast Preview.*120×68.*sampled cap 32.*38 ready/);
+    turn({ ...facts, presentation_ledger: [{ ...entry, warp_kind: 'HoldStale' }], stale_age_ms: 84 });
+    assert.match(element('status').textContent, /Holding scene 37.*84 ms/);
+    turn({ ...facts, presentation_ledger: [{ scene_id: null, fallback: 'missing grid' }] });
+    assert.match(element('status').textContent, /Clear.*missing grid/);
+    turn(facts);
+    assert.match(element('status').textContent, /Waiting for first picture/);
+
+    const pointer = (kind: string, x: number, pointerId = 7) => {
+      element('julibrot').listeners.get(kind)?.({
+        clientX: x + 40, clientY: 45, pointerId, shiftKey: false, preventDefault() {},
+      });
+    };
+    const edits = () => calls.filter(([name]) => name === 'app_pan_between' || name === 'app_set_target');
+    const segment = (x: number, y: number) => ['app_pan_between', x, 35, y, 35, 507.5, 285.46875];
+    pointer('pointerdown', 10);
+    pointer('pointermove', 12);
+    pointer('pointerdown', 90, 8);
+    pointer('pointermove', 95, 8);
+    assert.deepEqual(edits(), []);
+    pointer('pointermove', 15);
+    assert.deepEqual(edits(), [segment(10, 15)]);
+    pointer('pointerup', 18);
+    assert.deepEqual(edits(), [segment(10, 15), segment(15, 18)]);
+    pointer('pointerdown', 10);
+    pointer('pointerup', 15);
+    assert.deepEqual(edits().slice(2), [segment(10, 15)]);
+    for (const kind of ['pointercancel', 'lostpointercapture']) {
+      pointer('pointerdown', 10);
+      pointer(kind, 11);
+      pointer('pointerup', 20);
+    }
+    pointer('pointerdown', 10);
+    pointer('pointerup', 12);
+    assert.deepEqual(edits().slice(3), [['app_set_target', 12, 35, 507.5, 285.46875]]);
+
+    // Exercise both emitted loaders with a module from the preceding ABI.
+    fs.copyFileSync(path.join(path.dirname(modulePath), 'lab.js'), path.join(temporary, 'driver.js'));
+    fs.copyFileSync(path.join(path.dirname(modulePath), '../../../worker-js/labs/julibrot/worker.js'), path.join(temporary, 'worker.js'));
+    fs.mkdirSync(path.join(temporary, 'pkg'));
+    fs.writeFileSync(path.join(temporary, 'pkg', 'ember_lab_julibrot.js'),
+      'export default async function boot() {}\n' +
+      'export const julibrot_abi_version = () => 3;\nexport const worker_main = () => 3;\n');
+    const driverModule: unknown = await import(pathToFileURL(path.join(temporary, 'driver.js')).href);
+    assert.ok(driverModule && typeof driverModule === 'object' && typeof Reflect.get(driverModule, 'openLab') === 'function');
+    const driver = driverModule as {
+      openLab(options: unknown): Promise<{
+        settle(): Promise<unknown>;
+        frame(options?: { allowOlderScene?: boolean; timeoutMs?: number }): Promise<{ current: boolean; presentation: typeof entry }>;
+        stop(): void;
+      }>;
+    };
+    await assert.rejects(driver.openLab({ canvas: { getContext() {} } }), /VersionSkew: main wasm 3, loader 4/);
+    const replies: unknown[] = [];
+    Reflect.set(globalThis, 'self', { postMessage: (message: unknown) => replies.push(message) });
+    const worker: unknown = await import(pathToFileURL(path.join(temporary, 'worker.js')).href);
+    assert.ok(worker);
+    for (let attempt = 0; attempt < 100 && !replies.length; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    assert.match(JSON.stringify(replies), /VersionSkew: worker wasm 3, loader 4/);
+
+    // A settled draw can have a different level from the last dispatch.
+    // Even on the same scene a palette edit can age a ready capture.
+    const picture = { ...entry, level: 'Final' };
+    let takes = 0;
+    let cancelled = 0;
+    let ready = true;
+    const mock = {
+      julibrot_abi_version: () => 4,
+      start_julibrot_on_canvas() {},
+      app_facts_json: () => JSON.stringify({
+        presentation_ledger: [picture], completed_scene_id: 37, refinement_level: 'Preview', picture_finished: true,
+      }),
+      app_refresh() {}, app_needs_refresh: () => false, app_request_frame() {},
+      app_request_frame_capture() {}, app_cancel_frame_capture() { cancelled++; },
+      app_take_frame_rgba() { takes++; return new Uint8Array(4); },
+      app_frame_capture_json: () => JSON.stringify({
+        frame_capture_supported: true, frame_capture_ready: ready, frame_capture_width: 1, frame_capture_height: 1,
+        frame_capture_current: false, frame_capture_scene_id: 37, frame_capture_presentation: picture,
+      }),
+    };
+    Reflect.set(globalThis, '__julibrotApi', mock);
+    const pkg = path.join(temporary, 'current.js');
+    fs.writeFileSync(pkg, 'export default async function boot() {}\n' +
+      'export const { ' + Object.keys(mock).join(', ') + ' } = globalThis.__julibrotApi;\n');
+    const events = { addEventListener() {}, removeEventListener() {} };
+    Reflect.set(globalThis, 'window', events);
+    Object.assign(Reflect.get(globalThis, 'document') as object, events);
+    Reflect.set(globalThis, 'requestAnimationFrame', (cb: () => void) => queueMicrotask(cb));
+    const lab = await driver.openLab({ canvas: { getContext() {} }, pkgUrl: pathToFileURL(pkg).href });
+    try {
+      await lab.settle();
+      await assert.rejects(lab.frame(), /stale or unplaced/);
+      assert.equal(takes, 1);
+      const older = await lab.frame({ allowOlderScene: true });
+      assert.equal(older.current, false);
+      assert.deepEqual(older.presentation, picture);
+      assert.equal(takes, 2);
+      assert.equal(cancelled, 0);
+      ready = false;
+      await assert.rejects(lab.frame({ timeoutMs: -1 }), /no frame was copied/);
+      assert.equal(cancelled, 1);
+    } finally {
+      lab.stop();
+    }
+
     element('palette').value = '3';
     element('palette').listeners.get('change')?.();
     element('iteration-cap').value = '1024';
@@ -139,6 +269,85 @@ test('emitted Julibrot main binds controls and lists a built-in row', async () =
     assert.ok(calls.some(call => call[0] === 'app_set_palette' && call[1] === 3));
     assert.ok(calls.some(call => call[0] === 'app_set_iteration_cap' && call[1] === 1024));
     assert.ok(calls.some(call => call[0] === 'app_set_precision_mode' && call[1] === 2));
+
+    const status = () => element('status').textContent;
+    const errors = t.mock.method(console, 'error', () => {});
+    const shown = { ...facts, completed_scene_id: 38, presentation_ledger: [entry], presentation_current: false, stale_age_ms: null };
+    turn(shown);
+    pointer('pointerdown', 10);
+    pointer('pointermove', 16);
+    const horizon = 'math failure: the presentation ray does not meet the base plane';
+    pointerError = horizon;
+    pointer('pointermove', 24);
+    assert.match(status(), /Scene 37.*38 ready.*update pending\nDrag stopped at the horizon.*new drag/);
+    assert.doesNotMatch(status(), /math failure/);
+    const refused = edits().length;
+    pointer('pointerup', 30);
+    assert.equal(edits().length, refused, 'a refusal ended the drag');
+    turn(shown);
+    turn({ ...shown, presentation_ledger: [{ ...entry, scene_id: 38 }], presentation_current: true });
+    element('one-frame').listeners.get('click')?.();
+    element('measure').listeners.get('click')?.();
+    assert.match(status(), /Scene 38.*\nDrag stopped at the horizon/);
+    element('copy-current').listeners.get('click')?.();
+    assert.equal(copied.split('\n')[0], JSON.stringify(preset));
+    assert.match(status(), /Scene 38.*\nDrag stopped at the horizon/);
+    element('palette').value = '1';
+    element('palette').listeners.get('change')?.();
+    assert.ok(calls.some(call => call[0] === 'app_set_palette' && call[1] === 1));
+    assert.match(status(), /Scene 38/);
+    assert.doesNotMatch(status(), /Drag stopped/);
+    pointer('pointerdown', 20);
+    pointer('pointerup', 20);
+    assert.match(status(), /Scene 38.*\nThat point is beyond the horizon\. Choose a point on the ground\./);
+    pointerError = 'offset out of range';
+    pointer('pointerdown', 20);
+    pointer('pointerup', 26);
+    assert.match(status(), /Edit refused. offset out of range/);
+    assert.doesNotMatch(status(), /beyond the horizon/);
+    assert.equal(element('status').className, 'status');
+    assert.equal(errors.mock.callCount(), 0);
+    pointerError = undefined;
+    pointer('pointerdown', 20);
+    pointer('pointerup', 26);
+    assert.match(status(), /Scene 38/);
+    assert.doesNotMatch(status(), /Edit refused|Drag stopped/);
+    const fault = new Error('edit handler failed');
+    pointerError = fault;
+    pointer('pointerdown', 15);
+    pointer('pointermove', 25);
+    assert.equal(status(), String(fault));
+    assert.equal(element('status').className, 'status failed');
+    assert.equal(errors.mock.callCount(), 1);
+    assert.equal(errors.mock.calls[0]?.arguments[0], fault);
+    pointerError = horizon;
+    pointer('pointerdown', 15);
+    pointer('pointerup', 25);
+    assert.match(status(), /Drag stopped/);
+    turn({ ...shown, loop_stopped_reason: 'device lost' });
+    assert.equal(status(), 'device lost');
+    assert.equal(element('status').className, 'status failed');
+    errors.mock.resetCalls();
+
+    // A cached lab and its matching wasm can agree with each other while both
+    // are too old for the page. Refuse before the cached lab can start wasm.
+    const stale = path.join(temporary, 'stale');
+    fs.mkdirSync(stale);
+    fs.writeFileSync(path.join(stale, 'lab.js'),
+      'export const ABI = 3;\nexport function openLab() { throw new Error("opened a stale lab"); }\n');
+    elements.set('report', new HTMLPreDouble('report'));
+    for (const [file, id, client] of [
+      ['main.js', 'status', 'page'],
+      ['drive.js', 'report', 'driver'],
+    ] as const) {
+      const target = path.join(stale, file);
+      fs.copyFileSync(path.join(path.dirname(modulePath), file), target);
+      const loaded: unknown = await import(pathToFileURL(target).href);
+      assert.ok(loaded);
+      assert.ok(element(id).textContent.includes(`VersionSkew: lab module 3, ${client} 4`),
+        element(id).textContent);
+    }
+    assert.equal(errors.mock.callCount(), 2);
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }

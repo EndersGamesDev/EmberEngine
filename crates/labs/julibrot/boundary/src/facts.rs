@@ -67,6 +67,8 @@ pub struct FrameCaptureWire {
     frame_capture_width: u32,
     frame_capture_height: u32,
     frame_capture_refusal: Option<String>,
+    frame_capture_presentation: Option<PresentationLedgerEntryWire>,
+    frame_capture_current: Option<bool>,
 }
 
 /// Owned wire description for the serialized `WorkerPageFacts` shape.
@@ -100,12 +102,119 @@ pub struct WorkerPageFactsWire {
     mode: u32,
 }
 
+/// Dispatch that supplied a grid in the presented scene.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(ember_boundary::Boundary))]
+#[cfg_attr(not(target_arch = "wasm32"), boundary(direction = "output"))]
+#[serde(deny_unknown_fields)]
+pub struct SceneSampleWire {
+    generation: u32,
+    centre_revision: u32,
+    zoom_log2: f64,
+    mode: String,
+    level: String,
+    extent: [u32; 2],
+    precision_mode: String,
+    sampled_cap: u32,
+    scene_cap: u32,
+    orbit_generation: Option<u32>,
+    orbit_length: Option<u32>,
+    bound_length: Option<u32>,
+    precision_bits: Option<u32>,
+    verification: Option<String>,
+    consumed_word_error_ulps: Option<u32>,
+    precision_escalations: Option<u32>,
+}
+
 /// Owned wire description for the serialized `PresentationLedgerEntry` shape.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(ember_boundary::Boundary))]
 #[cfg_attr(not(target_arch = "wasm32"), boundary(direction = "output"))]
 #[serde(deny_unknown_fields)]
 pub struct PresentationLedgerEntryWire {
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+        )
+    )]
+    warp_id: u64,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+        )
+    )]
+    refresh_id: u64,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+        )
+    )]
+    request_revision: Option<u64>,
+    requested_zoom_log2: f64,
+    palette_id: u32,
+    surface_extent: [u32; 2],
+    destination_extent: [u32; 2],
+    warp_policy: String,
+    source_extent: Option<[u32; 2]>,
+    source_zoom_log2: Option<f64>,
+    source_policy: Option<String>,
+    scene_cap: Option<u32>,
+    main: Option<SceneSampleWire>,
+    backdrop: Option<SceneSampleWire>,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+        )
+    )]
+    backdrop_scene_id: Option<u64>,
+    edge_on: bool,
+    source_lattice: Option<[u32; 2]>,
+    destination_lattice: Option<[u32; 2]>,
+    attempted_source: Option<[u32; 2]>,
+    attempted_destination: Option<[u32; 2]>,
+    exposure: Option<f64>,
+    max_error_px: Option<f64>,
+    p95_error_px: Option<f64>,
+    refusal: Option<String>,
+    lattice_refusal: Option<String>,
+    fallback: Option<String>,
+    hold_basis_u: Option<[f32; 4]>,
+    hold_basis_v: Option<[f32; 4]>,
+    hold_origin: Option<[f64; 4]>,
+    hold_generation: Option<u32>,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+        )
+    )]
+    held_since_scene_id: Option<u64>,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "relative monotonic clock, 2^53 microseconds exceeds 285 years"
+        )
+    )]
+    present_us: Option<u64>,
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        boundary(
+            wide = "precise",
+            bound = "relative monotonic clock, 2^53 microseconds exceeds 285 years"
+        )
+    )]
+    stale_since_us: Option<u64>,
+    stale_at_present_ms: Option<f64>,
     /// `scene_id` stays a number because checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53.
     #[cfg_attr(
         not(target_arch = "wasm32"),
@@ -289,6 +398,8 @@ pub struct PageFactsWire {
     refinement_level: Option<String>,
     refinement_pending: bool,
     picture_finished: bool,
+    presentation_current: bool,
+    stale_age_ms: Option<f64>,
     scene_mode: String,
     scene_update_pending: bool,
     /// `draft_skipped_count` stays a number because one browser-session event per increment; 1000 per second need 285000 years to reach 2^53.
@@ -551,6 +662,7 @@ pub const fn boundary_descriptions() -> &'static [&'static ember_boundary::Descr
         PageSavedViewWire,
         FrameCaptureWire,
         WorkerPageFactsWire,
+        SceneSampleWire,
         PresentationLedgerEntryWire,
         LevelTimingRecordWire,
         PageFactsWire,

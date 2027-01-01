@@ -13,7 +13,8 @@
         typeof Reflect.get(labImported, 'openLab') !== 'function') {
       throw new Error('Julibrot lab module has no openLab export');
     }
-    const { openLab } = labImported as LabModule;
+    const { openLab, ABI: labABI } = labImported as LabModule;
+    const EXPECTED_ABI = 4;
 
     type Lab = Awaited<ReturnType<typeof openLab>>;
     type Row = PageSavedViewWire;
@@ -103,7 +104,7 @@
     // One run: hold the row, settle it, then report the facts and the census of the pixels the
     // browser actually presented. The census is stated beside the facts rather than instead of
     // them, because a count of colours is not a reading of a picture on its own.
-    async function run(lab: Lab, row: Row | string, options: Options): Promise<{ facts: Facts; counts: ReturnType<typeof census> }> {
+    async function run(lab: Lab, row: Row | string, options: Options): Promise<{ facts: Facts; presentation: Facts['presentation_ledger'][number]; counts: ReturnType<typeof census> }> {
       say("applying the row");
       lab.applyRow(row);
       say(`settling to ${options.level}`);
@@ -117,6 +118,13 @@
       if (frame.scene_id !== (after.completed_scene_id ?? null)) {
         throw new Error(`the copy is of scene ${frame.scene_id} and the completed scene is ${after.completed_scene_id}`);
       }
+      const settled = facts.presentation_ledger.at(-1);
+      const { presentation } = frame;
+      if (!settled || !frame.current || !after.picture_finished || presentation.scene_id !== settled.scene_id ||
+          presentation.request_revision !== settled.request_revision || presentation.palette_id !== settled.palette_id ||
+          presentation.level !== settled.level) {
+        throw new Error("the captured presentation differs from the settled picture");
+      }
       const counts = census(frame.rgba);
       const total = frame.width * frame.height;
       const share = (value: number): number => (total === 0 ? 0 : value / total);
@@ -126,15 +134,18 @@
           `frame ${frame.width}x${frame.height} rgba ${frame.rgba.length} bytes, ${frame.route}, scene ${frame.scene_id} = completed scene ${after.completed_scene_id}`,
           `census sky ${counts.sky} (${share(counts.sky).toFixed(4)}) passclear ${counts.passclear} (${share(counts.passclear).toFixed(4)}) exterior ${counts.exterior} (${share(counts.exterior).toFixed(4)}) other ${counts.other} (${share(counts.other).toFixed(4)})`,
           "",
-          JSON.stringify(facts),
+          JSON.stringify({ facts, presentation }),
         ].join("\n"),
       );
-      globalThis.dispatchEvent(new CustomEvent("julibrot-settled", { detail: { facts, counts, width: frame.width, height: frame.height } }));
-      return { facts, counts };
+      globalThis.dispatchEvent(new CustomEvent("julibrot-settled", { detail: { facts, presentation, counts, width: frame.width, height: frame.height } }));
+      return { facts, presentation, counts };
     }
 
     async function boot() {
       try {
+        if (labABI !== EXPECTED_ABI) {
+          throw new Error(`VersionSkew: lab module ${labABI}, driver ${EXPECTED_ABI}`);
+        }
         const lab = await openLab({ canvas: CANVAS });
         (globalThis as typeof globalThis & { lab: Lab; census: typeof census }).lab = lab;
         (globalThis as typeof globalThis & { lab: Lab; census: typeof census }).census = census;

@@ -16,8 +16,8 @@
   <script type="module">
     // This test-only page runs one shipped row through the public lab driver and prints the exact
     // fixture shape used for later whole-grid comparisons. `app_refresh()` both polls GPU fences
-    // and runs presentation turns, so owner epoch, presentation ledger, capture count, GPU poll
-    // counts and the probe-selected second-frame policy remain load-dependent evidence until R2-04d.
+    // and runs presentation turns. Keep the captured draw and other timing-dependent evidence
+    // available for inspection alongside the exact comparison.
     // `?generate=1` takes preset zero from the served wasm; without it, the committed fixture
     // supplies the frozen row and comparison.
     import { openLab } from "./lab.js?v=1";
@@ -31,10 +31,11 @@
     // recency makes label convergence load-dependent; each individual attempt remains bounded.
     const MAXIMUM_CAPTURES = 40;
     const LOAD_DEPENDENT_REASON =
-      "app_refresh() both polls GPU fences and runs presentation turns, so GPU completion timing determines owner_epoch, presentation_ledger, capture_count, scene_polls, warp_polls and second_frame_policy; that policy is decided from the measured PolicyProbe wall, and all remain reported evidence until R2-04d adds a poll-only production boundary";
+      "app_refresh() polls GPU fences and runs presentation turns. Their timing affects owner_epoch, presentation_ledger, captured_presentation, capture_count, scene_polls and warp_polls. The measured PolicyProbe wall determines second_frame_policy.";
     const LOAD_DEPENDENT_FIELDS = [
       "owner_epoch",
       "presentation_ledger",
+      "captured_presentation",
       "capture_count",
       "scene_polls",
       "warp_polls",
@@ -45,6 +46,7 @@
     const GENERATING = new URLSearchParams(globalThis.location.search).get("generate") === "1";
     const ENVIRONMENT_FIELDS = ["adapter_name", "backend"];
     const PAGE_WALL_FIELDS = [
+      "stale_age_ms",
       "worker_compute_us",
       "worker_overfeed_us",
       "scene_wall_ms",
@@ -260,6 +262,10 @@
         const { frame, facts } = measured;
         assert(facts.warmup_label === "Measured", "captured frame is not in the deliberate sample class");
         assert(frame.scene_id === (facts.completed_scene_id ?? null), "copied and completed scene ids differ");
+        const draw = frame.presentation;
+        assert(frame.current && draw.scene_id === facts.presented_scene_id && draw.level === "Final" &&
+          draw.palette_id === facts.palette_id && draw.main?.sampled_cap === facts.requested_iteration_cap,
+          "captured presentation differs from the settled main grid");
         assert(frame.rgba.length === frame.width * frame.height * 4, "RGBA byte count does not match the extent");
         const stable = stableFacts(facts);
         const compressed = GENERATING ? await deflate(frame.rgba) : await loadLossless(expected);
@@ -285,6 +291,7 @@
             reason: LOAD_DEPENDENT_REASON,
             owner_epoch: facts.owner_epoch,
             presentation_ledger: facts.presentation_ledger,
+            captured_presentation: draw,
             capture_count: measured.captureCount,
             scene_polls: facts.scene_polls,
             warp_polls: facts.warp_polls,

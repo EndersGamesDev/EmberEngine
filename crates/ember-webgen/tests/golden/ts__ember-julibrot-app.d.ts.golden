@@ -89,6 +89,8 @@ export type FrameCaptureWireInput = {
   "frame_capture_width": number;
   "frame_capture_height": number;
   "frame_capture_refusal"?: string | null;
+  "frame_capture_presentation"?: PresentationLedgerEntryWireInput | null;
+  "frame_capture_current"?: boolean | null;
 };
 
 export type FrameCaptureWireOutput = {
@@ -103,6 +105,8 @@ export type FrameCaptureWireOutput = {
   "frame_capture_width": number;
   "frame_capture_height": number;
   "frame_capture_refusal": string | null;
+  "frame_capture_presentation": PresentationLedgerEntryWireOutput | null;
+  "frame_capture_current": boolean | null;
 };
 
 export type FrameCaptureWire = FrameCaptureWireOutput;
@@ -147,7 +151,88 @@ export type WorkerPageFactsWireOutput = {
 
 export type WorkerPageFactsWire = WorkerPageFactsWireOutput;
 
+export type SceneSampleWireInput = {
+  "generation": number;
+  "centre_revision": number;
+  "zoom_log2": number;
+  "mode": string;
+  "level": string;
+  "extent": [number, number];
+  "precision_mode": string;
+  "sampled_cap": number;
+  "scene_cap": number;
+  "orbit_generation"?: number | null;
+  "orbit_length"?: number | null;
+  "bound_length"?: number | null;
+  "precision_bits"?: number | null;
+  "verification"?: string | null;
+  "consumed_word_error_ulps"?: number | null;
+  "precision_escalations"?: number | null;
+};
+
+export type SceneSampleWireOutput = {
+  "generation": number;
+  "centre_revision": number;
+  "zoom_log2": number;
+  "mode": string;
+  "level": string;
+  "extent": [number, number];
+  "precision_mode": string;
+  "sampled_cap": number;
+  "scene_cap": number;
+  "orbit_generation": number | null;
+  "orbit_length": number | null;
+  "bound_length": number | null;
+  "precision_bits": number | null;
+  "verification": string | null;
+  "consumed_word_error_ulps": number | null;
+  "precision_escalations": number | null;
+};
+
+export type SceneSampleWire = SceneSampleWireOutput;
+
 export type PresentationLedgerEntryWireInput = {
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "warp_id": number;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "refresh_id": number;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "request_revision"?: number | null;
+  "requested_zoom_log2": number;
+  "palette_id": number;
+  "surface_extent": [number, number];
+  "destination_extent": [number, number];
+  "warp_policy": string;
+  "source_extent"?: [number, number] | null;
+  "source_zoom_log2"?: number | null;
+  "source_policy"?: string | null;
+  "scene_cap"?: number | null;
+  "main"?: SceneSampleWireInput | null;
+  "backdrop"?: SceneSampleWireInput | null;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "backdrop_scene_id"?: number | null;
+  "edge_on": boolean;
+  "source_lattice"?: [number, number] | null;
+  "destination_lattice"?: [number, number] | null;
+  "attempted_source"?: [number, number] | null;
+  "attempted_destination"?: [number, number] | null;
+  "exposure"?: number | null;
+  "max_error_px"?: number | null;
+  "p95_error_px"?: number | null;
+  "refusal"?: string | null;
+  "lattice_refusal"?: string | null;
+  "fallback"?: string | null;
+  "hold_basis_u"?: [number, number, number, number] | null;
+  "hold_basis_v"?: [number, number, number, number] | null;
+  "hold_origin"?: [number, number, number, number] | null;
+  "hold_generation"?: number | null;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "held_since_scene_id"?: number | null;
+  /** Precise 64-bit integer represented as number; bound: relative monotonic clock, 2^53 microseconds exceeds 285 years. */
+  "present_us"?: number | null;
+  /** Precise 64-bit integer represented as number; bound: relative monotonic clock, 2^53 microseconds exceeds 285 years. */
+  "stale_since_us"?: number | null;
+  "stale_at_present_ms"?: number | null;
   /** Precise 64-bit integer represented as number; bound: checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53. */
   "scene_id"?: number | null;
   "level"?: string | null;
@@ -157,6 +242,47 @@ export type PresentationLedgerEntryWireInput = {
 };
 
 export type PresentationLedgerEntryWireOutput = {
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "warp_id": number;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "refresh_id": number;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "request_revision": number | null;
+  "requested_zoom_log2": number;
+  "palette_id": number;
+  "surface_extent": [number, number];
+  "destination_extent": [number, number];
+  "warp_policy": string;
+  "source_extent": [number, number] | null;
+  "source_zoom_log2": number | null;
+  "source_policy": string | null;
+  "scene_cap": number | null;
+  "main": SceneSampleWireOutput | null;
+  "backdrop": SceneSampleWireOutput | null;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "backdrop_scene_id": number | null;
+  "edge_on": boolean;
+  "source_lattice": [number, number] | null;
+  "destination_lattice": [number, number] | null;
+  "attempted_source": [number, number] | null;
+  "attempted_destination": [number, number] | null;
+  "exposure": number | null;
+  "max_error_px": number | null;
+  "p95_error_px": number | null;
+  "refusal": string | null;
+  "lattice_refusal": string | null;
+  "fallback": string | null;
+  "hold_basis_u": [number, number, number, number] | null;
+  "hold_basis_v": [number, number, number, number] | null;
+  "hold_origin": [number, number, number, number] | null;
+  "hold_generation": number | null;
+  /** Precise 64-bit integer represented as number; bound: viewer-local counter, even 1000 per second need 285000 years to reach 2^53. */
+  "held_since_scene_id": number | null;
+  /** Precise 64-bit integer represented as number; bound: relative monotonic clock, 2^53 microseconds exceeds 285 years. */
+  "present_us": number | null;
+  /** Precise 64-bit integer represented as number; bound: relative monotonic clock, 2^53 microseconds exceeds 285 years. */
+  "stale_since_us": number | null;
+  "stale_at_present_ms": number | null;
   /** Precise 64-bit integer represented as number; bound: checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53. */
   "scene_id": number | null;
   "level": string | null;
@@ -265,6 +391,8 @@ export type PageFactsWireInput = {
   "refinement_level"?: string | null;
   "refinement_pending": boolean;
   "picture_finished": boolean;
+  "presentation_current": boolean;
+  "stale_age_ms"?: number | null;
   "scene_mode": string;
   "scene_update_pending": boolean;
   /** Precise 64-bit integer represented as number; bound: one browser-session event per increment; 1000 per second need 285000 years to reach 2^53. */
@@ -429,6 +557,8 @@ export type PageFactsWireOutput = {
   "refinement_level": string | null;
   "refinement_pending": boolean;
   "picture_finished": boolean;
+  "presentation_current": boolean;
+  "stale_age_ms": number | null;
   "scene_mode": string;
   "scene_update_pending": boolean;
   /** Precise 64-bit integer represented as number; bound: one browser-session event per increment; 1000 per second need 285000 years to reach 2^53. */

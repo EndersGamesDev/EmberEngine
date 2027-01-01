@@ -1,12 +1,11 @@
 //! Honest requested, delivered, measured, unavailable, and replay-only page facts.
 
-#[cfg(target_arch = "wasm32")]
 use ember_julibrot_kernels::KernelMode;
 use ember_julibrot_kernels::RefinementLevel;
 #[cfg(target_arch = "wasm32")]
 use ember_julibrot_math::{precision_for, scaled_pixel_scale};
 use ember_julibrot_present::{
-    PresentationLedger, PresentationLedgerEntry, SampleClass, SubmissionMeasurement,
+    LatticePair, PresentationLedger, PresentationLedgerEntry, SampleClass, SubmissionMeasurement,
     WarpRefusalReason,
 };
 use std::fmt;
@@ -71,14 +70,123 @@ impl Serialize for PresentationLedgerFacts<'_> {
     }
 }
 
-struct PresentationLedgerEntryFacts<'a>(&'a PresentationLedgerEntry);
+#[derive(Serialize)]
+struct SampleFacts {
+    generation: u32,
+    centre_revision: u32,
+    zoom_log2: f64,
+    mode: &'static str,
+    level: &'static str,
+    extent: [u32; 2],
+    precision_mode: &'static str,
+    sampled_cap: u32,
+    scene_cap: u32,
+    orbit_generation: Option<u32>,
+    orbit_length: Option<u32>,
+    bound_length: Option<u32>,
+    precision_bits: Option<u32>,
+    verification: Option<&'static str>,
+    consumed_word_error_ulps: Option<u32>,
+    precision_escalations: Option<u32>,
+}
+
+impl From<&ember_julibrot_present::SceneSample> for SampleFacts {
+    fn from(sample: &ember_julibrot_present::SceneSample) -> Self {
+        Self {
+            generation: sample.generation,
+            centre_revision: sample.centre_revision,
+            zoom_log2: sample.zoom_log2,
+            mode: kernel_mode(sample.mode),
+            level: refinement_level(sample.level),
+            extent: sample.extent,
+            precision_mode: sample.precision_mode,
+            sampled_cap: sample.sampled_cap,
+            scene_cap: sample.scene_cap,
+            orbit_generation: sample.orbit_generation,
+            orbit_length: sample.orbit_length,
+            bound_length: sample.bound_length,
+            precision_bits: sample.reference.map(|reference| reference.precision_bits),
+            verification: sample.reference.map(|reference| reference.verification),
+            consumed_word_error_ulps: sample
+                .reference
+                .and_then(|reference| reference.consumed_word_error_ulps),
+            precision_escalations: sample
+                .reference
+                .map(|reference| reference.precision_escalations),
+        }
+    }
+}
+
+/// Convert a monotonic interval into milliseconds if both readings are usable.
+pub fn observed_age_ms(since: Option<u64>, now: Option<u64>) -> Option<f64> {
+    let age = now?.checked_sub(since?)?;
+    // The browser clock is relative to this window's performance origin.
+    #[allow(clippy::cast_precision_loss)]
+    Some(age as f64 / 1000.0)
+}
+
+/// Shared serialization of one displayed or captured entry.
+pub struct PresentationLedgerEntryFacts<'a>(pub &'a PresentationLedgerEntry);
 
 impl Serialize for PresentationLedgerEntryFacts<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("PresentationLedgerEntry", 5)?;
+        let mut state = serializer.serialize_struct("PresentationLedgerEntry", 39)?;
+        let d = &self.0.details;
+        state.serialize_field("warp_id", &d.warp_id)?;
+        state.serialize_field("refresh_id", &d.refresh_id)?;
+        state.serialize_field("request_revision", &d.request_revision)?;
+        state.serialize_field("requested_zoom_log2", &d.requested_zoom_log2)?;
+        state.serialize_field("palette_id", &d.palette_id)?;
+        state.serialize_field("surface_extent", &d.surface_extent)?;
+        state.serialize_field("destination_extent", &d.destination_extent)?;
+        state.serialize_field("warp_policy", &d.warp_policy)?;
+        state.serialize_field("source_extent", &d.source_extent)?;
+        state.serialize_field("source_zoom_log2", &d.source_zoom_log2)?;
+        state.serialize_field("source_policy", &d.source_policy)?;
+        state.serialize_field("scene_cap", &d.scene_cap)?;
+        state.serialize_field("main", &d.samples.main.as_ref().map(SampleFacts::from))?;
+        state.serialize_field(
+            "backdrop",
+            &d.samples
+                .backdrop
+                .as_ref()
+                .map(|(_, sample)| SampleFacts::from(sample)),
+        )?;
+        state.serialize_field("backdrop_scene_id", &d.samples.backdrop.map(|(id, _)| id))?;
+        state.serialize_field("edge_on", &d.edge_on)?;
+        state.serialize_field("source_lattice", &d.lattice.map(LatticePair::source))?;
+        state.serialize_field(
+            "destination_lattice",
+            &d.lattice.map(LatticePair::destination),
+        )?;
+        state.serialize_field(
+            "attempted_source",
+            &d.attempt.rejected_lattice.map(LatticePair::source),
+        )?;
+        state.serialize_field(
+            "attempted_destination",
+            &d.attempt.rejected_lattice.map(LatticePair::destination),
+        )?;
+        state.serialize_field("exposure", &d.attempt.exposure)?;
+        state.serialize_field("max_error_px", &d.attempt.max_error_px)?;
+        state.serialize_field("p95_error_px", &d.attempt.p95_error_px)?;
+        state.serialize_field("refusal", &d.attempt.refusal.map(WarpRefusalFact))?;
+        state.serialize_field("lattice_refusal", &d.attempt.lattice_refusal)?;
+        state.serialize_field("fallback", &d.attempt.fallback)?;
+        state.serialize_field("hold_basis_u", &d.hold.map(|h| h.plane.basis_u))?;
+        state.serialize_field("hold_basis_v", &d.hold.map(|h| h.plane.basis_v))?;
+        state.serialize_field("hold_origin", &d.hold.map(|h| h.plane_origin_f64))?;
+        state.serialize_field("hold_generation", &d.hold.map(|h| h.main_generation))?;
+        state.serialize_field("held_since_scene_id", &d.held_since_scene_id)?;
+        state.serialize_field("present_us", &d.present_us)?;
+        state.serialize_field("stale_since_us", &d.stale_since_us)?;
+        state.serialize_field(
+            "stale_at_present_ms",
+            &observed_age_ms(d.stale_since_us, d.present_us),
+        )?;
         state.serialize_field("scene_id", &self.0.scene_id)?;
         state.serialize_field("level", &self.0.level.map(refinement_level))?;
         state.serialize_field("warp_kind", &self.0.warp_kind.as_str())?;
@@ -113,7 +221,7 @@ impl Serialize for LimitingTerm {
     }
 }
 
-/// Allocation-free worker overlay object with the version-three JSON field order.
+/// Allocation-free worker overlay object with the worker JSON field order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct WorkerPageFacts {
     epoch: u64,
@@ -133,7 +241,7 @@ pub struct WorkerPageFacts {
     mode: u32,
 }
 
-/// Complete version-three overlay snapshot; absent delivered values serialize as `null`.
+/// Complete overlay snapshot. Absent delivered values serialize as `null`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // Preserve the real published fact fields.
 pub struct PageFacts<'a> {
@@ -177,6 +285,10 @@ pub struct PageFacts<'a> {
     /// picture's finished state. This is the composed answer, published once so that everyone
     /// asking "is it done" asks the same question.
     pub picture_finished: bool,
+    /// The last placement matches the active request, independently of refinement.
+    pub presentation_current: bool,
+    /// Lower bound from the first observed stale picture, in milliseconds.
+    pub stale_age_ms: Option<f64>,
     pub scene_mode: &'static str,
     pub scene_update_pending: bool,
     pub draft_skipped_count: u64,
@@ -323,6 +435,9 @@ impl<'a> PageFacts<'a> {
         let worker = loop_facts.worker_facts();
         let plan = loop_facts.plan();
         let backdrop = loop_facts.backdrop_facts(app.viewer());
+        let placed = present.presentation_ledger.iter().last();
+        let presentation_current = loop_facts.presentation_current(app.viewer());
+        let stale_age_ms = loop_facts.stale_age_ms(app.viewer());
         Self {
             abi_version: JULIBROT_ABI_VERSION,
             adapter_name: &device.adapter_name,
@@ -357,16 +472,18 @@ impl<'a> PageFacts<'a> {
             kernel_mode: dispatch.map(|facts| kernel_mode(facts.mode)),
             refinement_level: present.delivered_level.map(refinement_level),
             refinement_pending: loop_facts.refinement_pending(),
+            presentation_current,
+            stale_age_ms,
             picture_finished: crate::PictureState {
                 refinement_pending: loop_facts.refinement_pending(),
                 scene_update_pending: loop_facts.scene_update_pending(),
                 scene_in_flight: present.in_flight_scene_id.is_some(),
-                presented_view_stale: loop_facts.presented_view_is_stale(app.viewer()),
+                presented_view_stale: !presentation_current,
                 presented_scene_is_completed: present.completed_scene_id.is_some()
                     && loop_facts.presented_scene_id() == present.completed_scene_id,
                 warp_holds_stale: matches!(
-                    present.warp_kind,
-                    ember_julibrot_present::WarpKind::HoldStale
+                    placed.map(|entry| entry.warp_kind),
+                    Some(ember_julibrot_present::WarpKind::HoldStale)
                 ),
             }
             .finished(),
@@ -491,7 +608,6 @@ impl<'a> PageFacts<'a> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 const fn kernel_mode(mode: KernelMode) -> &'static str {
     match mode {
         KernelMode::Shallow => "Shallow",
@@ -621,6 +737,8 @@ mod tests {
             refinement_level: None,
             refinement_pending: false,
             picture_finished: false,
+            presentation_current: false,
+            stale_age_ms: None,
             scene_mode: "sample",
             scene_update_pending: false,
             draft_skipped_count: 0,
@@ -808,6 +926,94 @@ mod tests {
             serde_json::to_string(&fact).expect("the relief refusal fact serializes"),
             "\"ReliefExposure(predicted_fraction=0.1250,limit=0.0800)\""
         );
+    }
+
+    #[test]
+    fn presentation_distinguishes_held_samples_from_a_clear() {
+        use ember_julibrot_present::{
+            FramePartition, PresentationDetails, ReferenceSample, SceneSample, SceneSamples,
+        };
+        let sample = SceneSample {
+            generation: 8,
+            centre_revision: 7,
+            zoom_log2: 23.0,
+            mode: KernelMode::Perturbation,
+            level: RefinementLevel::Preview,
+            extent: [120, 68],
+            precision_mode: "PictureFast",
+            sampled_cap: 32,
+            scene_cap: 512,
+            orbit_generation: Some(6),
+            orbit_length: Some(512),
+            bound_length: Some(32),
+            reference: Some(ReferenceSample {
+                precision_bits: 128,
+                verification: "Deferred",
+                consumed_word_error_ulps: None,
+                precision_escalations: 0,
+            }),
+        };
+        let held = PresentationLedgerEntry {
+            scene_id: Some(37),
+            level: Some(RefinementLevel::Preview),
+            warp_kind: WarpKind::HoldStale,
+            requested_centre_px: None,
+            anchor_px: None,
+            details: PresentationDetails {
+                samples: SceneSamples {
+                    main: Some(sample),
+                    backdrop: Some((
+                        35,
+                        SceneSample {
+                            level: RefinementLevel::Final,
+                            ..sample
+                        },
+                    )),
+                },
+                hold: Some(FramePartition {
+                    plane: ember_julibrot_math::Plane {
+                        basis_u: [1.0, 0.0, 0.0, 0.0],
+                        basis_v: [0.0, 1.0, 0.0, 0.0],
+                    },
+                    plane_origin_f64: [0.0; 4],
+                    iteration_cap: 512,
+                    precision_mode: "PictureFast",
+                    main_generation: 8,
+                }),
+                source_policy: Some("PictureFast"),
+                scene_cap: Some(512),
+                held_since_scene_id: Some(37),
+                stale_since_us: Some(1000),
+                present_us: Some(85000),
+                ..PresentationDetails::default()
+            },
+        };
+        let clear = PresentationLedgerEntry {
+            scene_id: None,
+            level: None,
+            warp_kind: WarpKind::ClearOnly,
+            details: PresentationDetails::default(),
+            ..held
+        };
+        for entry in [&held, &clear] {
+            let value = serde_json::to_value(PresentationLedgerEntryFacts(entry)).unwrap();
+            let wire: crate::facts_wire::PresentationLedgerEntryWire =
+                serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(wire).unwrap(), value);
+            if entry.scene_id.is_none() {
+                assert!(value["main"].is_null());
+                assert!(value["stale_at_present_ms"].is_null());
+            } else {
+                assert_eq!(value["stale_at_present_ms"], 84.0);
+                assert_eq!(value["main"]["sampled_cap"], 32);
+                assert_eq!(value["main"]["scene_cap"], 512);
+                assert_eq!(value["main"]["verification"], "Deferred");
+                assert_eq!(value["backdrop"]["level"], "Final");
+                assert_eq!(value["hold_generation"], 8);
+            }
+        }
+        assert_eq!(observed_age_ms(Some(400), Some(399)), None);
+        assert_eq!(observed_age_ms(Some(100), None), None);
     }
 
     #[test]

@@ -19,6 +19,64 @@ impl BrowserFrameLoop {
         self.stale_since_us.get()
     }
 
+    /// Observed lower bound for continuous stale display at this snapshot.
+    #[must_use]
+    pub fn stale_age_ms(&self, viewer: &ViewerController) -> Option<f64> {
+        crate::facts::observed_age_ms(
+            self.observe_stale_since(viewer),
+            super::reference::monotonic_now_us(),
+        )
+    }
+
+    fn current_placement(
+        &self,
+        viewer: &ViewerController,
+        entry: &ember_julibrot_present::PresentationLedgerEntry,
+        stamp: ViewStamp,
+    ) -> bool {
+        let request = viewer.requested();
+        let d = &entry.details;
+        self.stopped_error().is_none()
+            && entry.scene_id.is_some()
+            && matches!(
+                entry.warp_kind,
+                ember_julibrot_present::WarpKind::AnchorHomography
+                    | ember_julibrot_present::WarpKind::ReliefRedraw
+            )
+            && !d.edge_on
+            && d.request_revision == Some(viewer.requested_revision())
+            && d.palette_id == request.palette as u32
+            && d.source_policy == Some(request.precision_mode.as_str())
+            && d.scene_cap == Some(self.plan.delivered_max_iter)
+            && self.plan.requested_max_iter == request.iteration_cap
+            && stamp.render_equivalent(self.view_stamp(viewer))
+    }
+
+    /// Whether the last actual draw placed the current selection.
+    #[must_use]
+    pub fn presentation_current(&self, viewer: &ViewerController) -> bool {
+        self.present_facts_ref()
+            .presentation_ledger
+            .iter()
+            .last()
+            .zip(self.presented_view)
+            .is_some_and(|(entry, stamp)| {
+                self.presented_scene_id == entry.scene_id
+                    && self.current_placement(viewer, entry, stamp)
+            })
+    }
+
+    /// Return attribution only once both matching events have arrived.
+    #[must_use]
+    pub fn captured_presentation(
+        &self,
+        viewer: &ViewerController,
+    ) -> Option<(&ember_julibrot_present::PresentationLedgerEntry, bool)> {
+        self.frame_capture.ready()?;
+        let (entry, stamp) = self.frame_capture.presented.as_ref()?;
+        Some((entry, self.current_placement(viewer, entry, *stamp)))
+    }
+
     pub(super) fn main_epoch(&self) -> u64 {
         self.owner_epoch
     }

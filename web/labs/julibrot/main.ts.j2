@@ -11,7 +11,8 @@ if (!labImported || typeof labImported !== 'object' ||
     typeof Reflect.get(labImported, 'openLab') !== 'function') {
   throw new Error('Julibrot lab module has no openLab export');
 }
-const { openLab } = labImported as LabModule;
+const { openLab, ABI: labABI } = labImported as LabModule;
+const EXPECTED_ABI = 4;
 
 type Facts = PageFactsWire;
 type Row = PageSavedViewWire;
@@ -20,7 +21,7 @@ type Box = 'a' | 'b';
 type NamedRow = { name: string; row: Row };
 type RowEntry = NamedRow & { key: string; builtin: boolean };
 type Drag = { pointer: number; box: boolean; x: number; y: number;
-  last: [number, number]; moved: boolean };
+  bounds: DOMRect; last: [number, number]; moved: boolean };
 // Loose JSON from wasm_entry::app_crosshair_json. Rust assembles the true arm
 // by hand with format! and returns a literal JSON object for the false arm.
 type Crosshair = { crosshair_present: false } | { crosshair_present: true;
@@ -227,22 +228,32 @@ function surviving(facts: Facts): string {
   return ` — survived ${count} transient fence refusal${count === 1 ? "" : "s"}, last ${facts.last_transient_refusal}`;
 }
 
-function liveStatus(facts: Facts & { held_since_scene_id?: number | null }): string {
-  // `held_frame_partition` will remain visible in the generic overlay once app facts forward it;
-  // `held_since_scene_id` is the held frame's own scene id, so its presence makes this status honest.
-  if (facts.held_since_scene_id !== null && facts.held_since_scene_id !== undefined) {
-    return `showing scene ${facts.held_since_scene_id} held from previous partition while the replacement renders${surviving(facts)}`;
-  }
-  if (facts.completed_scene_id === null || facts.completed_scene_id === undefined) {
-    return `waiting for first completed scene${surviving(facts)}`;
-  }
-  if (facts.scene_mode === "manual" && facts.scene_update_pending) {
-    if (facts.warp_kind === "HoldStale") {
-      return `manual: warp refused, showing scene ${facts.completed_scene_id} unmoved — Update scene to re-render${surviving(facts)}`;
+function liveStatus(facts: Facts): string {
+  const draw = facts.presentation_ledger.at(-1);
+  if (!draw) return "Waiting for first picture" + surviving(facts);
+  const parts: string[] = [];
+  if (draw.edge_on) parts.push("Edge-on sky");
+  else if (draw.scene_id === null) parts.push("Clear");
+  else {
+    const held = draw.warp_kind === "HoldStale";
+    parts.push((held ? "Holding scene " : "Scene ") + draw.scene_id);
+    const sample = draw.main ?? draw.backdrop;
+    if (sample) {
+      parts.push((draw.main ? "" : "backdrop ") + sample.precision_mode + " " + draw.level,
+        sample.extent.join("×"), "sampled cap " + sample.sampled_cap);
+      if (sample.orbit_generation !== null) parts.push("reference " + (sample.verification ?? "unavailable"));
     }
-    return `manual: changes pending since scene ${facts.completed_scene_id}${surviving(facts)}`;
+    if (!held) parts.push(draw.warp_kind === "ReliefRedraw" ? "relief redraw" : "reprojected");
+    if (facts.stale_age_ms !== null) parts.push("stale for at least " + Math.floor(facts.stale_age_ms) + " ms");
   }
-  return `showing scene ${facts.completed_scene_id}: ${facts.refinement_level} ${facts.delivered_width}x${facts.delivered_height} at cap ${facts.delivered_iteration_cap}${surviving(facts)}`;
+  const reason = draw.lattice_refusal ?? draw.fallback ?? draw.refusal;
+  if (reason) parts.push(reason);
+  if (facts.completed_scene_id !== null && facts.completed_scene_id !== draw.scene_id) {
+    parts.push(facts.completed_scene_id + " ready");
+  }
+  if (facts.scene_mode === "manual" && facts.scene_update_pending) parts.push("Update scene to re-render");
+  else if (!facts.presentation_current && !draw.edge_on && (draw.scene_id !== null || facts.refinement_pending || facts.in_flight_scene_id !== null)) parts.push("update pending");
+  return parts.join(" · ") + surviving(facts);
 }
 
 // Page-owned facts: the boxes live in this document and in localStorage, and `t` is where the user
@@ -313,9 +324,13 @@ function bindControls(lab: Lab): void {
     TARGET.hidden = !crosshair.crosshair_on_surface;
     return crosshair;
   };
+  // A turn can replace the picture without answering a refused edit.
+  let editRefusal = "";
   const refreshFacts = (appFacts: Facts | null = null): Facts & Record<string, unknown> => {
     const facts = Object.assign(appFacts ?? lab.facts(), BOOT_FACTS, pageFacts(), drawCrosshair());
     renderFacts(facts);
+    if (facts.loop_stopped_reason) fail(facts.loop_stopped_reason);
+    else showStatus(liveStatus(facts) + (editRefusal ? "\n" + editRefusal : ""));
     return facts;
   };
   const scheduleFrame = () => lab.schedule();
@@ -323,7 +338,7 @@ function bindControls(lab: Lab): void {
   // loop is reported once, from the reason the app published, rather than restated every turn.
   lab.onTurn((appFacts, failure) => {
     if (failure) {
-      fail(failure);
+      fail(appFacts?.loop_stopped_reason ?? failure);
       try {
         renderFacts(appFacts ?? lab.facts());
       } catch (factsError) {
@@ -331,17 +346,47 @@ function bindControls(lab: Lab): void {
       }
       return;
     }
-    const facts = refreshFacts(appFacts);
-    if (facts.loop_stopped_reason) fail(facts.loop_stopped_reason);
-    else showStatus(liveStatus(facts));
+    refreshFacts(appFacts);
   });
-  const guarded = (operation: () => void): void => {
+  let drag: Drag | null = null;
+  const cancelDrag = (): void => {
+    const pointer = drag?.pointer;
+    drag = null;
+    RUBBER.hidden = true;
+    if (pointer !== undefined && CANVAS.hasPointerCapture(pointer)) CANVAS.releasePointerCapture(pointer);
+  };
+  const tryEdit = (operation: () => void, pan: boolean): boolean => {
     try {
       operation();
+      editRefusal = "";
+      return true;
+    } catch (error) {
+      // The app returns refusal strings. Page faults and wasm traps go to fail().
+      if (typeof error !== "string") throw error;
+      cancelDrag();
+      if (error.endsWith("the presentation ray does not meet the base plane")) {
+        editRefusal = pan
+          ? "Drag stopped at the horizon. Start a new drag on the ground."
+          : "That point is beyond the horizon. Choose a point on the ground.";
+      } else {
+        editRefusal = "Edit refused. " + error;
+      }
+      return false;
+    }
+  };
+  const guarded = (operation?: () => void, kind: "edit" | "pan" | "action" = "edit"): void => {
+    if (kind !== "pan") cancelDrag();
+    try {
+      if (kind === "action") operation?.();
+      else if (operation && !tryEdit(operation, kind === "pan")) {
+        refreshFacts();
+        return;
+      }
       api.app_request_frame();
       refreshFacts();
       scheduleFrame();
     } catch (error) {
+      cancelDrag();
       fail(error);
     }
   };
@@ -398,66 +443,64 @@ function bindControls(lab: Lab): void {
   // a plain drag past the click threshold translates the picture, and anything shorter is the click
   // it looked like. A click is not a navigation edit at all — it names a point on the slice and the
   // picture stays exactly where it was — so nothing here places the marker; the projection does.
-  let drag: Drag | null = null;
   CANVAS.addEventListener("pointerdown", event => {
+    if (drag) return;
     event.preventDefault();
     const bounds = CANVAS.getBoundingClientRect();
     if (!(bounds.width > 0 && bounds.height > 0)) return;
-    drag = {
-      pointer: event.pointerId,
-      box: event.shiftKey,
-      x: event.clientX - bounds.left,
-      y: event.clientY - bounds.top,
-      last: [event.clientX, event.clientY],
-      moved: false,
-    };
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
     CANVAS.setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, box: event.shiftKey, x, y, bounds, last: [x, y], moved: false };
   });
-  CANVAS.addEventListener("pointermove", event => {
+  const move = (event: PointerEvent, release: boolean): void => {
     if (!drag || drag.pointer !== event.pointerId) return;
-    const bounds = CANVAS.getBoundingClientRect();
-    const to: [number, number] = [event.clientX - bounds.left, event.clientY - bounds.top];
-    if (Math.max(Math.abs(to[0] - drag.x), Math.abs(to[1] - drag.y)) >= CLICK_THRESHOLD_PX) drag.moved = true;
-    if (drag.box) {
-      RUBBER.style.left = `${Math.min(drag.x, to[0])}px`;
-      RUBBER.style.top = `${Math.min(drag.y, to[1])}px`;
-      RUBBER.style.width = `${Math.abs(to[0] - drag.x)}px`;
-      RUBBER.style.height = `${Math.abs(to[1] - drag.y)}px`;
-      RUBBER.hidden = false;
-      return;
-    }
-    // A translation lands on every move rather than on release: the displacement from the accepted
-    // reference is the one HOT field built to carry a pan smoothly, and a pan the eye cannot follow
-    // is not a pan. The step is the movement since the last one, so the sum is the whole drag.
-    if (!drag.moved) return;
-    const step: [number, number] = [event.clientX - drag.last[0], event.clientY - drag.last[1]];
-    drag.last = [event.clientX, event.clientY];
-    guarded(() => api.app_pan_px(step[0], step[1], bounds.width, bounds.height));
-  });
-  CANVAS.addEventListener("pointerup", event => {
-    if (!drag || drag.pointer !== event.pointerId) return;
-    const bounds = CANVAS.getBoundingClientRect();
     const started = drag;
-    drag = null;
-    RUBBER.hidden = true;
-    if (!(bounds.width > 0 && bounds.height > 0)) return;
-    const to: [number, number] = [event.clientX - bounds.left, event.clientY - bounds.top];
-    if (started.box) {
-      guarded(() => {
-        api.app_zoom_box(started.x, started.y, to[0], to[1], bounds.width, bounds.height);
-        SET("scale", jsonFacts(api.app_facts_json()).requested_zoom_log2);
-      });
+    const bounds = CANVAS.getBoundingClientRect();
+    const initial = started.bounds;
+    if (initial.left !== bounds.left || initial.top !== bounds.top ||
+        initial.width !== bounds.width || initial.height !== bounds.height) {
+      cancelDrag();
       return;
     }
-    if (started.moved) return;
-    guarded(() => api.app_set_target(to[0], to[1], bounds.width, bounds.height));
-  });
-  CANVAS.addEventListener("pointercancel", () => { drag = null; RUBBER.hidden = true; });
+    const to: [number, number] = [event.clientX - bounds.left, event.clientY - bounds.top];
+    if (Math.max(Math.abs(to[0] - started.x), Math.abs(to[1] - started.y)) >= CLICK_THRESHOLD_PX) started.moved = true;
+    if (release) cancelDrag();
+    if (started.box) {
+      if (release) {
+        guarded(() => {
+          api.app_zoom_box(started.x, started.y, to[0], to[1], bounds.width, bounds.height);
+          SET("scale", jsonFacts(api.app_facts_json()).requested_zoom_log2);
+        });
+      } else {
+        RUBBER.style.left = `${Math.min(started.x, to[0])}px`;
+        RUBBER.style.top = `${Math.min(started.y, to[1])}px`;
+        RUBBER.style.width = `${Math.abs(to[0] - started.x)}px`;
+        RUBBER.style.height = `${Math.abs(to[1] - started.y)}px`;
+        RUBBER.hidden = false;
+      }
+    } else if (!started.moved) {
+      if (release) guarded(() => api.app_set_target(to[0], to[1], bounds.width, bounds.height));
+    } else if (started.last[0] !== to[0] || started.last[1] !== to[1]) {
+      guarded(() => {
+        api.app_pan_between(started.last[0], started.last[1], to[0], to[1], bounds.width, bounds.height);
+        started.last = to;
+      }, "pan");
+    }
+  };
+  CANVAS.addEventListener("pointermove", event => move(event, false));
+  CANVAS.addEventListener("pointerup", event => move(event, true));
+  for (const kind of ["pointercancel", "lostpointercapture"] as const) {
+    CANVAS.addEventListener(kind, event => {
+      if (drag?.pointer === event.pointerId) cancelDrag();
+    });
+  }
 
   // One row, one path, and no list of field names: every numeric field is written into the control
   // named after it, then the complete row crosses one app boundary. The app compares all fields,
   // stages only differences, and releases at most one navigation decision after the row is whole.
   const applyRow = (row: Row): void => {
+    cancelDrag();
     if (Array.isArray(row.origin)) {
       for (const [index, [id]] of ORIGIN.entries()) {
         SET(id, row.origin[index]);
@@ -608,7 +651,7 @@ function bindControls(lab: Lab): void {
       holdRow(box, row);
       writeStoredRows();
       say(box, `saved as ${name}`);
-    });
+    }, "action");
   };
 
   // Only a saved row can be deleted, and deleting it takes it off both sides at once.
@@ -638,9 +681,10 @@ function bindControls(lab: Lab): void {
     });
     byId(`save-${box}`).addEventListener("click", () => saveRow(box));
     byId(`delete-${box}`).addEventListener("click", () => deleteRow(box));
-    byId(`load-${box}`).addEventListener("click", () => guarded(() => {
-      if (BOXES[box]) loadRow(BOXES[box]);
-    }));
+    byId(`load-${box}`).addEventListener("click", () => {
+      const row = BOXES[box];
+      if (row) guarded(() => loadRow(row));
+    });
     byId(`copy-${box}`).addEventListener("click", () => {
       if (BOXES[box]) copyText(box, rowText(box.toUpperCase(), BOXES[box]));
     });
@@ -649,21 +693,21 @@ function bindControls(lab: Lab): void {
   // to be saved into a box first, because saving it is one more edit between the bug and the report.
   byId("copy-current").addEventListener("click", () => guarded(() => {
     copyText("current", rowText("current", captureRow()));
-  }));
-  MORPH.addEventListener("input", () => guarded(() => {
-    if (!BOXES.a || !BOXES.b) return;
-    applyRow(jsonRow(api.app_morph_view(JSON.stringify(BOXES.a), JSON.stringify(BOXES.b), NUMBER("morph"))));
-  }));
+  }, "action"));
+  MORPH.addEventListener("input", () => {
+    const { a, b } = BOXES;
+    if (!a || !b) return;
+    guarded(() => {
+      const row = api.app_morph_view(JSON.stringify(a), JSON.stringify(b), NUMBER("morph"));
+      applyRow(jsonRow(row));
+    });
+  });
   refreshBoxes();
-  byId("one-frame").addEventListener("click", () => guarded(() => {
-    api.app_request_frame();
-    showStatus("frame request queued");
-  }));
+  byId("one-frame").addEventListener("click", () => guarded());
   byId("auto-scene").addEventListener("change", event => {
     try {
       api.app_set_scene_mode(event.currentTarget instanceof HTMLInputElement && event.currentTarget.checked ? 1 : 0);
-      const facts = refreshFacts();
-      showStatus(liveStatus(facts));
+      refreshFacts();
       // A stopped loop is asked for no further turns: the scene mode changed, but a loop that has
       // published a typed cause is finished, and one more turn only restates it.
       if (lab.turning()) scheduleFrame();
@@ -675,7 +719,7 @@ function bindControls(lab: Lab): void {
     try {
       api.app_update_scene();
       refreshFacts();
-      showStatus("scene update queued");
+      cancelDrag();
       scheduleFrame();
     } catch (error) {
       fail(error);
@@ -683,8 +727,7 @@ function bindControls(lab: Lab): void {
   });
   byId("measure").addEventListener("click", () => guarded(() => {
     api.app_request_measurement();
-    showStatus("measurement request queued; no result claimed");
-  }));
+  }, "action"));
   refreshFacts();
   api.app_request_frame();
   scheduleFrame();
@@ -698,6 +741,9 @@ async function artifactBytes(path: string): Promise<number> {
 
 async function boot() {
   try {
+    if (labABI !== EXPECTED_ABI) {
+      throw new Error(`VersionSkew: lab module ${labABI}, page ${EXPECTED_ABI}`);
+    }
     const lab = await openLab({ canvas: CANVAS, statusId: "status" });
     LAB = lab;
     const api = lab.api;
@@ -718,7 +764,8 @@ async function boot() {
     });
     const facts = Object.assign(lab.facts(), BOOT_FACTS);
     renderFacts(facts);
-    showStatus("waiting for first completed scene");
+    if (facts.loop_stopped_reason) fail(facts.loop_stopped_reason);
+    else showStatus(liveStatus(facts));
     bindControls(lab);
   } catch (error) {
     fail(error);
