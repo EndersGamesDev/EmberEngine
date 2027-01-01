@@ -6,6 +6,9 @@
 #   bash deploy/tests/test-changelog.sh --tag arena-31.0.0
 #   bash deploy/tests/test-changelog.sh --self-test
 #
+# Normal and --tag runs also test allocation failure in the changelog,
+# README and shader fixtures, each in a disposable repository.
+#
 # The changelog is a claim about history, and a claim about history rots
 # silently: a version added to web/games.json with no entry here, an entry
 # naming a commit that a rebase left unreachable, a tag moved to a different
@@ -660,7 +663,7 @@ check_published_stamp_fixture() {
 }
 
 self_test() {
-    local started tmp commit other rows output missing other_missing blob not_repo
+    local started allocated git_vars commit other rows output missing other_missing blob not_repo
     local collision prefix first second first_hash second_hash failures_before
     local base_branch launcher wrong_section_rows mismatched_launcher
     local whitelist_changelog whitelist_parsed
@@ -676,12 +679,19 @@ self_test() {
     local ember_bad ember_wrong_section game_wrong_section game_missing ember_duplicate
     started="$(date +%s)"
     failures_before="$TESTS_FAILED"
-    tmp="$(mktemp -d -t ember-changelogtest-XXXXXX)"
+    if ! allocated="$(mktemp -d -t ember-changelogtest-XXXXXX)" || [ ! -d "$allocated" ]; then
+        echo "test-changelog: cannot create fixture directory" >&2
+        return 1
+    fi
+    local -r tmp="${allocated:?}"
     CHANGELOG_TEST_TMP="$tmp"
-    trap '[ -z "${CHANGELOG_TEST_TMP:-}" ] || rm -rf "$CHANGELOG_TEST_TMP"' EXIT
+    trap 'rm -rf -- "${CHANGELOG_TEST_TMP:?}"' EXIT
 
+    # A hook's GIT_DIR can override the fixture directory even with git -C.
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
     # The ledger grammar uses 40-character object names, so the fixture repository is SHA-1 regardless of Git's configured default.
-    git -C "$tmp" init -q --object-format=sha1
+    git -C "$tmp" init -q --object-format=sha1 || return 1
     git -C "$tmp" config user.name Fixture
     git -C "$tmp" config user.email fixture@example.invalid
     git -C "$tmp" config commit.gpgsign false
@@ -1326,7 +1336,7 @@ else:
         "could not query object presence for $missing" \
         "self-test rejects the unavailable-object fallback when the repository query fails"
 
-    rm -rf "$tmp"
+    rm -rf -- "${tmp:?}"
     CHANGELOG_TEST_TMP=""
     trap - EXIT
     if [ "$TESTS_FAILED" -eq "$failures_before" ]; then
@@ -1336,6 +1346,56 @@ else:
     echo "SELF-TEST FAIL: one or more changelog contract cases failed, $(( $(date +%s) - started ))s" >&2
     return 1
 }
+
+# These three fixtures all start with Git before writing any files. Stop
+# the child shell at that first call, even if it would ignore Git's exit
+# status. An empty directory name would send later writes to the root.
+check_failed_allocation() (
+    set -e
+    local suite="$1" git_vars rc=0
+    scratch="$(mktemp -d -t ember-allocation-XXXXXX)" || return 1
+    cd "${scratch:?}" || return 1
+    readonly scratch="$PWD"
+    trap 'rm -rf -- "${scratch:?}"' EXIT
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+    git init -q caller || return 1
+    cd caller || return 1
+    git config user.name Caller
+    git config user.email caller@example.invalid
+    git commit -qm initial --allow-empty
+    git tag arena-3.0.0
+    git tag arena-20.0.0
+    git config commit.gpgsign true
+    git config tag.gpgsign true
+    echo staged > tracked
+    git add tracked
+    echo untracked > sentinel
+
+    # Compare the whole worktree, including the index, refs, config,
+    # shallow boundary and fetch state. Keep all test output outside it.
+    cp -R . ../before
+    : > ../file
+    cat > ../stop-git <<'SHIM'
+git() {
+    {
+        printf 'git'
+        printf ' [%s]' "$@"
+        printf '\n'
+    } >> "$GIT_CALLS"
+    exit 97
+}
+SHIM
+    TMPDIR="$PWD/../file" BASH_ENV="$PWD/../stop-git" GIT_CALLS="$PWD/../calls" \
+        bash "$HERE/test-$suite.sh" --self-test > ../out 2> ../err || rc=$?
+    if [ "$rc" -eq 0 ] || [ -e ../calls ] || ! grep -Fxq "test-$suite: cannot create fixture directory" ../err; then
+        cat ../err >&2
+        if [ -e ../calls ]; then cat ../calls >&2; fi
+        return 1
+    fi
+    diff -qr ../before .
+)
 
 if [ "${1:-}" = "--self-test" ]; then
     [ "$#" -eq 1 ] || { echo "usage: bash deploy/tests/test-changelog.sh [--self-test | --tag TAG]" >&2; exit 2; }
@@ -1357,6 +1417,15 @@ else
 fi
 
 self_test || exit $?
+
+for suite in changelog readmes shaders; do
+    check_failed_allocation "$suite"
+    if [ "$?" -ne 0 ]; then
+        bad "$suite failed to reject an unusable temporary root safely"
+        exit 1
+    fi
+    ok "$suite reports allocation failure before Git and leaves the caller untouched"
+done
 
 CHANGELOG="$REPO/CHANGELOG.md"
 GAMES="$REPO/web/games.json"

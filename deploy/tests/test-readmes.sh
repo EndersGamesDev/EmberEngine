@@ -38,13 +38,20 @@ check_repo() {
 }
 
 self_test() {
-    local started tmp first github_missing
+    local started allocated git_vars first github_missing
     started="$(date +%s)"
-    tmp="$(mktemp -d -t ember-readmetest-XXXXXX)"
+    if ! allocated="$(mktemp -d -t ember-readmetest-XXXXXX)" || [ ! -d "$allocated" ]; then
+        echo "test-readmes: cannot create fixture directory" >&2
+        return 1
+    fi
+    local -r tmp="${allocated:?}"
     README_TEST_TMP="$tmp"
-    trap '[ -z "${README_TEST_TMP:-}" ] || rm -rf "$README_TEST_TMP"' EXIT
+    trap 'rm -rf -- "${README_TEST_TMP:?}"' EXIT
 
-    git -C "$tmp" init -q
+    # A hook's GIT_DIR can override the fixture directory even with git -C.
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
+    git -C "$tmp" init -q || return 1
     mkdir -p "$tmp/.github" "$tmp/documented" "$tmp/generated" "$tmp/undocumented"
     printf '# Fixture\n' > "$tmp/README.md"
     printf '# GitHub fixture\n' > "$tmp/.github/CONTENTS.md"

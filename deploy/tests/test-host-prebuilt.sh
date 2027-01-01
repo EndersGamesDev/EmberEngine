@@ -3,11 +3,10 @@
 #
 #   bash deploy/tests/test-host-prebuilt.sh
 #
-# The claim under test is narrow and load-bearing: a host that cannot build
-# runs the shipped binaries and NEVER reaches for git or cargo. So both are on
-# PATH here as shims that fail and record the attempt, and the suite asserts
-# the log stayed empty of them — an assertion that a missing binary would have
-# turned into a confusing failure somewhere else instead.
+# Running shipped binaries needs neither git nor cargo. Refusing shims
+# record any attempt. Looking up the published book does need git, so
+# the status cases use a separate log and can simulate successful setup
+# to reach a refused fetch.
 #
 # The rest is the same contract test-host-kings.sh applies to the default
 # mode, against the same fake products: the launch argv, the commit-aware
@@ -46,6 +45,11 @@ for tool in git cargo; do
     cat > "$TMP/bin/$tool" <<TOOL
 #!/usr/bin/env bash
 echo "$tool \$*" >> "\${SHIM_LOG:-/dev/null}"
+if [ "$tool" = git ] && [ "\${SHIM_BOOK_SETUP:-}" = ok ]; then
+    case "\$*" in
+        "init -q "*|"-C "*" remote add origin "*) exit 0 ;;
+    esac
+fi
 exit 1
 TOOL
     chmod +x "$TMP/bin/$tool"
@@ -71,6 +75,18 @@ league_proto=2
 STAMP
 }
 write_prebuilt "$FULL"
+
+# Keep the caller outside the source checkout. A misplaced depth-one fetch
+# can add an origin or leave a full repository with a shallow boundary.
+(
+    git_vars="$(git rev-parse --local-env-vars)" || exit 1
+    unset -v ${git_vars:?} || exit 1
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    git init -q "$TMP/caller" || exit 1
+    git -C "$TMP/caller" -c user.name=Caller -c user.email=caller@example.invalid \
+        commit -qm initial --allow-empty
+    cp -R "$TMP/caller" "$TMP/before"
+)
 
 export PATH="$TMP/bin:$PATH"
 export SHIM_LOG="$TMP/wiring.log"
@@ -157,6 +173,36 @@ echo "== status reads the stamp, not a checkout =="
 bash "$DEPLOY/host.sh" status > "$TMP/status.log" 2>&1 || bad "status failed"
 contains "$(cat "$TMP/status.log")" "prebuilt:  $TMP/prebuilt -> $SHORT (r1490)" "status names the prebuilt directory and its stamp"
 contains "$(cat "$TMP/status.log")" "arena server: running" "status still reports the servers"
+
+echo "== status needs scratch space before it can fetch the book =="
+book_status() (
+    cd "$TMP/caller" || exit 1
+    TMPDIR="$1" EMBER_PUBLISH="$TMP/book.git#book" SHIM_LOG="$TMP/book.calls" SHIM_BOOK_SETUP="${2:-}" \
+        bash "$DEPLOY/host.sh" status
+)
+mkdir "$TMP/scratch"
+book_status "$TMP/scratch" > "$TMP/book.log" 2>&1 || bad "status failed on a refused init"
+contains "$(cat "$TMP/book.calls")" "git init -q " "status tries to initialize the book repository"
+is "$(grep -c . "$TMP/book.calls")" "1" "status stops after a refused init"
+is "$(ls -A "$TMP/scratch")" "" "status cleans up after a refused init"
+
+: > "$TMP/book.calls"
+book_status "$TMP/scratch" ok > "$TMP/book.log" 2>&1 || bad "status failed on a refused fetch"
+contains "$(cat "$TMP/book.calls")" "remote add origin $TMP/book.git" "status selects the book remote"
+contains "$(cat "$TMP/book.calls")" "fetch -q --depth 1 origin book" "status tries the book with scratch space"
+is "$(grep -c . "$TMP/book.calls")" "3" "status stops after a refused fetch"
+is "$(ls -A "$TMP/scratch")" "" "status cleans up after a refused fetch"
+
+: > "$TMP/file"
+: > "$TMP/book.calls"
+book_status "$TMP/file" > "$TMP/book.log" 2>&1 || bad "status failed without scratch space"
+contains "$(cat "$TMP/book.log")" "published: the book is not reachable from here" "status reports the unreachable book"
+is "$(cat "$TMP/book.calls")" "" "status calls no Git command after allocation failure"
+if diff -qr "$TMP/before" "$TMP/caller"; then
+    ok "the caller matches its snapshot under the Git shim"
+else
+    bad "status changed the caller's repository"
+fi
 
 echo "== an unchanged stamp is not a redeploy =="
 BEFORE="$(pidof_file "$EMBER_HOME/run/server-kings.pid")"

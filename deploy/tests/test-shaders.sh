@@ -1294,12 +1294,19 @@ write_test_runtime_registry() {
 }
 
 self_test() {
-    local started temporary repo allowlist policy validations validation_template expected_test
+    local started allocated git_vars repo allowlist policy validations validation_template expected_test
     local valid_metadata forged_metadata dependency_output probe_output
     started="$(date +%s)"
-    temporary="$(mktemp -d -p "${TMPDIR:-/tmp}" ember-shadertest-XXXXXX)"
+    if ! allocated="$(mktemp -d -p "${TMPDIR:-/tmp}" ember-shadertest-XXXXXX)" || [ ! -d "$allocated" ]; then
+        echo "test-shaders: cannot create fixture directory" >&2
+        return 1
+    fi
+    local -r temporary="${allocated:?}"
     SHADER_TEST_TMP="$temporary"
-    trap '[ -z "${SHADER_TEST_TMP:-}" ] || rm -rf -- "$SHADER_TEST_TMP"' EXIT
+    trap 'rm -rf -- "${SHADER_TEST_TMP:?}"' EXIT
+    # A hook's GIT_DIR can override the fixture directory even with git -C.
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
     repo="$temporary/repo"
     allowlist="$repo/deploy/tests/julibrot-shader-allowlist.txt"
     validations="$repo/deploy/tests/julibrot-shader-validation-tests.txt"
@@ -1312,7 +1319,7 @@ self_test() {
         return 1
     fi
 
-    git -C "$temporary" init -q repo
+    git -C "$temporary" init -q repo || return 1
     mkdir -p "$repo/crates/labs/julibrot/kernels/src"
     mkdir -p "$repo/crates/labs/julibrot/present/src/gpu/device"
     mkdir -p "$repo/crates/labs/julibrot/shader/src" "$repo/crates/labs/julibrot/shader/templates"
