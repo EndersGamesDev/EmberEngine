@@ -1,15 +1,15 @@
 # Weapon-grip visual checks
 
-The emitted `target/web-generated/node-js/tools/v23/browser-grips.cjs` captures the real Arena WASM client and embedded assets in headless Chromium. Render and compile the checked templates first with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh`. It uses fixed, rendering-only protocol fixtures; it does not connect to a game server, authenticate, inject input, or open a visible window.
+Follow the [typed tool recipe](../README.md#running-the-typed-tools) for the emitted `target/web-generated/node-js/tools/v23/browser-grips.cjs` and its browser callbacks. Use prebuilt staging to preserve release packages or set `EMBER_QA_WEB_ROOT` to select another web tree (`browser-grips.cts.j2:34–42,145–149`). This headless Chromium fixture renders actual Arena wasm and assets against an intercepted socket, with no game server, login or injected player input (lines 55–71,165–199).
 
 ## Rebuild the assets
 
-Use the already-installed Blender in background at Idle priority. The glove builder needs the original ignored artist sources; the sleeve repair uses the committed SWAT parts and rig. Both write only their new GLB/sidecar outputs and ignored `target/` previews. They preserve the original weapon and character files.
+Use Blender in the background at Idle priority, with the executable on the search path or its location substituted below. The glove builder needs the original ignored artist sources; the sleeve repair uses the committed SWAT parts and rig. Both write only their new GLB/sidecar outputs and ignored `target/` previews. They preserve the original weapon and character files.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
-& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --python tools/v23/build_grips.py -- --source-root C:/Users/end/dev/ember/assets
-& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --python tools/v23/build_sleeves.py
+& blender --background --python tools/v23/build_grips.py -- --source-root path/to/artist/assets
+& blender --background --python tools/v23/build_sleeves.py
 ```
 
 The glove verifier checks names, texture format, bounds, socket rotations, triangle/download budgets and fingertip-target distances. The sleeve verifier additionally requires closed manifold sleeve shells; the fifth mesh closes the torso's new shoulder cuts while preserving its other original surfaces and separate 1024 atlas. Neither replaces visual inspection. See `docs/weapon-grips.md` for frame conventions, memory cost and limitations.

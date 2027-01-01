@@ -6,7 +6,7 @@ These scripts do not build the game, change production source, restart a server,
 
 `network-harbor.cts.j2` emits a Node 22+ WebSocket tool for a separately started protocol-20 server. It creates password-protected disposable Harbor lobbies in FFA, team deathmatch and king of the hill, joins eight peers, checks finite state and distinct non-overlapping spawn positions, requires four players on each TDM team, checks TDM leave/rejoin, and verifies a ninth peer is rejected. All test sockets leave and close afterward. No existing player or lobby is touched.
 
-Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the checkout root first to render and compile the tool.
+Follow the [typed tool recipe](../README.md#running-the-typed-tools) from the checkout root before running the emitted tool.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
@@ -20,7 +20,7 @@ In the FFA lobby, the first player follows the authored northern spawn-pocket ex
 
 ## Real WASM rendering fixture
 
-Build Arena WASM and run `wasm-bindgen` separately. Run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` to render and compile the checked template before invoking the emitted `target/web-generated/node-js/tools/v25/browser-harbor.cjs`. It serves existing files from `web` on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
+Use the [typed tool recipe](../README.md#running-the-typed-tools) before invoking `target/web-generated/node-js/tools/v25/browser-harbor.cjs`. It reads the Arena bundle under `pkg` at `EMBER_QA_WEB_ROOT` or the default `web` (`browser-harbor.cts.j2:43,207–208`). Use prebuilt staging to preserve that bundle. It serves the selected files on an ephemeral loopback HTTP port and opens only a headless Chromium page. Playwright intercepts the fixture socket; it never connects to a game server. Seven remote players use the authored spawn coordinates, while the eighth roster entry is an intentional camera observer. At a spawn viewpoint, that spawn's displaced remote player moves to spawn0 so the camera does not clip through another body; the fixture asserts at least two metres of separation. A rendering fixture is not evidence that eight actual clients joined or that all seven remote models are visible from each viewpoint.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'

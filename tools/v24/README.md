@@ -1,6 +1,6 @@
 # ADS rendering checks
 
-The emitted `target/web-generated/node-js/tools/v24/browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. Render and compile its checked template with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` first. It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
+The emitted `target/web-generated/node-js/tools/v24/browser-ads.cjs` runs the real Arena WASM and embedded assets in headless Chromium. Follow the [typed tool recipe](../README.md#running-the-typed-tools). Use prebuilt staging to preserve bundles or select the desired browser inputs with `EMBER_QA_WEB_ROOT` (`browser-ads.cts.j2:41,211–212`). It drives the actual browser input path with synthetic DOM `PointerEvent` and `KeyboardEvent` objects. It never uses operating-system input, opens a visible window, captures the pointer, reads the operator's gamepad, or connects to a game server. The disposable document suppresses focus and pointer-capture calls made by the client. No production code or API hook is added.
 
 Build Arena WASM and run `wasm-bindgen` separately before capturing. From the checkout root:
 
@@ -24,7 +24,7 @@ Use different output directories for baseline and final runs. The fixed render s
 
 `network-smoke.cts.j2` emits a Node 22+ WebSocket tool that creates a disposable, password-protected one-player lobby on the supplied server. It verifies protocol 19, the starter sidearm, reported ADS/spread/recoil state, gradual aim, crouch precision, real shot events, spread recovery, 2 m/s walking, 1.1 m/s crouching and a preserved jump. It also verifies that a protocol-17 client is refused entry. Only the test's own lobby is used, and sockets close afterward. Run against a separate loopback server before the live upgrade.
 
-First run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the checkout root to render and compile the Node tool.
+Follow the [typed tool recipe](../README.md#running-the-typed-tools) to render and compile the Node tool.
 
 ```powershell
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'

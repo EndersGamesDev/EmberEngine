@@ -2,7 +2,7 @@
 
 Before running the emitted Node tools below, render and compile them as described in [README.md](README.md).
 
-`web/games/arena/v30/index.html` and `settings.js` are new frozen-release sources. Never rewrite v29 or another game's page to release v30. Keep the catalog ID `arena` for existing discovery and handover URLs; its user-facing name is now Killshot. Protocol 23 is required.
+This describes the frozen v30 sources `web/games/arena/v30/index.html` and `settings.js`. Killshot keeps the catalog ID `arena` for discovery and handover and uses protocol 23 for this version (`web/games.json:25–31`). Its release preserves v29 and peer pages (`release-scope.cts.j2:4–8`).
 
 ## Gameplay telemetry
 
@@ -22,6 +22,6 @@ The host's Create sends `loadout: "classic" | "custom"` and `starting_weapon: 1.
 
 ## Verification
 
-Run `node --experimental-vm-modules target/web-generated/node-js/tools/v30/settings.test.cjs` for configuration, migration, pure HUD sanitization, the actual renderer against a small DOM stand-in, inline syntax, and denied/quota-storage startup checks. The initial 129 checks passed in 11.285 ms; syntax plus this suite took 0.132 seconds at Idle priority. These are not browser layout or GPU verification.
+Run `node --experimental-vm-modules target/web-generated/node-js/tools/v30/settings.test.cjs` for configuration, migration, HUD sanitization, rendering against a DOM stand-in, inline syntax and denied or exhausted storage (`settings.test.cts.j2:29–36,70–117,129–178,188–268`). The original run reported 129 checks in 11.285 ms and 0.132 s including syntax at Idle priority. Its measurement date and revision are missing. Those timings say nothing about browser layout or GPU work.
 
 `target/web-generated/node-js/tools/v30/browser-killshot.cjs` retains the previous actual-WASM controls suite and adds a private protocol-23 custom/Classic lobby, LIFE/ammo/nine-slot HUD checks at 390 and 1600 pixels, reload cancellation and ammo conservation, all seven weapon reload captures, paused slot safety and passive second-player state agreement at matching server ticks. It accepts the same `EMBER_QA_PLAYWRIGHT`, `EMBER_QA_BROWSER`, `EMBER_QA_SERVER`, and `EMBER_QA_OUTPUT` environment variables as the v29 fixture. It refuses occupied ports 8088 and 7788, owns its disposable server, hides all browser/server windows, uses only authored DOM events, and stubs OS-facing focus/pointer/fullscreen APIs. No trusted-user-gesture, physical controller or native settings UI claim is made. Run the GPU fixture serially and record its actual result before publishing; its initial syntax check is not an execution claim.

@@ -6,7 +6,7 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 ## The pieces
 
-[`capture-gameplay.cts.j2`](capture-gameplay.cts.j2) emits the tool that records real gameplay as a numbered JPEG sequence. It owns a private loopback web server, a private `arena-server`, and a disposable headless browser, and refuses to start if either port is already listening. Input is authored DOM events dispatched inside that document — never `page.keyboard`, never OS input, never foreground activation — because someone is sitting at this machine.
+[`capture-gameplay.cts.j2`](capture-gameplay.cts.j2) defines a recorder for numbered JPEG frames. It refuses occupied ports and starts a loopback web server, a private Arena server and a disposable browser (lines 221–271,345–363,412). It uses DOM events in the page to keep input local to the capture (lines 277–290,377–389).
 
 [`contact-sheet.cts.j2`](contact-sheet.cts.j2) composes evenly spaced frames of a take into one picture after emission. Its image-completion predicate is checked in the browser project; the montage is drawn in the same headless browser.
 
@@ -18,14 +18,16 @@ The trailer mixes three sources: real gameplay recorded from the shipped client,
 
 ## Running it
 
-After `npm ci` and the required wasm staging, run `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh` from the repository root to render and compile the Node tools. Invoke the contact sheet, title card, caption and probe tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions,probe-look}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory.
+Follow the [typed tool recipe](../README.md#running-the-typed-tools). Invoke the contact sheet, title card, caption and probe tools at `target/web-generated/node-js/tools/trailer/{contact-sheet,title-card,make-captions,probe-look}.cjs`, with their original arguments. The emitted caption tool reads this folder's tracked `script.json` from the repository root, including when called from another working directory (`make-captions.cts.j2:33–34`).
+
+**The capture and look probe need a complete v31 page.** They request its shell from `web` and map the game package separately (`capture-gameplay.cts.j2:63–71,225–255,363`, `probe-look.cts.j2:37–43,57–72,83`). A fresh build of Arena alone leaves out the page modules and shared loader. See the [match driver's inputs](../v31/README.md#actual-client-and-server-gates) and [delivery gap](../../docs/plans/typed-web-study.md#limits-of-source-checks). The following commands cover the game build and capture invocation once those page files are available.
 
 ```bash
 cargo build --target wasm32-unknown-unknown --release -p arena --lib
-wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknown-unknown/release/arena.wasm
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/arena.wasm
 cargo build --release -p arena-server
 
-EMBER_QA_PLAYWRIGHT=<absolute path to a playwright module> \
+EMBER_QA_PLAYWRIGHT="/path/to/playwright" \
   node target/web-generated/node-js/tools/trailer/capture-gameplay.cjs --shot breach-12
 ```
 

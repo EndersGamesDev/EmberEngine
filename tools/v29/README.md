@@ -4,22 +4,7 @@ V29 is published from runtime129bcac4/r1490 at Pages28d1b074. See the latest che
 
 These scripts do not build code or drive the operating system's input. Run Node at Idle priority. Browser QA launches one disposable headless browser and one owned loopback server; do not run it alongside another browser/GPU test. Network QA never starts or stops a server and touches only its own random-password private rooms. Public release proof sends read-only Hello packets, not gameplay input.
 
-From the repository root, render the checked sources and compile the Node tools before running an emitted file:
-
-```sh
-SOURCE_SHA=$(git rev-parse HEAD)
-cargo run --locked -p ember-webgen -- --out "target/web-generated/$SOURCE_SHA"
-npx --no-install tsc -p tsconfig.node.json
-```
-
-For `browser-harbor.cjs` and `browser-parkour.cjs`, also compile the browser-driver project. `--prebuilt` requires the declarations for every crate listed in `deploy/stage-wasm-types.sh`—Arena, Fire, Kings and End Game—in `web/pkg` from the intended release build. An Arena-only build stops at the first missing declaration. The command copies declarations into generated output without rebuilding or overwriting release bundles:
-
-```sh
-bash deploy/stage-wasm-types.sh --prebuilt "$SOURCE_SHA"
-npx --no-install tsc -p tsconfig.node-browser.json
-```
-
-Each command must succeed before the emitted file is used. All Node commands below use the emitted files under `target/web-generated/node-js/tools/v29/`; the tracked `.cts.j2` files are compiler inputs. Generated output under `target/` has no source-identity stamp, so check the current revision and rebuild it before publishing.
+Use the [typed tool recipe](../README.md#running-the-typed-tools) with the full set of prebuilt declarations to preserve the intended release bundles. `browser-harbor.cjs` and `browser-parkour.cjs` use the DOM-enabled Node project (`tsconfig.node-browser.json:8–9`). The settings suite reads the historical page and settings directly (`settings.test.cts.j2:10–14`). Rebuild before publication. Run the emitted files below from `target/web-generated/node-js/tools/v29/`.
 
 `server-only-windows.ps1` is the explicitly scoped Windows maintenance launcher. It requires the approved, already installed executable's SHA256, refuses any existing port7780listener, never stops a process or creates a tunnel, and must be owned by the distinct persistent Task Scheduler action. Use the machine's configured PowerShell7 runtime and verify that runtime's effective policy; a PowerShell5.1 syntax parse does not prove its separate policy permits execution. Do not add execution-policy overrides. The installed fallback passed a wrong-hash rejection, actual hidden/Idle launch, local/public protocol22 identity and independent lifetime checks. The installer/operator still owns approval, precise old-PID validation, binary backup/copy, task registration and host-book/publication verification. It is not a generic fleet auto-updater.
 
