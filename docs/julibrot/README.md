@@ -1,9 +1,14 @@
-# Julibrot implementation notes
+# Julibrot documentation
 
-This directory holds component-level design, audit and refactor records for the Julibrot app, kernels, math, presentation, shader-template and worker crates, including precision and tiled-reprojection contracts.
+The [lab guide](../julibrot-lab.md) defines the 2D picture, completion question and evidence needed to answer it. The lab crates and browser viewer share these sources of engineering decisions.
 
-The Julibrot lab crates and their reviewers depend on these pages for decisions that are more focused than the lab overview.
+| Question | Read |
+|---|---|
+| Which point does a gesture select and at what cost? | [Navigation calculations](navigation-calculations.md) and [shared camera](../camera.md) |
+| What does a sample mean and how accurate is it? | [Math](math.md) and [precision ledger](precision-ledger.md) |
+| How do references reach GPU work? | [Worker](worker.md) and [kernels](kernels.md) |
+| Which picture reaches the surface? | [Presentation](present.md) and [app, controls and capture](app.md) |
+| How can another pose supply missing coverage? | [Rendered-tile study](tiled-reprojection.md) |
+| How are GPU interfaces kept consistent? | [Repository shader policy](../shaders.md) and [Julibrot inventory and migration order](shaders.md#migration-order) |
 
-Begin with [`../julibrot-lab.md`](../julibrot-lab.md), read the lab-local shader rule in [`shaders.md`](shaders.md), follow repository-wide rules in [`../../CLAUDE.md`](../../CLAUDE.md), and update the matching component page when an implementation boundary changes.
-
-The [`navigation calculation inventory`](navigation-calculations.md) traces pointer edits through the stored view and every presentation conversion, with precision, operation count, cost, and the `ember-camera` adoption boundary.
+Use the [backlog](../plans/backlog.md) for open work, the [device requirements](../minimum-requirements.md) for the floor and the [repository rules](../../CLAUDE.md) when changing a contract.
