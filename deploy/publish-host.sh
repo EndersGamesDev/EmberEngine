@@ -461,7 +461,7 @@ PY
 # computed against the book that was just superseded.
 push_book() {
     (
-        cd "$WORK"
+        cd "$WORK" || exit 1
         # `git add` cannot stage a deletion of a file it was told to add by
         # name, so stage the whole path.
         git add -A -- "$FILE" 2>/dev/null || true

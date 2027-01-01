@@ -663,7 +663,7 @@ check_published_stamp_fixture() {
 }
 
 self_test() {
-    local started tmp commit other rows output missing other_missing blob not_repo
+    local started allocated git_vars commit other rows output missing other_missing blob not_repo
     local collision prefix first second first_hash second_hash failures_before
     local base_branch launcher wrong_section_rows mismatched_launcher
     local whitelist_changelog whitelist_parsed
@@ -679,12 +679,19 @@ self_test() {
     local ember_bad ember_wrong_section game_wrong_section game_missing ember_duplicate
     started="$(date +%s)"
     failures_before="$TESTS_FAILED"
-    tmp="$(mktemp -d -t ember-changelogtest-XXXXXX)"
+    if ! allocated="$(mktemp -d -t ember-changelogtest-XXXXXX)" || [ ! -d "$allocated" ]; then
+        echo "test-changelog: cannot create fixture directory" >&2
+        return 1
+    fi
+    local -r tmp="${allocated:?}"
     CHANGELOG_TEST_TMP="$tmp"
-    trap '[ -z "${CHANGELOG_TEST_TMP:-}" ] || rm -rf "$CHANGELOG_TEST_TMP"' EXIT
+    trap 'rm -rf -- "${CHANGELOG_TEST_TMP:?}"' EXIT
 
+    # A hook's GIT_DIR can override the fixture directory even with git -C.
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
     # The ledger grammar uses 40-character object names, so the fixture repository is SHA-1 regardless of Git's configured default.
-    git -C "$tmp" init -q --object-format=sha1
+    git -C "$tmp" init -q --object-format=sha1 || return 1
     git -C "$tmp" config user.name Fixture
     git -C "$tmp" config user.email fixture@example.invalid
     git -C "$tmp" config commit.gpgsign false
@@ -1329,7 +1336,7 @@ else:
         "could not query object presence for $missing" \
         "self-test rejects the unavailable-object fallback when the repository query fails"
 
-    rm -rf "$tmp"
+    rm -rf -- "${tmp:?}"
     CHANGELOG_TEST_TMP=""
     trap - EXIT
     if [ "$TESTS_FAILED" -eq "$failures_before" ]; then
@@ -1382,8 +1389,9 @@ git() {
 SHIM
     TMPDIR="$PWD/../file" BASH_ENV="$PWD/../stop-git" GIT_CALLS="$PWD/../calls" \
         bash "$HERE/test-$suite.sh" --self-test > ../out 2> ../err || rc=$?
-    if [ "$rc" -ne 97 ] || ! grep -Fq 'git [-C] [] [init]' ../calls; then
+    if [ "$rc" -eq 0 ] || [ -e ../calls ] || ! grep -Fxq "test-$suite: cannot create fixture directory" ../err; then
         cat ../err >&2
+        if [ -e ../calls ]; then cat ../calls >&2; fi
         return 1
     fi
     diff -qr ../before .
@@ -1413,10 +1421,10 @@ self_test || exit $?
 for suite in changelog readmes shaders; do
     check_failed_allocation "$suite"
     if [ "$?" -ne 0 ]; then
-        bad "$suite allocation failure did not reach the expected Git call"
+        bad "$suite failed to reject an unusable temporary root safely"
         exit 1
     fi
-    ok "$suite attempts Git initialization with an empty directory on allocation failure"
+    ok "$suite reports allocation failure before Git and leaves the caller untouched"
 done
 
 CHANGELOG="$REPO/CHANGELOG.md"

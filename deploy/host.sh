@@ -657,21 +657,22 @@ write_local_entry() {
 # Print the published file this host writes to, or nothing if it is out of
 # reach. One shallow fetch of one branch; no checkout.
 fetch_published() {
-    local repo branch file tmp
+    local repo branch file allocated
     case "$EMBER_PUBLISH" in
         *#*)      repo="${EMBER_PUBLISH%#*}"; branch="${EMBER_PUBLISH##*#}"; file=host.json ;;
         *)        return 1 ;;
     esac
-    tmp="$(mktemp -d -t ember-book-XXXXXX)"
+    if ! allocated="$(mktemp -d -t ember-book-XXXXXX)" || [ ! -d "$allocated" ]; then
+        return 1
+    fi
+    local -r tmp="${allocated:?}"
     (
-        git init -q "$tmp"
-        git -C "$tmp" remote add origin "$repo"
-        git -C "$tmp" fetch -q --depth 1 origin "$branch"
-        git -C "$tmp" show "FETCH_HEAD:$file"
+        trap 'rm -rf -- "${tmp:?}"' EXIT
+        git init -q "$tmp" &&
+            git -C "$tmp" remote add origin "$repo" &&
+            git -C "$tmp" fetch -q --depth 1 origin "$branch" &&
+            git -C "$tmp" show "FETCH_HEAD:$file"
     ) 2>/dev/null
-    local rc=$?
-    rm -rf "$tmp"
-    return $rc
 }
 
 # --- resolve the ref -------------------------------------------------------
