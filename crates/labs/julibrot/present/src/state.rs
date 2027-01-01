@@ -7,6 +7,7 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingScene {
+    pub samples: crate::SceneSamples,
     pub scene_id: u64,
     pub pose: Pose,
     pub iteration_cap: u32,
@@ -116,6 +117,7 @@ impl SceneLedger {
             });
         }
         let frame = SceneFrame {
+            samples: pending.samples,
             scene_id: pending.scene_id,
             pose: pending.pose,
             iteration_cap: pending.iteration_cap,
@@ -400,6 +402,7 @@ mod tests {
         ledger
             .begin(|texture_index| {
                 Ok(PendingScene {
+                    samples: crate::SceneSamples::default(),
                     scene_id,
                     pose: pose(generation),
                     iteration_cap: 64,
@@ -425,6 +428,7 @@ mod tests {
         assert_eq!(
             ledger.begin(|texture_index| {
                 Ok(PendingScene {
+                    samples: crate::SceneSamples::default(),
                     scene_id: 2,
                     pose: pose(1),
                     iteration_cap: 64,
@@ -724,6 +728,7 @@ mod tests {
                 final_pose.grid_width = 1_920;
                 final_pose.grid_height = 1_080;
                 Ok(PendingScene {
+                    samples: crate::SceneSamples::default(),
                     scene_id: 3,
                     pose: final_pose,
                     iteration_cap: 64,

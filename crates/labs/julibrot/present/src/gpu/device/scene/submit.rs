@@ -14,7 +14,21 @@ impl Presenter {
     ///
     /// Returns a typed refusal for absent/invalid state, an occupied target, or checked overflow.
     pub fn submit_scene(&mut self, hot_slot: HotSlot, now_ms: f64) -> Result<u64, PresentError> {
-        let result = self.try_submit_scene(hot_slot, now_ms);
+        self.submit_sampled_scene(hot_slot, now_ms, crate::SceneSamples::default())
+    }
+
+    /// Submit the installed grid with the facts of the dispatches it consumed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same submission refusals as [`Self::submit_scene`].
+    pub fn submit_sampled_scene(
+        &mut self,
+        hot_slot: HotSlot,
+        now_ms: f64,
+        samples: crate::SceneSamples,
+    ) -> Result<u64, PresentError> {
+        let result = self.try_submit_scene(hot_slot, now_ms, samples);
         if let Err(error) = &result {
             self.facts.status = PresentStatus::Refused(error.clone());
         }
@@ -25,7 +39,12 @@ impl Presenter {
         clippy::too_many_lines,
         reason = "scene submission keeps validation and its ordered GPU transaction together"
     )]
-    fn try_submit_scene(&mut self, hot_slot: HotSlot, now_ms: f64) -> Result<u64, PresentError> {
+    fn try_submit_scene(
+        &mut self,
+        hot_slot: HotSlot,
+        now_ms: f64,
+        mut samples: crate::SceneSamples,
+    ) -> Result<u64, PresentError> {
         let main = self.main.as_ref().ok_or(PresentError::InvalidGrid {
             width: 0,
             height: 0,
@@ -97,6 +116,11 @@ impl Presenter {
                 },
             })?;
         let scene_id = self.next_scene_id;
+        if samples.main.is_none()
+            && let Some((id, _)) = samples.backdrop.as_mut()
+        {
+            *id = scene_id;
+        }
         let next_scene_id = scene_id.checked_add(1).ok_or(PresentError::Device {
             operation: "advance scene identity",
         })?;
@@ -123,6 +147,7 @@ impl Presenter {
             ensure_depth(device, gpu, extent)?;
             ensure_glitch_count_resources(device, gpu, extent);
             Ok(crate::state::PendingScene {
+                samples,
                 scene_id,
                 pose,
                 iteration_cap: main.state.delivered_iter_cap,

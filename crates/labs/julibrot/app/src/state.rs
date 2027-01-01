@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::cell::RefCell;
 
 use ember_camera::{
-    Orientation, Screen, Turn, click, invert_perspective, pan, project, reference_displacement,
-    rotate_about, same_image_plane, select_box, zoom_about, zoom_about_point,
+    Observer, Orientation, Screen, Turn, click, invert_perspective, pan, project,
+    reference_displacement, rotate_about, same_image_plane, select_box, zoom_about,
+    zoom_about_point,
 };
 use ember_julibrot_math::{
     Axis4, BigCentre, Homography, MathError, ObjectAngles, Plane, PlaneAngles, Pose, PoseMap,
@@ -676,16 +677,38 @@ impl ViewerController {
         if !delta_dom.iter().all(|component| component.is_finite()) {
             return Err(AppError::Math("drag input is not finite".to_string()));
         }
+        self.pan_between([0.0; 2], [delta_dom[0], -delta_dom[1]])?;
+        // Keep the displacement readout of the centre-relative entry.
+        Ok(NavigationEdit::Pan {
+            centre_delta_px: [-delta_dom[0], delta_dom[1]],
+        })
+    }
+
+    /// Keep the point under the first ray beneath the second. Both positions
+    /// are centred full-grid pixels, with positive y upwards.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing base-plane intersection, an unrepresentable offset
+    /// or a rejected publication before committing the new camera.
+    pub fn pan_between(
+        &mut self,
+        from: [f64; 2],
+        to: [f64; 2],
+    ) -> Result<NavigationEdit, AppError> {
         let screen = self.camera_screen()?;
-        let origin = self.base_plane_pixel_on(screen, [0.0; 2])?;
-        let dragged = self.base_plane_pixel_on(screen, [delta_dom[0], -delta_dom[1]])?;
+        let observer = observer_from_view(&self.camera, &self.requested.view)?;
+        let origin = Self::intersect(&observer, screen, from)?;
+        let dragged = Self::intersect(&observer, screen, to)?;
+        // Round each endpoint to the fixed camera separately so a common
+        // endpoint cancels exactly when a gesture is subdivided.
         let mut next = self.camera;
         pan(&mut next, screen, dragged[0], dragged[1]).map_err(AppError::from)?;
         pan(&mut next, screen, -origin[0], -origin[1]).map_err(AppError::from)?;
         self.stage_camera_view(&next)?;
         self.note_requested_change();
         self.add_reason(OrbitReason::CENTRE_THRESHOLD);
-        let centre_delta_px = [-delta_dom[0], delta_dom[1]];
+        let centre_delta_px = [origin[0] - dragged[0], origin[1] - dragged[1]];
         Ok(NavigationEdit::Pan { centre_delta_px })
     }
 
@@ -1554,7 +1577,15 @@ impl ViewerController {
         screen_px: [f64; 2],
     ) -> Result<[f64; 2], AppError> {
         let observer = observer_from_view(&self.camera, &self.requested.view)?;
-        invert_perspective(&observer, screen, screen_px).ok_or_else(|| {
+        Self::intersect(&observer, screen, screen_px)
+    }
+
+    fn intersect(
+        observer: &Observer<5>,
+        screen: Screen,
+        screen_px: [f64; 2],
+    ) -> Result<[f64; 2], AppError> {
+        invert_perspective(observer, screen, screen_px).ok_or_else(|| {
             AppError::Math("the presentation ray does not meet the base plane".to_string())
         })
     }
@@ -1810,6 +1841,112 @@ mod tests {
         SEAHORSE_VALLEY_TARGET, ViewerController, anchor_px_up, box_zoom_delta_log2,
         css_from_anchor_px_up, drag_delta_px_down, is_box_selection, preset_row,
     };
+
+    fn drag_fixture(yaw: f64) -> ViewerController {
+        let mut viewer = ViewerController::new(REFERENCE_GRID).expect("canonical viewer");
+        viewer
+            .set_view_controls(ViewControls {
+                camera_yaw: yaw,
+                ..ViewControls::MANDELBROT_FLAT
+            })
+            .expect("yaw");
+        viewer.set_crosshair([160.0, 0.0]).expect("grab");
+        viewer
+    }
+
+    #[test]
+    fn centre_based_drag_depends_on_event_subdivision_under_yaw() {
+        let yaw = 3.0_f64.atan2(4.0);
+        let drag = |angle, steps: &[f64]| {
+            let mut viewer = drag_fixture(angle);
+            for &step in steps {
+                viewer.pan_px([step, 0.0]).expect("delta pan");
+            }
+            viewer.crosshair_plane_px().expect("project grabbed point")[0]
+        };
+        // At this yaw u = 0.8 x / (1 + x/3200). Inverting each delta at
+        // zero subtracts 640/3 or 6400/31 local pixels instead of 5120/21.
+        let forward = |x: f64| 0.8 * x / (1.0 + x / 3200.0);
+        for steps in [&[160.0][..], &[80.0, 80.0][..]] {
+            assert!((drag(0.0, steps) - 320.0).abs() < 1.0e-6);
+        }
+        let one = drag(yaw, &[160.0]);
+        let two = drag(yaw, &[80.0, 80.0]);
+        assert!(
+            (one - forward(640.0 / 3.0 + 640.0 / 3.0)).abs() < 1.0e-6,
+            "{one}"
+        );
+        assert!(
+            (two - forward(640.0 / 3.0 + 6400.0 / 31.0)).abs() < 1.0e-6,
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn endpoint_drag_reaches_the_grabbed_point_and_composes_exactly() {
+        let yaw = 3.0_f64.atan2(4.0);
+        let mut expected = None;
+        for path in [
+            &[160.0, 320.0][..],
+            &[160.0, 240.0, 320.0],
+            &[160.0, 165.25, 249.75, 252.5, 320.0],
+        ] {
+            let mut viewer = drag_fixture(yaw);
+            let start = viewer.camera.centre;
+            let target = viewer.crosshair;
+            let mut offset = 0.0;
+            for step in path.windows(2) {
+                let NavigationEdit::Pan { centre_delta_px } =
+                    viewer.pan_between([step[0], 0.0], [step[1], 0.0]).unwrap()
+                else {
+                    panic!("missing pan")
+                };
+                offset -= centre_delta_px[0];
+            }
+            let local = 640.0 / 3.0 + offset;
+            assert!((0.8 * local / (1.0 + local / 3200.0) - 320.0).abs() < 1.0e-6);
+            let [x, y] = viewer.crosshair_plane_px().unwrap();
+            assert!((x - 320.0).abs() < 1.0e-6 && y.abs() < 1.0e-6, "{x} {y}");
+            assert_eq!(viewer.crosshair, target);
+            assert_eq!(
+                *expected.get_or_insert(viewer.camera.centre),
+                viewer.camera.centre
+            );
+            for step in path.windows(2).rev() {
+                viewer.pan_between([step[1], 0.0], [step[0], 0.0]).unwrap();
+            }
+            assert_eq!(start, viewer.camera.centre);
+        }
+    }
+
+    #[test]
+    fn failed_drag_endpoint_does_not_publish_a_partial_edit() {
+        let mut viewer = drag_fixture(0.0);
+        // With pitch -atan(10), the horizon is 960 / 4 * 8 / 10 = 192 pixels
+        // above the centre. Both sides of it are inside the 540-pixel canvas.
+        viewer
+            .set_view_controls(ViewControls {
+                camera_pitch: -10.0_f64.atan(),
+                ..ViewControls::MANDELBROT_FLAT
+            })
+            .expect("pitched view");
+        let below = [0.0, 160.0];
+        let above = [0.0, 224.0];
+        viewer.base_plane_pixel(below).expect("visible floor");
+        let before = navigation_transaction_state(&viewer);
+        for (from, to) in [
+            (below, above),
+            (above, below),
+            ([f64::NAN, 0.0], below),
+            (below, [f64::INFINITY, 0.0]),
+        ] {
+            assert_eq!(
+                viewer.pan_between(from, to).unwrap_err(),
+                AppError::Math("the presentation ray does not meet the base plane".to_string())
+            );
+            assert_eq!(navigation_transaction_state(&viewer), before);
+        }
+    }
 
     /// The reference browser geometry: a 960x540 render grid laid out at this client rectangle.
     const REFERENCE_RECT: [f64; 2] = [1_022.793_762_207_031_2, 575.315_673_828_125];

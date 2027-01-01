@@ -141,7 +141,7 @@ fn typed_lab_element_lookups_match_their_page_tags() {
 }
 
 /// Every field the page facts must carry, in publication order.
-const PAGE_FACT_FIELDS: [&str; 125] = [
+const PAGE_FACT_FIELDS: [&str; 127] = [
     "abi_version",
     "adapter_name",
     "backend",
@@ -173,6 +173,8 @@ const PAGE_FACT_FIELDS: [&str; 125] = [
     "refinement_level",
     "refinement_pending",
     "picture_finished",
+    "presentation_current",
+    "stale_age_ms",
     "scene_mode",
     "scene_update_pending",
     "draft_skipped_count",
@@ -270,11 +272,11 @@ const PAGE_FACT_FIELDS: [&str; 125] = [
 ];
 
 #[test]
-fn loader_version_one_and_abi_three_are_pinned_before_orbit_transfer() {
+fn loader_version_one_and_abi_four_are_pinned_before_orbit_transfer() {
     for required in [
         "./main.js?v=1",
         "./style.css?v=1",
-        "const ABI = 3",
+        "const ABI = 4",
         "./worker.js?v=1",
         "./pkg/ember_lab_julibrot.js?v=1",
         "./pkg/ember_lab_julibrot_bg.wasm?v=1",
@@ -294,10 +296,13 @@ fn loader_version_one_and_abi_three_are_pinned_before_orbit_transfer() {
     // The boot lives in the lab module now, so the ABI probe and the versioned URLs are pinned
     // there. One loader version answers for the whole lab: bumping it would strand every cached
     // bundle in the field on files that no longer answer, so the module states it as a constant.
-    assert!(LAB.contains("const ABI = 3;"));
+    assert!(LAB.contains("const ABI = 4;"));
     assert!(LAB.contains("const LOADER_VERSION = \"1\";"));
-    assert!(WORKER.contains("const ABI = 3;"));
-    assert!(WIRE.contains("pub const JULIBROT_ABI_VERSION: u32 = 3;"));
+    assert!(WORKER.contains("const ABI = 4;"));
+    for client in [MAIN, DRIVE] {
+        assert!(client.contains("const EXPECTED_ABI = 4;"));
+    }
+    assert!(WIRE.contains("pub const JULIBROT_ABI_VERSION: u32 = 4;"));
     assert!(MANIFEST.contains("name = \"ember_lab_julibrot\""));
     assert_eq!(WORKER.matches("ember_lab_julibrot.js?v=1").count(), 1);
     assert_eq!(LAB.matches("./worker.js?v=1").count(), 1);
@@ -373,7 +378,7 @@ fn acquire_path_is_non_panicking_and_initial_frame_is_only_clear_plus_text() {
     assert!(!acquire.contains(".unwrap()"));
     assert!(!acquire.contains(".expect("));
     for required in [
-        "waiting for first completed scene",
+        "Waiting for first picture",
         "Julibrot honest initial clear",
         "frame.present();",
         "SurfaceError::Lost | wgpu::SurfaceError::Outdated",
@@ -626,6 +631,8 @@ fn the_retired_controls_name_nothing_and_the_wasm_boundary_is_complete() {
         "pub fn app_set_scale(",
         "pub fn app_set_target(",
         "pub fn app_pan_px(",
+        "pub fn app_pan_between(",
+        "pub fn app_cancel_frame_capture(",
         "pub fn app_zoom_box(",
         "pub fn app_clear_crosshair(",
         "pub fn app_saved_view_json(",
@@ -860,7 +867,10 @@ fn pointer_input_reaches_the_worker_in_render_grid_pixels() {
     assert!(STATE.contains("pub fn anchor_px_up("));
     assert!(STATE.contains("pub fn drag_delta_px_down("));
     assert!(STATE.contains("fn css_to_grid_scale("));
-    assert_eq!(LIB.matches("let grid = app.grid_extent();").count(), 4);
+    assert_eq!(LIB.matches("let grid = app.grid_extent();").count(), 5);
+    assert!(MAIN.contains("api.app_pan_between(started.last[0], started.last[1], to[0], to[1],"));
+    assert!(!MAIN.contains("api.app_pan_px("));
+    assert!(STATE.contains("pub fn pan_between("));
     assert!(LIB.contains("pointer_css_x: f64"));
     assert!(LIB.contains("rect_css_height: f64"));
     assert!(LIB.contains("end_css_y_down: f64"));
@@ -923,10 +933,7 @@ fn page_facts_carry_every_contract_field_without_fake_aggregate_counts() {
             < arrivals.find("acceptance.finish_reference_submission("),
         "the arrival is processed before its submission is finished"
     );
-    assert!(FRAME.contains(
-        "super::warp_presents_requested_view(
-                            frame_loop.presenter.facts().warp_kind,"
-    ));
+    assert!(FRAME.contains("super::warp_presents_requested_view(entry.warp_kind)"));
     assert!(FACTS.contains("last_draft_skip_reason: loop_facts.last_draft_skip_reason()"));
     assert!(FACTS.contains("relief_redraw_count: present.relief_redraw_count"));
     assert!(FACTS.contains("warp_hold_count: present.warp_hold_count"));
@@ -961,8 +968,8 @@ fn scene_update_controls_bind_the_checkbox_and_button_to_distinct_app_commands()
     );
     assert!(MAIN.contains("api.app_update_scene();"));
     assert!(MAIN.contains("facts.scene_mode === \"manual\" && facts.scene_update_pending"));
-    assert!(MAIN.contains("facts.warp_kind === \"HoldStale\""));
-    assert!(MAIN.contains("warp refused, showing scene ${facts.completed_scene_id} unmoved"));
+    assert!(MAIN.contains("draw.warp_kind === \"HoldStale\""));
+    assert!(MAIN.contains("Update scene to re-render"));
 }
 
 #[test]
@@ -972,9 +979,9 @@ fn pending_promotion_and_retained_hold_facts_are_explicit() {
     assert!(FRAME.contains("pub const SETTLED_DETERMINISTIC_PROMOTION_ENABLED: bool = false;"));
     assert!(FRAME.contains("pub struct SettledPromotion"));
     assert!(FRAME.contains("pub const fn presented_tier(&self) -> PresentedTier"));
-    assert!(MAIN.contains("facts.held_since_scene_id !== null"));
-    assert!(MAIN.contains("`held_frame_partition` will remain visible in the generic overlay"));
-    assert!(MAIN.contains("held from previous partition while the replacement renders"));
+    assert!(MAIN.contains("facts.presentation_ledger.at(-1)"));
+    assert!(MAIN.contains("Holding scene "));
+    assert!(!MAIN.contains("facts.held_since_scene_id"));
 }
 
 #[test]
@@ -1246,7 +1253,7 @@ fn the_lab_can_be_opened_settled_and_read_by_a_script() {
     // A number read off a moving frame is a number about a picture that no longer exists, and a
     // number read off a delivered level alone is a number about the picture before this one.
     assert!(
-        LAB.contains("if (facts.refinement_level === level && facts.picture_finished === true) {")
+        LAB.contains("if (facts.presentation_ledger.at(-1)?.level === level && facts.picture_finished === true) {")
     );
     assert!(LAB.contains("if (facts.loop_stopped_reason) {"));
     // The module is the lab, not a second page: the document beyond the canvas it is handed, and
@@ -1297,7 +1304,7 @@ fn the_presented_frame_is_read_back_without_a_context_flag() {
         .find("BrowserRuntime::present_surface_capturing(frame, |texture| {")
         .expect("the copy is offered at present time");
     let present = surface_lowering
-        .find("presenter.record_presented(measurement.id);")
+        .find("presenter.record_presented_observation(")
         .expect("the resolved surface is recorded after presentation");
     assert!(capture < present);
     let present_lowering = FRAME
@@ -1333,7 +1340,7 @@ fn the_presented_frame_is_read_back_without_a_context_flag() {
         .find("encode_shade(&mut encoder, &self.gpu, state.surface_view);")
         .expect("the presentation encodes the shade pass");
     let capture_encode = WARP_SUBMIT
-        .find("self.encode_offscreen_capture(&mut encoder, extent)")
+        .find("self.encode_offscreen_capture(")
         .expect("the capture is encoded in the presentation submission");
     let submit = WARP_SUBMIT
         .find("self.queue.submit([encoder.finish()]);")
@@ -1481,20 +1488,20 @@ fn a_finished_picture_is_finished_at_the_current_view_and_not_merely_at_a_delive
     // The two new readings come from what was PRESENTED, not from what was last submitted: the
     // submitted source says what is being drawn and only the presented one says what is being
     // looked at.
-    assert!(FRAME.contains("self.frame_loop.presented_scene_id = measurement.source_scene_id;"));
+    assert!(FRAME.contains("self.frame_loop.presented_scene_id = entry.scene_id;"));
     assert!(FACTS.contains("presented_scene_is_completed: present.completed_scene_id.is_some()"));
     assert!(FACTS.contains("loop_facts.presented_scene_id() == present.completed_scene_id,"));
     assert!(FACTS.contains("ember_julibrot_present::WarpKind::HoldStale"));
     // And a copy of an older scene is a refusal with both numbers in it, never quietly older bytes.
-    assert!(LAB.contains("if (!allowOlderScene && copied !== completed) {"));
+    assert!(LAB.contains("if (!allowOlderScene && !current) {"));
     assert!(DRIVE.contains("if (frame.scene_id !== (after.completed_scene_id ?? null)) {"));
     // The fact is composed once, in the app, from exactly those four readings, so the page and a
     // driver cannot each assemble their own idea of finished.
     assert!(FACTS.contains("picture_finished: crate::PictureState {"));
-    assert!(FACTS.contains("loop_facts.presented_view_is_stale(app.viewer()),"));
+    assert!(FACTS.contains("presented_view_stale: !presentation_current,"));
     // And the module reads that one fact rather than reassembling it from field names.
     assert!(
-        LAB.contains("if (facts.refinement_level === level && facts.picture_finished === true) {")
+        LAB.contains("if (facts.presentation_ledger.at(-1)?.level === level && facts.picture_finished === true) {")
     );
     assert!(!LAB.contains("facts.refinement_pending === false"));
     // A verdict is never reached before a turn has run, because a row applied a moment ago has

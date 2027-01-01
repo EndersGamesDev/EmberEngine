@@ -262,18 +262,25 @@ impl BrowserFrameLoop {
                 }
             }
         };
-        match self.presenter.submit_scene(slot, now_ms) {
+        let facts = publication.into_facts();
+        let sample = self.scene_sample(facts, sampling_zoom);
+        let samples = ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: Some((0, sample)),
+        };
+        match self.presenter.submit_sampled_scene(slot, now_ms, samples) {
             Ok(scene_id) => {
                 let _paired_generation = self.kernel_submission.bind_paired_fence(scene_id);
                 let backdrop = self.backdrop.as_mut().ok_or_else(|| {
                     AppError::Kernel("submitted backdrop lost its grid".to_string())
                 })?;
                 backdrop.in_flight = Some(BackdropFlight {
+                    sample,
                     scene_id,
                     stamp,
                     map: PoseMap::Mapped(screen_to_plane),
                 });
-                self.last_dispatch = Some(publication.into_facts());
+                self.last_dispatch = Some(facts);
                 self.level_timings.begin_scene(
                     self.main.centre_revision,
                     scene_id,

@@ -24,6 +24,21 @@ pub(super) fn presentation_ledger_entry(
         (WarpKind::ClearOnly, _) | (_, None) => None,
     };
     PresentationLedgerEntry {
+        details: crate::PresentationDetails {
+            requested_zoom_log2: requested.zoom_log2,
+            surface_extent: presented_extent,
+            samples: source.map(|frame| frame.samples).unwrap_or_default(),
+            source_extent: source.map(|frame| frame.extent),
+            source_zoom_log2: source.map(|frame| frame.pose.zoom_log2),
+            source_policy: source.map(|frame| frame.precision_mode),
+            scene_cap: source.map(|frame| frame.iteration_cap),
+            edge_on: plan.edge_on,
+            lattice: plan.lattice,
+            hold: source
+                .filter(|_| plan.kind == WarpKind::HoldStale)
+                .map(crate::FramePartition::from_frame),
+            ..crate::PresentationDetails::default()
+        },
         scene_id,
         level,
         warp_kind: plan.kind,

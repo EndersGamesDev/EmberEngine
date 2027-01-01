@@ -589,7 +589,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "cli-common"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "serde",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "ember-boundary"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ember-boundary-derive",
  "jsonschema",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "ember-boundary-derive"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ember-boundary",
  "proc-macro2",
@@ -1042,11 +1042,11 @@ dependencies = [
 
 [[package]]
 name = "ember-camera"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "ember-client-net"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ember-net",
  "js-sys",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "ember-editor"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "arena-core",
  "ember-engine",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "ember-engine"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "bytemuck",
  "console_error_panic_hook",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-app"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "bytemuck",
  "ember-camera",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-boundary"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "ember-boundary",
  "serde",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-kernels"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "bytemuck",
  "ember-julibrot-math",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-math"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "astro-float",
  "thiserror 2.0.20",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-present"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "bytemuck",
  "ember-julibrot-kernels",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-shader"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "bytemuck",
  "minijinja",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "ember-julibrot-worker"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "ember-julibrot-math",
  "ember-lab-heap",
@@ -1368,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "ember-legacy"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "sha2",
@@ -1377,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "ember-loader"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ember-boundary",
  "js-sys",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "ember-net"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "ember-server"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ember-game-arena-v1",
  "ember-game-arena-v10",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "ember-shader"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "bytemuck",
  "minijinja",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "ember-webgen"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "arena-bridge",
  "arena-core",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "linter"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "clap",
  "cli-common",
@@ -3766,7 +3766,7 @@ dependencies = [
 
 [[package]]
 name = "pulldown-cmark-to-cmark"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pulldown-cmark",
 ]

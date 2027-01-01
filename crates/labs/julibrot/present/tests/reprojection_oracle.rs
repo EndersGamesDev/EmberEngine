@@ -91,6 +91,10 @@ fn pose(
 
 const fn frame(pose: &Pose) -> SceneFrame {
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 7,
         pose: *pose,
         iteration_cap: ESCAPE.max_iter,

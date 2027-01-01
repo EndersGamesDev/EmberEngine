@@ -51,7 +51,7 @@ h1 { margin: 0; font-family: ui-serif, Georgia, serif; font-size: 1.5rem; font-w
 canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .target { position: absolute; width: 1.4rem; height: 1.4rem; margin: -.7rem 0 0 -.7rem; pointer-events: none; background: linear-gradient(#ff8b5e, #ff8b5e) center/100% 1px no-repeat, linear-gradient(#ff8b5e, #ff8b5e) center/1px 100% no-repeat; }
 .rubber { position: absolute; pointer-events: none; border: 1px dashed #ff8b5e; background: #ff8b5e14; }
-.status { position: absolute; left: .5rem; bottom: .5rem; margin: 0; padding: .3rem .5rem; font-size: .72rem; background: #090b10df; border: 1px solid #59627a; }
+.status { position: absolute; left: .5rem; bottom: .5rem; margin: 0; padding: .3rem .5rem; font-size: .72rem; background: #090b10df; border: 1px solid #59627a; white-space: pre-line; pointer-events: none; }
 .status.failed { color: #ff8b8b; border-color: #a43b46; }
 
 /* The two view-box columns. */

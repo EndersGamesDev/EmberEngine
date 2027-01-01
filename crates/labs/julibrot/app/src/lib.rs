@@ -196,8 +196,8 @@ impl App {
     }
 
     /// Arms one copy of the next presented frame; the copy itself is taken at present time.
-    pub const fn request_frame_capture(&mut self) {
-        self.frame_loop.arm_frame_capture();
+    pub fn request_frame_capture(&mut self) -> bool {
+        self.frame_loop.arm_frame_capture()
     }
 
     /// Takes the completed frame copy, leaving nothing behind for a second caller.
@@ -209,7 +209,10 @@ impl App {
     #[must_use]
     pub fn frame_capture_facts(&self) -> FrameCaptureFacts<'_> {
         let device = self.runtime.facts();
+        let captured = self.frame_loop.captured_presentation(&self.viewer);
         FrameCaptureFacts {
+            presentation: captured.map(|(entry, _)| entry),
+            current: captured.map(|(_, current)| current),
             supported: device.frame_copy_supported,
             status: device.frame_copy_status,
             route: device.frame_copy_route.as_str(),
@@ -229,8 +232,12 @@ impl App {
 ///
 /// A device that cannot copy its surface says so rather than answering an empty picture, and a
 /// copy that was refused names its refusal rather than staying silently absent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameCaptureFacts<'a> {
+    /// Matching presentation, held until the bytes are consumed.
+    pub presentation: Option<&'a ember_julibrot_present::PresentationLedgerEntry>,
+    /// Capture placement is still the active request at retrieval.
+    pub current: Option<bool>,
     /// Whether the surface exposes the copy usage a readback needs.
     pub supported: bool,
     /// Which route a copy takes on this device, in the words the page publishes.
@@ -263,13 +270,25 @@ fn capture_json(facts: FrameCaptureFacts<'_>) -> serde_json::Result<String> {
         "frame_capture_width": extent[0],
         "frame_capture_height": extent[1],
         "frame_capture_refusal": facts.refusal,
+        "frame_capture_presentation":facts.presentation.map(crate::facts::PresentationLedgerEntryFacts),
+        "frame_capture_current":facts.current,
     }))
 }
 
 #[cfg(test)]
 #[test]
 fn frame_capture_description_round_trips_the_real_serializer() {
+    let entry = ember_julibrot_present::PresentationLedgerEntry {
+        scene_id: Some(42),
+        level: Some(ember_julibrot_present::RefinementLevel::Final),
+        warp_kind: ember_julibrot_present::WarpKind::AnchorHomography,
+        requested_centre_px: None,
+        anchor_px: None,
+        details: ember_julibrot_present::PresentationDetails::default(),
+    };
     let facts = FrameCaptureFacts {
+        presentation: Some(&entry),
+        current: Some(true),
         supported: true,
         status: "ready",
         route: "surface",
@@ -534,8 +553,11 @@ mod wasm_entry {
     #[wasm_bindgen]
     pub fn app_request_frame_capture() -> Result<(), JsValue> {
         with_app_mut(|app| {
-            app.request_frame_capture();
-            Ok(())
+            if app.request_frame_capture() {
+                Ok(())
+            } else {
+                Err(JsValue::from_str("a frame capture is already outstanding"))
+            }
         })
     }
 
@@ -614,6 +636,36 @@ mod wasm_entry {
                 .pan_px(delta)
                 .map(|_| ())
                 .map_err(app_js_error)
+        })
+    }
+
+    /// Pan between two canvas-relative CSS positions using the same full grid.
+    #[wasm_bindgen]
+    pub fn app_pan_between(
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<(), JsValue> {
+        with_app_mut(|app| {
+            let grid = app.grid_extent();
+            let from = anchor_px_up([x0, y0], [width, height], grid).map_err(app_js_error)?;
+            let to = anchor_px_up([x1, y1], [width, height], grid).map_err(app_js_error)?;
+            app.viewer_mut()
+                .pan_between(from, to)
+                .map(|_| ())
+                .map_err(app_js_error)
+        })
+    }
+
+    /// Abandon an outstanding request when its owner stops waiting.
+    #[wasm_bindgen]
+    pub fn app_cancel_frame_capture() -> Result<(), JsValue> {
+        with_app_mut(|app| {
+            app.frame_loop.cancel_frame_capture();
+            Ok(())
         })
     }
 
@@ -1039,13 +1091,13 @@ mod wasm_entry {
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm_entry::{
-    app_apply_saved_view, app_clear_crosshair, app_crosshair_json, app_facts_json,
-    app_frame_capture_json, app_morph_view, app_needs_refresh, app_pan_px, app_preset, app_refresh,
-    app_request_frame, app_request_frame_capture, app_request_measurement, app_saved_view_json,
-    app_set_camera, app_set_camera_angles, app_set_camera_translation, app_set_centre,
-    app_set_distances, app_set_height, app_set_iteration_cap, app_set_object_angles,
-    app_set_palette, app_set_plane_angles, app_set_plane_origin, app_set_precision_mode,
-    app_set_scale, app_set_scene_mode, app_set_target, app_set_view_angles, app_take_frame_rgba,
-    app_update_scene, app_zoom_box, julibrot_abi_version, julibrot_package_version, start_julibrot,
-    start_julibrot_on_canvas,
+    app_apply_saved_view, app_cancel_frame_capture, app_clear_crosshair, app_crosshair_json,
+    app_facts_json, app_frame_capture_json, app_morph_view, app_needs_refresh, app_pan_between,
+    app_pan_px, app_preset, app_refresh, app_request_frame, app_request_frame_capture,
+    app_request_measurement, app_saved_view_json, app_set_camera, app_set_camera_angles,
+    app_set_camera_translation, app_set_centre, app_set_distances, app_set_height,
+    app_set_iteration_cap, app_set_object_angles, app_set_palette, app_set_plane_angles,
+    app_set_plane_origin, app_set_precision_mode, app_set_scale, app_set_scene_mode,
+    app_set_target, app_set_view_angles, app_take_frame_rgba, app_update_scene, app_zoom_box,
+    julibrot_abi_version, julibrot_package_version, start_julibrot, start_julibrot_on_canvas,
 };

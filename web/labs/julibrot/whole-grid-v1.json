@@ -109,7 +109,7 @@
   "copied_scene_id": 2,
   "completed_scene_id": 2,
   "stable_facts": {
-    "abi_version": 3,
+    "abi_version": 4,
     "rgba32f_renderable": true,
     "requested_width": 960,
     "requested_height": 540,
@@ -146,6 +146,7 @@
     "refinement_level": "Final",
     "refinement_pending": false,
     "picture_finished": true,
+    "presentation_current": true,
     "scene_mode": "auto",
     "scene_update_pending": false,
     "draft_skipped_count": 0,
@@ -314,7 +315,7 @@
     "texture_reallocations": 2
   },
   "load_dependent": {
-    "reason": "app_refresh() both polls GPU fences and runs presentation turns, so GPU completion timing determines owner_epoch, presentation_ledger, capture_count, scene_polls, warp_polls and second_frame_policy; that policy is decided from the measured PolicyProbe wall, and all remain reported evidence until R2-04d adds a poll-only production boundary",
+    "reason": "app_refresh() polls GPU fences and runs presentation turns. Their timing affects owner_epoch, presentation_ledger, captured_presentation, capture_count, scene_polls and warp_polls. The measured PolicyProbe wall determines second_frame_policy.",
     "owner_epoch": 14,
     "presentation_ledger": [
       {

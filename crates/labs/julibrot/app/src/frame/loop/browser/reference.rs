@@ -175,6 +175,7 @@ impl WorkerAcceptance<ember_julibrot_worker::OrbitResponseView> for BrowserWorke
         frame_loop.accepted_reference = Some(submitted.reference_centre);
         frame_loop.accepted_reference_zoom_log2 = Some(submitted.zoom_log2);
         frame_loop.accepted_reference_receipt = Some(AcceptedReferenceReceipt {
+            handle,
             lease: super::super::ReferenceLeaseIdentity {
                 main_generation: arrival.generation,
                 source_generation: arrival.generation,

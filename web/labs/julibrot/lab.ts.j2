@@ -15,7 +15,7 @@
 // Nothing in here touches the DOM beyond the canvas element it is handed, and nothing in here
 // reads or writes the browser's stored views. Those are the page's own concerns and stay there.
 
-const ABI = 3;
+const ABI = 4;
 
 // The loader version the repository ships. It is one, it stays one, and a page-contract test says
 // so: a bump here would leave every cached bundle in the field pointing at files that no longer
@@ -44,9 +44,9 @@ const SETTLE_TIMEOUT_MS = 120_000;
 type WasmExports = Pick<typeof import('../../wasm/ember_lab_julibrot/ember_lab_julibrot.js'),
   'julibrot_abi_version' | 'julibrot_package_version'
   | 'start_julibrot' | 'start_julibrot_on_canvas'
-  | 'app_apply_saved_view' | 'app_clear_crosshair' | 'app_crosshair_json'
+  | 'app_cancel_frame_capture' | 'app_apply_saved_view' | 'app_clear_crosshair' | 'app_crosshair_json'
   | 'app_facts_json' | 'app_frame_capture_json' | 'app_morph_view'
-  | 'app_needs_refresh' | 'app_pan_px' | 'app_preset' | 'app_refresh'
+  | 'app_needs_refresh' | 'app_pan_between' | 'app_pan_px' | 'app_preset' | 'app_refresh'
   | 'app_request_frame' | 'app_request_frame_capture' | 'app_request_measurement'
   | 'app_saved_view_json' | 'app_set_camera' | 'app_set_camera_angles'
   | 'app_set_camera_translation' | 'app_set_distances' | 'app_set_height'
@@ -149,6 +149,7 @@ class Lab {
   #fallbackTimer: number | null = null;
   #turnListeners = new Set<TurnListener>();
   #stopped = false;
+  #capturing = false;
   #wake: () => void;
   #visibility: () => void;
   #counts = {
@@ -418,7 +419,7 @@ class Lab {
           return true;
         }
         if (requireNewScene && facts.completed_scene_id === baselineScene) return false;
-        if (facts.refinement_level === level && facts.picture_finished === true) {
+        if (facts.presentation_ledger.at(-1)?.level === level && facts.picture_finished === true) {
           finish(resolve, facts);
           return true;
         }
@@ -431,7 +432,7 @@ class Lab {
         if (!this.turning()) {
           finish(
             reject,
-            new SettleError(`the loop went quiet at ${facts?.refinement_level ?? "no level"} before ${level}`, facts),
+            new SettleError(`the loop went quiet at ${facts?.presentation_ledger.at(-1)?.level ?? "no level"} before ${level}`, facts),
           );
         }
       });
@@ -468,50 +469,58 @@ class Lab {
    */
   async frame({ timeoutMs = SETTLE_TIMEOUT_MS, allowOlderScene = false }: FrameOptions = {}): Promise<{
     width: number; height: number; route: string | null; scene_id: number | null; rgba: Uint8Array;
+    presentation: NonNullable<Capture['frame_capture_presentation']>; current: boolean;
   }> {
     const capture = fromJson<Capture>(this.#api.app_frame_capture_json());
     if (!capture.frame_capture_supported) {
       throw new Error(`this device cannot copy a presented frame: ${capture.frame_capture_status}`);
     }
+    if (this.#capturing) throw new Error("a frame capture is already outstanding");
     this.#api.app_request_frame_capture();
-    this.requestFrame();
-    const deadline = performance.now() + timeoutMs;
-    for (;;) {
-      // The extent is read before the bytes, because taking the bytes takes the copy: asking a
-      // consumed capture how big it was is asking about a copy nobody holds any more.
-      const state = fromJson<Capture>(this.#api.app_frame_capture_json());
-      if (state.frame_capture_refusal) {
-        throw new Error(`the frame copy was refused: ${state.frame_capture_refusal}`);
-      }
-      if (state.frame_capture_ready) {
-        const bytes = this.#api.app_take_frame_rgba();
-        if (bytes) {
+    this.#capturing = true;
+    let consumed = false;
+    try {
+      this.requestFrame();
+      const deadline = performance.now() + timeoutMs;
+      for (;;) {
+        // The extent is read before the bytes, because taking the bytes takes the copy: asking a
+        // consumed capture how big it was is asking about a copy nobody holds any more.
+        const state = fromJson<Capture>(this.#api.app_frame_capture_json());
+        if (state.frame_capture_refusal) {
+          throw new Error(`the frame copy was refused: ${state.frame_capture_refusal}`);
+        }
+        if (this.#stopped || this.facts().loop_stopped_reason) throw new Error("the loop stopped during capture");
+        if (state.frame_capture_ready) {
+          const bytes = this.#api.app_take_frame_rgba();
+          const presentation = state.frame_capture_presentation;
+          consumed = bytes !== undefined;
+          if (!bytes || !presentation) throw new Error("incomplete frame capture");
           const expected = state.frame_capture_width * state.frame_capture_height * 4;
           if (bytes.length !== expected) {
             throw new Error(`the frame copy is ${bytes.length} bytes, not the ${expected} its extent needs`);
           }
-          // The copy is of the picture that was on screen when it was taken, and a scene that has
-          // completed since means the picture has moved on. Handing those bytes back as though
-          // they were the current frame is how a measurement gets attributed to the wrong row, so
-          // it is a refusal with both numbers in it rather than a quietly older picture.
           const completed = this.facts().completed_scene_id ?? null;
-          const copied = state.frame_capture_scene_id ?? null;
-          if (!allowOlderScene && copied !== completed) {
-            throw new Error(`the frame copy is of scene ${copied} and the completed scene is now ${completed}; settle again and take another copy`);
+          const copied = presentation.scene_id;
+          const current = state.frame_capture_current === true && copied !== null && copied === completed;
+          if (!allowOlderScene && !current) {
+            throw new Error(`copy of scene ${copied} is stale or unplaced (completed scene ${completed}). Settle again and take another copy`);
           }
           return {
             width: state.frame_capture_width,
             height: state.frame_capture_height,
             route: state.frame_capture_copy_route,
-            scene_id: state.frame_capture_scene_id,
+            scene_id: copied, presentation, current,
             rgba: bytes,
           };
         }
+        if (performance.now() > deadline) {
+          throw new Error(`no frame was copied in ${timeoutMs} ms`);
+        }
+        await this.#nextTurn();
       }
-      if (performance.now() > deadline) {
-        throw new Error(`no frame was copied in ${timeoutMs} ms`);
-      }
-      await this.#nextTurn();
+    } finally {
+      this.#capturing = false;
+      if (!consumed) this.#api.app_cancel_frame_capture();
     }
   }
 

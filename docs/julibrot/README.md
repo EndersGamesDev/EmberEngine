@@ -8,6 +8,7 @@ The [lab guide](../julibrot-lab.md) defines the 2D picture, completion question 
 | What does a sample mean and how accurate is it? | [Math](math.md) and [precision ledger](precision-ledger.md) |
 | How do references reach GPU work? | [Worker](worker.md) and [kernels](kernels.md) |
 | Which picture reaches the surface? | [Presentation](present.md) and [app, controls and capture](app.md) |
+| How were capture attribution and pointer placement checked? | [Reproductions and browser evidence](../plans/julibrot-presentation-and-drag.md) |
 | How can another pose supply missing coverage? | [Rendered-tile study](tiled-reprojection.md) |
 | How are GPU interfaces kept consistent? | [Repository shader policy](../shaders.md) and [Julibrot inventory and migration order](shaders.md#migration-order) |
 

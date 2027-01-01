@@ -151,6 +151,8 @@ pub struct SubmissionMeasurement {
 /// Fence-completed scene texture and the semantic state rendered into it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneFrame {
+    /// Original dispatches, including a backdrop if composed.
+    pub samples: SceneSamples,
     /// Monotonic scene identity.
     pub scene_id: u64,
     /// Immutable pose captured at submission and rebased on accepted references.
@@ -336,9 +338,128 @@ impl WarpKind {
 /// Number of actual surface presents retained in the position ledger.
 pub const PRESENTATION_LEDGER_CAPACITY: usize = 8;
 
+/// Evidence for the registered orbit actually bound to a perturbation job.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReferenceSample {
+    /// Registered precision in bits.
+    pub precision_bits: u32,
+    /// Reference verification only.
+    pub verification: &'static str,
+    /// Maximum checked word error.
+    pub consumed_word_error_ulps: Option<u32>,
+    /// Escalations before acceptance.
+    pub precision_escalations: u32,
+}
+
+/// Original dispatch identity, unchanged by later pose rebasing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneSample {
+    /// Applied navigation generation.
+    pub generation: u32,
+    /// Centre revision at sampling.
+    pub centre_revision: u32,
+    /// Sampling scale.
+    pub zoom_log2: f64,
+    /// Actual kernel.
+    pub mode: ember_julibrot_kernels::KernelMode,
+    /// Dispatch level.
+    pub level: RefinementLevel,
+    /// Delivered grid.
+    pub extent: [u32; 2],
+    /// Source policy.
+    pub precision_mode: &'static str,
+    /// Iterations allowed by the dispatch.
+    pub sampled_cap: u32,
+    /// Stable scene uniform cap.
+    pub scene_cap: u32,
+    /// Dispatched orbit generation.
+    pub orbit_generation: Option<u32>,
+    /// Available reference words.
+    pub orbit_length: Option<u32>,
+    /// Length bound to the shader.
+    pub bound_length: Option<u32>,
+    /// Receipt when matched to the registered orbit.
+    pub reference: Option<ReferenceSample>,
+}
+
+/// Layers available in the scene texture. Redraw selects a single grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SceneSamples {
+    /// Main dispatch if present.
+    pub main: Option<SceneSample>,
+    /// Standalone or included backdrop scene and sampling facts.
+    pub backdrop: Option<(u64, SceneSample)>,
+}
+
+/// Evidence retained when a rejected plan becomes a hold or clear.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlacementAttempt {
+    /// Planner refusal.
+    pub refusal: Option<WarpRefusalReason>,
+    /// Lattice validation failure.
+    pub lattice_refusal: Option<&'static str>,
+    /// Attempted pair when lattice validation failed.
+    pub rejected_lattice: Option<crate::LatticePair>,
+    /// Source or redraw fallback.
+    pub fallback: Option<&'static str>,
+    /// Estimated exposed fraction.
+    pub exposure: Option<f64>,
+    /// Maximum sampled mapping error.
+    pub max_error_px: Option<f64>,
+    /// Sampled mapping error percentile.
+    pub p95_error_px: Option<f64>,
+}
+
+/// Facts frozen at warp submission and completed at surface return.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PresentationDetails {
+    /// Draw identity.
+    pub warp_id: u64,
+    /// Submitting turn.
+    pub refresh_id: u64,
+    /// App request at submission.
+    pub request_revision: Option<u64>,
+    /// Destination zoom.
+    pub requested_zoom_log2: f64,
+    /// Selected shade palette.
+    pub palette_id: u32,
+    /// Presented pixels.
+    pub surface_extent: [u32; 2],
+    /// Effective warp destination.
+    pub destination_extent: [u32; 2],
+    /// Precision selection at warp.
+    pub warp_policy: &'static str,
+    /// Dispatches from the effective source.
+    pub samples: SceneSamples,
+    /// Delivered scene size.
+    pub source_extent: Option<[u32; 2]>,
+    /// Zoom of the selected source.
+    pub source_zoom_log2: Option<f64>,
+    /// Precision selection at scene submission.
+    pub source_policy: Option<&'static str>,
+    /// Stable iteration cap of the source.
+    pub scene_cap: Option<u32>,
+    /// Sky draw.
+    pub edge_on: bool,
+    /// Actual placement lattices.
+    pub lattice: Option<crate::LatticePair>,
+    /// Plan diagnostics.
+    pub attempt: PlacementAttempt,
+    /// Partition of an unmoved hold.
+    pub hold: Option<FramePartition>,
+    /// Source selected from held storage.
+    pub held_since_scene_id: Option<u64>,
+    /// Observed surface return on the app clock.
+    pub present_us: Option<u64>,
+    /// Start of continuous observed staleness.
+    pub stale_since_us: Option<u64>,
+}
+
 /// One successfully submitted presentation and the two requested-view points it put on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PresentationLedgerEntry {
+    /// Submission and placement evidence for this draw.
+    pub details: PresentationDetails,
     /// Retained scene sampled by this present, absent for a clear-only frame.
     pub scene_id: Option<u64>,
     /// Refinement level of that retained scene, absent for a clear-only frame.
@@ -373,8 +494,8 @@ impl PresentationLedger {
         })
     }
 
-    pub(crate) fn record(&mut self, entry: PresentationLedgerEntry) {
-        self.entries[self.next] = Some(entry);
+    pub(crate) fn record(&mut self, entry: &PresentationLedgerEntry) {
+        self.entries[self.next] = Some(*entry);
         self.next = (self.next + 1) % PRESENTATION_LEDGER_CAPACITY;
         self.len = self.len.saturating_add(1).min(PRESENTATION_LEDGER_CAPACITY);
     }
@@ -526,6 +647,8 @@ pub enum PresentStatus {
 /// Receipt returned before a warp fence completes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameReceipt {
+    /// This submission encoded the armed offscreen copy.
+    pub offscreen_copy: bool,
     /// App refresh identity.
     pub refresh_id: u64,
     /// Monotonic warp identity matched by the eventual event.
@@ -828,7 +951,8 @@ mod tests {
     fn presentation_ledger_retains_the_last_eight_in_oldest_first_order() {
         let mut ledger = PresentationLedger::default();
         for scene_id in 1..=10 {
-            ledger.record(PresentationLedgerEntry {
+            ledger.record(&PresentationLedgerEntry {
+                details: super::PresentationDetails::default(),
                 scene_id: Some(scene_id),
                 level: Some(RefinementLevel::Preview),
                 warp_kind: WarpKind::AnchorHomography,

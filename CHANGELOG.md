@@ -228,6 +228,16 @@ The frozen diagnostic source keeps its historical behavior while its lint annota
 
 The diagnostic crate's client-network dependency is now wasm-only, matching its sole caller and removing it from native builds (`9324f9af`).
 
+### Julibrot engineering
+
+For the design behind these changes, see [Julibrot projection](#julibrot-projection). Julibrot now identifies the picture that reached the surface. The page shows its source, sampled cap, level and grid, marks an unmoved hold and distinguishes a clear from a sampled scene. Settlement and captures use the same presentation. A native reproduction caught a direct copy labelled with the replacement scene and an offscreen clear labelled with a scene it never sampled. The corrected copies match their draws, and both whole-grid fixtures retain the same RGBA runs and digests (`3a5ff5f948b4b3523726bc662d7ace6f7b6aadf8`, `979c9e3a1ba80972ff6867e226d7d6a5be25d646`, `008ec204223942dd61513ee39bb891a33c09868c`).
+
+Dragging now uses both pointer positions and includes the last movement on release. In the yawed test, the grabbed point reaches +320 pixels with identical centre words across subdivisions. Reversing restores the starting centre. A drag into the sky stops at the last accepted point. The page keeps the explanation beside the changing picture until another refusal replaces it or an edit succeeds. Page faults and wasm traps reach the failure status and console. Module and wire ABI 4 adds endpoint pan, capture cancellation and presentation fields to the page API. Only the version number changes on the worker wire. Its layout is unchanged. The control page and driver refuse an older lab module before startup. Update both pages, the lab module, the worker and wasm together (`711f1fe830e88eb93ddbeaab77c33a292852569e`, `008ec204223942dd61513ee39bb891a33c09868c`).
+
+The [first staged Chromium check](docs/plans/julibrot-presentation-and-drag.md#staged-browser-check) passed the offscreen oracle and matched the copy to the settled picture. A real perspective drag reversed exactly and agreed with two shorter drags. The horizon refusal disappeared in about 2 ms on that build. On the second build the separate line survived scene replacement, remained visible five seconds later and cleared on the next ground drag. The emitted-page test also covers a refused click, copying, a palette change, a thrown error and a stopped loop (`008ec204223942dd61513ee39bb891a33c09868c`, `8e1c0cfef2935a22fe6ba4fe67d766a6d4b9b80a`).
+
+Julibrot advances to 1.4.1 in its existing v1 slot. Ember advances to 1.2.1 because the shared generator embeds the four Julibrot scripts and the emitted-page test template at compile time (`008ec204223942dd61513ee39bb891a33c09868c`).
+
 ### Engine and workspace debt cleanup
 
 The Heap and Layer lab browser builds resolve wgpu without WebGPU; their GL selection and backend check are unchanged, and browser execution was not exercised (`38828c23`, `0c16d67a`).

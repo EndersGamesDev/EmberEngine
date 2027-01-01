@@ -71,7 +71,7 @@ use ember_julibrot_worker::{
 };
 use ember_lab_heap::{GpuKernelExecutor, GpuKernelExecutorConfig, HeapPresentResources, SpanArena};
 
-/// Poll budget and wall the version-three present configuration refuses at.
+/// Poll budget and wall the present configuration refuses at.
 const SCENE_POLLS: u32 = 4_096;
 const SCENE_DEADLINE_MS: f64 = 30_000.0;
 /// Wall budget sized for a software adapter sharing a hosted runner.
@@ -816,6 +816,10 @@ fn fake_scene_frame(scene: PendingFakeScene, completion_sequence: u64) -> SceneF
         basis_v: [0.0, 1.0, 0.0, 0.0],
     };
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: scene.id,
         pose: Pose {
             epoch: u64::from(scene.generation),
@@ -1652,6 +1656,7 @@ impl FakePresenter {
             .record_submission(SubmissionKind::Warp, self.next_id);
         self.warp_submissions.push(self.next_id);
         FrameReceipt {
+            offscreen_copy: false,
             refresh_id: self.surface_receipt_refresh_id.unwrap_or(job.refresh_id),
             warp_id: self.next_id,
             source_scene_id: self.pending_warp_source,
@@ -4413,6 +4418,10 @@ fn replay_present_scene() -> SceneFrame {
         basis_v: [0.0, 1.0, 0.0, 0.0],
     };
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 41,
         pose: Pose {
             epoch: 7,
@@ -7448,6 +7457,10 @@ const MEASURED_PREVIEW_EXTENT: [u32; 2] = [120, 68];
 
 fn measured_relief_scene(scene_id: u64, level: RefinementLevel, pose: &Pose) -> SceneFrame {
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id,
         pose: *pose,
         iteration_cap: 128,
@@ -8109,6 +8122,10 @@ fn anchor_trace_scene(
         .drain_hot(MEASURED_FINAL_EXTENT)
         .expect("anchor trace pose");
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id,
         pose,
         iteration_cap: ANCHOR_TRACE_ORBIT_LENGTH,
@@ -8689,6 +8706,92 @@ fn drive_anchor_zoom_trace(
     harness.frames
 }
 
+#[test]
+fn queued_replacement_promotes_before_flat_warp_of_previous_scene() {
+    let _guard = PAIRED_GPU_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (device, queue) = paired_gpu_test_device();
+    let mut viewer = ViewerController::new(MEASURED_FINAL_EXTENT).expect("viewer");
+    let source = anchor_trace_scene(
+        &mut viewer,
+        1,
+        RefinementLevel::Final,
+        PrecisionMode::PictureFast,
+    );
+    let (grid, resources) = anchor_present_resources(&device);
+    let config = PresentConfig {
+        surface_format: wgpu::TextureFormat::Rgba8Unorm,
+        min_uniform_buffer_offset_alignment: device.limits().min_uniform_buffer_offset_alignment,
+        fence_deadline_ms: PresentConfig::V1_FENCE_DEADLINE_MS,
+        max_fence_polls: PresentConfig::V1_MAX_FENCE_POLLS,
+    };
+    let stride = hot_stride(config.min_uniform_buffer_offset_alignment).unwrap();
+    let mut presenter = Presenter::new(Arc::clone(&device), queue, resources, config).unwrap();
+    presenter.set_main(anchor_present_main(
+        viewer.published_main(),
+        &grid,
+        &source.pose,
+    ));
+    let slot = HotSlot::for_refresh(0, stride, source.pose.epoch).unwrap();
+    presenter.write_hot(slot, anchor_present_hot(&source.pose), false);
+    let a = presenter.submit_scene(slot, 0.0).unwrap();
+    let first = wait_for_anchor_scene(&mut presenter, a);
+    let slot = HotSlot::for_refresh(1, stride, first.pose.epoch).unwrap();
+    presenter.write_hot(slot, anchor_present_hot(&first.pose), false);
+    let b = presenter.submit_scene(slot, 0.0).unwrap();
+    let [width, height] = MEASURED_FINAL_EXTENT;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("flat warp after replacement"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let receipt = presenter
+        .frame(
+            ember_julibrot_present::FrameState {
+                surface_view: &target.create_view(&wgpu::TextureViewDescriptor::default()),
+                canvas_width: width,
+                canvas_height: height,
+                refresh_id: 1,
+                now_ms: 0.0,
+            },
+            slot,
+        )
+        .unwrap();
+    assert_eq!(receipt.source_scene_id, Some(a));
+    let started = Instant::now();
+    let mut promoted = false;
+    while started.elapsed() < GPU_SCENE_WAIT_TIMEOUT {
+        for event in presenter.poll_fixed(started.elapsed().as_secs_f64() * 1000.0) {
+            match event {
+                PresentEvent::SceneCompleted { frame, .. } => {
+                    assert_eq!(frame.scene_id, b);
+                    assert_eq!(presenter.facts_ref().completed_scene_id, Some(b));
+                    promoted = true;
+                }
+                PresentEvent::WarpCompleted { measurement } => {
+                    assert!(promoted);
+                    assert_eq!(measurement.id, receipt.warp_id);
+                    assert_eq!(measurement.source_scene_id, Some(a));
+                    return;
+                }
+                other => panic!("unexpected fence outcome: {other:?}"),
+            }
+        }
+        std::thread::sleep(GPU_SCENE_POLL_INTERVAL);
+    }
+    panic!("missing warp completion");
+}
+
 fn anchor_displacement(first: [f64; 2], second: [f64; 2]) -> f64 {
     (first[0] - second[0]).hypot(first[1] - second[1])
 }
@@ -9097,6 +9200,10 @@ fn measured_height_drag_plan(
 ) -> WarpKind {
     let retained = measured_height_drag_pose(row, retained_height_scale);
     let frame = SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 37,
         pose: retained,
         iteration_cap: 128,
@@ -9521,7 +9628,7 @@ fn browser_kernel_transactions_own_the_lowering_and_precede_scene_submission() {
         .find("self.kernel_submission")
         .unwrap_or_else(|| unreachable!("main calls the kernel owner"));
     let main_scene = main
-        .find("self.presenter.submit_scene(slot, now_ms)")
+        .find("self.presenter.submit_sampled_scene(slot, now_ms, samples)")
         .unwrap_or_else(|| unreachable!("main calls the presenter"));
     assert!(main_kernel < main_scene);
 
@@ -9529,7 +9636,7 @@ fn browser_kernel_transactions_own_the_lowering_and_precede_scene_submission() {
         .find("self.kernel_submission")
         .unwrap_or_else(|| unreachable!("backdrop calls the kernel owner"));
     let backdrop_scene = backdrop
-        .find("self.presenter.submit_scene(slot, now_ms)")
+        .find("self.presenter.submit_sampled_scene(slot, now_ms, samples)")
         .unwrap_or_else(|| unreachable!("backdrop calls the presenter"));
     assert!(backdrop_kernel < backdrop_scene);
 
@@ -10165,5 +10272,116 @@ fn a_ladder_that_cannot_be_served_stands_down_and_says_why() {
         refused.scene_refusal(),
         None,
         "new scene input retires the verdict"
+    );
+}
+
+#[test]
+fn capture_requires_the_same_presentation_and_map_in_either_order() {
+    use ember_julibrot_present::{
+        FrameReadback, FrameReadbackRoute, PresentationDetails, PresentationLedgerEntry,
+    };
+    let route = FrameReadbackRoute::OffscreenRerender;
+    let copy = FrameReadback {
+        width: 1,
+        height: 1,
+        warp_id: 19,
+        scene_id: None,
+        route,
+        rgba: vec![0, 0, 0, 255],
+    };
+    let mut entry = PresentationLedgerEntry {
+        scene_id: None,
+        level: None,
+        warp_kind: ember_julibrot_present::WarpKind::ClearOnly,
+        requested_centre_px: None,
+        anchor_px: None,
+        details: PresentationDetails {
+            warp_id: 19,
+            surface_extent: [1, 1],
+            ..PresentationDetails::default()
+        },
+    };
+    for map_first in [true, false] {
+        let mut capture = super::FrameCapture::new(route);
+        assert!(capture.arm());
+        assert!(!capture.arm());
+        capture.bind(19);
+        if map_first {
+            capture.map(copy.clone());
+        } else {
+            capture.present(&entry, 17);
+        }
+        assert!(capture.take().is_none());
+        assert!(!capture.arm());
+        if map_first {
+            capture.present(&entry, 17);
+        } else {
+            capture.map(copy.clone());
+        }
+        for next in 20..30 {
+            let mut later = entry;
+            later.details.warp_id = next;
+            capture.present(&later, 18);
+        }
+        assert_eq!(capture.presented, Some((entry, 17)));
+        assert!(!capture.arm());
+        assert_eq!(capture.take(), Some(copy.clone()));
+        assert!(capture.take().is_none());
+        assert!(capture.arm());
+        capture.bind(19);
+        capture.map(copy.clone());
+        capture.fail("dropped".into());
+        assert!(capture.take().is_none());
+        assert!(capture.arm());
+        assert!(capture.refusal.is_none());
+        capture.bind(19);
+        entry.scene_id = Some(37);
+        capture.present(&entry, 17);
+        capture.map(copy.clone());
+        assert!(capture.take().is_none());
+        assert!(capture.refusal.is_some());
+        entry.scene_id = None;
+    }
+}
+
+#[test]
+fn only_the_dispatched_orbit_inherits_the_verification_receipt() {
+    use ember_julibrot_worker::OrbitHandle;
+    let registered = OrbitHandle {
+        id: 2,
+        generation: 17,
+    };
+    let evidence = ember_julibrot_present::ReferenceSample {
+        precision_bits: 192,
+        verification: "Deferred",
+        consumed_word_error_ulps: None,
+        precision_escalations: 0,
+    };
+    let match_dispatch = |facts: &DispatchFacts, accepted| {
+        super::dispatched_reference(facts, registered, accepted, "PictureFast", 9, evidence)
+    };
+    let mut facts = replay_dispatch_facts(&backdrop_perturbation_replay_job());
+    assert_eq!(match_dispatch(&facts, registered), Some(evidence));
+    assert_eq!(
+        match_dispatch(
+            &facts,
+            OrbitHandle {
+                id: 3,
+                ..registered
+            }
+        ),
+        None
+    );
+    facts.orbit_length = 8;
+    assert_eq!(match_dispatch(&facts, registered), None);
+    facts.orbit_length = 9;
+    facts.orbit_generation = Some(18);
+    assert_eq!(match_dispatch(&facts, registered), None);
+    assert_eq!(
+        match_dispatch(
+            &replay_dispatch_facts(&main_shallow_replay_job()),
+            registered
+        ),
+        None
     );
 }

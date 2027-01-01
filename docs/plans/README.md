@@ -8,6 +8,8 @@ Use [`backlog.md`](backlog.md) for concise follow-ups, keep deeper rationale in 
 
 For shader work, start with the [migration backlog](backlog.md#shader-migration) and [engine follow-ups](backlog.md#engine-renderer). The [shader policy](../shaders.md) owns the source inventory, acceptance criteria and dependencies.
 
+For Julibrot, the [presentation and drag design](julibrot-presentation-and-drag.md) connects the displayed picture and its captured pixels to the [base-plane gesture](../julibrot/navigation-calculations.md). Its [browser evidence](julibrot-presentation-and-drag.md#staged-browser-check) covers two builds in one configuration.
+
 ## Active studies
 
 This table is the complete index of active studies; implementation plans and completed records remain organized by their existing filenames and changelog entries.

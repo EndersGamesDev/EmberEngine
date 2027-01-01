@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ember_julibrot_present::{
     FrameReceipt, FrameState, HotSlot, PresentConfig, PresentError, PresentEvent, PresentEvents,
-    PresentFacts, PresentHot, PresentMain, Presenter, Warp, WarpPlan,
+    PresentFacts, PresentHot, PresentMain, PresentationLedgerEntry, Presenter, Warp, WarpPlan,
 };
 use ember_lab_heap::HeapPresentResources;
 
@@ -13,6 +13,7 @@ type NewPresenter = fn(
     HeapPresentResources,
     PresentConfig,
 ) -> Result<Presenter, PresentError>;
+type RecordObservation = fn(&mut Presenter, u64, Option<u64>, Option<u64>, Option<u64>);
 
 #[test]
 fn app_facing_callable_surface_has_the_pinned_signatures() {
@@ -28,7 +29,11 @@ fn app_facing_callable_surface_has_the_pinned_signatures() {
     ) -> Result<FrameReceipt, PresentError> = Presenter::frame;
     let poll_fixed: fn(&mut Presenter, f64) -> PresentEvents = Presenter::poll_fixed;
     let facts: fn(&Presenter) -> PresentFacts = Presenter::facts;
-    let record_presented: fn(&mut Presenter, u64) = Presenter::record_presented;
+    let record_presented_observation: RecordObservation = Presenter::record_presented_observation;
+    let pending_draw: fn(&Presenter, u64) -> Option<&PresentationLedgerEntry> =
+        Presenter::pending_draw;
+    let discard_presentation: fn(&mut Presenter, u64) = Presenter::discard_presentation;
+    let cancel_frame_readback: fn(&mut Presenter) = Presenter::cancel_frame_readback;
     let warp: fn(
         &ember_julibrot_present::SceneFrame,
         &ember_julibrot_present::Pose,
@@ -41,7 +46,10 @@ fn app_facing_callable_surface_has_the_pinned_signatures() {
     std::hint::black_box(frame);
     std::hint::black_box(poll_fixed);
     std::hint::black_box(facts);
-    std::hint::black_box(record_presented);
+    std::hint::black_box(record_presented_observation);
+    std::hint::black_box(pending_draw);
+    std::hint::black_box(discard_presentation);
+    std::hint::black_box(cancel_frame_readback);
     std::hint::black_box(warp);
 }
 

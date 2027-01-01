@@ -7,7 +7,7 @@ use ember_webgen::{Integer64Field, Integer64Representation, Manifest, RenderedBu
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const TEMPLATE_HASH: &str = "7db1f4283510928ab763613e92936f6577cf3582d5ace9e8ebaed3fc5df7ef53";
+const TEMPLATE_HASH: &str = "3600c089c6eff659b955269718eb91daba19ca16a152a58b99a0274e1c4e0252";
 
 fn repository_path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -304,8 +304,36 @@ fn written_manifest_matches_every_file_and_fixed_compiler_copy() {
                 "u32 active pixels times the page cap of 4096, below 2^44"
             ),
             precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.backdrop_scene_id",
+                "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.held_since_scene_id",
+                "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.present_us",
+                "relative monotonic clock, 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.refresh_id",
+                "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.request_revision",
+                "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
                 "ember-julibrot-app.PresentationLedgerEntryWire.scene_id",
                 "checked-add scene submissions; even 1000 per second need 285000 years to reach 2^53"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.stale_since_us",
+                "relative monotonic clock, 2^53 microseconds exceeds 285 years"
+            ),
+            precise(
+                "ember-julibrot-app.PresentationLedgerEntryWire.warp_id",
+                "viewer-local counter, even 1000 per second need 285000 years to reach 2^53"
             ),
             precise(
                 "ember-julibrot-app.WorkerPageFactsWire.epoch",

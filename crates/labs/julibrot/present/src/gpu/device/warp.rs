@@ -122,10 +122,17 @@ impl Presenter {
             self.facts.in_flight_scene_id.is_some(),
             presented_kind,
         );
+        let mut attempt = crate::PlacementAttempt {
+            refusal: plan.refusal_reason,
+            max_error_px: plan.approx_max_error_px,
+            p95_error_px: plan.approx_p95_error_px,
+            ..crate::PlacementAttempt::default()
+        };
         let plan = if plan.kind == WarpKind::ReliefRedraw
             && !relief_records_ready
             && !retain_visible_relief
         {
+            attempt.fallback = Some("relief records unavailable");
             clear_warp_plan(plan.edge_on, true)
         } else {
             plan
@@ -147,6 +154,7 @@ impl Presenter {
         // Every plan that samples a source states the two lattices it maps between, and a plan
         // whose destination corners leave that source is refused here rather than presented at a
         // scale the geometry does not have.
+        let attempted_lattice = plan.lattice;
         let (plan, lattice_refusal) = enforce_lattice(&plan, warp_destination_extent);
         // A refused control falls back to the neutral row rather than to a stale one, so a
         // non-finite value shows the flat chart instead of the last thing that happened to be
@@ -222,6 +230,10 @@ impl Presenter {
                 .retained()
                 .or_else(|| self.ledger.held().map(|held| &held.frame)),
         );
+        attempt.exposure = exposed_fraction;
+        attempt.lattice_refusal = lattice_refusal.map(LatticeRefusal::as_str);
+        attempt.rejected_lattice = lattice_refusal.and(attempted_lattice);
+        self.hot_attempt[slot.index() as usize] = attempt;
         self.facts.record_warp_plan(&plan, exposed_fraction);
         self.facts.destination_width = warp_destination_extent[0];
         self.facts.destination_height = warp_destination_extent[1];
@@ -308,6 +320,7 @@ impl Presenter {
             self.hot[hot_slot.index() as usize].as_ref(),
             self.main.as_ref(),
         );
+        let mut attempt = self.hot_attempt[hot_slot.index() as usize];
         let source_slot = self.hot_warp_source[hot_slot.index() as usize];
         let mut presented_plan = self.hot_warp_plan[hot_slot.index() as usize]
             .unwrap_or_else(|| clear_warp_plan(false, true));
@@ -322,6 +335,9 @@ impl Presenter {
             .relief_frame(self.ledger.retained(), self.ledger.held())
             .is_some();
         if source.is_none() {
+            if presented_plan.source_valid {
+                attempt.fallback = Some("source retired");
+            }
             self.clear_hot_source(hot_slot);
             presented_plan = clear_warp_plan(presented_plan.edge_on, true);
         }
@@ -354,15 +370,18 @@ impl Presenter {
         let relief_redraw = relief_redraw_prepared;
         let mut held_stale = source_slot.held_stale;
         if planned_relief_redraw && !relief_redraw {
-            let (fallback, refusal) = enforce_lattice(
-                &apply_hold_policy(
-                    clear_warp_plan(false, true),
-                    source.as_ref(),
-                    source_slot.hold_on_redraw_refusal,
-                    warp_destination_extent,
-                ),
+            let candidate = apply_hold_policy(
+                clear_warp_plan(false, true),
+                source.as_ref(),
+                source_slot.hold_on_redraw_refusal,
                 warp_destination_extent,
             );
+            let (fallback, refusal) = enforce_lattice(&candidate, warp_destination_extent);
+            attempt.fallback = Some("relief redraw unavailable");
+            attempt.rejected_lattice = refusal.and(candidate.lattice);
+            attempt.lattice_refusal = refusal.map(LatticeRefusal::as_str);
+            attempt.exposure = None;
+            self.hot_attempt[hot_slot.index() as usize] = attempt;
             self.facts.warp_lattice_refusal = refusal.map(LatticeRefusal::as_str);
             self.rewrite_hot_warp(hot_slot, &fallback);
             self.hot_exposed[hot_slot.index() as usize] = fallback.exposed;
@@ -411,7 +430,7 @@ impl Presenter {
         // measurement of it.
         let armed_capture = if self.frame_readback_armed {
             let extent = [state.canvas_width, state.canvas_height];
-            match self.encode_offscreen_capture(&mut encoder, extent) {
+            match self.encode_offscreen_capture(&mut encoder, extent, warp_id, source_scene_id) {
                 Ok(copy) => Some(copy),
                 Err(error) => {
                     self.disarm_offscreen_frame_readback();
@@ -427,15 +446,26 @@ impl Presenter {
         let requested = self.hot[hot_slot.index() as usize]
             .as_ref()
             .expect("try_frame already checked that the HOT slot was written");
-        self.pending_presentation = Some((
-            warp_id,
-            presentation_ledger_entry(
-                &presented_plan,
-                requested,
-                source.as_ref(),
-                [state.canvas_width, state.canvas_height],
-            ),
-        ));
+        let effective = source.as_ref().filter(|_| source_scene_id.is_some());
+        let mut entry = presentation_ledger_entry(
+            &presented_plan,
+            requested,
+            effective,
+            [state.canvas_width, state.canvas_height],
+        );
+        entry.details.warp_id = warp_id;
+        entry.details.refresh_id = state.refresh_id;
+        entry.details.palette_id = selected.0 as u32;
+        entry.details.warp_policy = precision_mode.as_str();
+        entry.details.destination_extent = warp_destination_extent;
+        entry.details.attempt = attempt;
+        entry.details.held_since_scene_id = self
+            .ledger
+            .held()
+            .filter(|held| Some(held.frame.scene_id) == source_scene_id)
+            .map(|held| held.held_since_scene_id);
+        self.pending_presentation = Some((warp_id, entry));
+        let offscreen_copy = armed_capture.is_some();
         // The map may only be asked for once the commands carrying the copy have been submitted.
         if let Some(copy) = armed_capture {
             self.retain_encoded_readback(copy);
@@ -459,6 +489,7 @@ impl Presenter {
                 self.facts.refreshes_without_scene.saturating_add(1);
         }
         Ok(FrameReceipt {
+            offscreen_copy,
             refresh_id: state.refresh_id,
             warp_id,
             source_scene_id,
@@ -468,14 +499,39 @@ impl Presenter {
         })
     }
 
-    /// Commits one completed warp's mapped positions after the app presents its surface texture.
-    pub fn record_presented(&mut self, warp_id: u64) {
-        let Some((pending_id, entry)) = self.pending_presentation else {
+    /// Commit the matching draw with app revision and monotonic observation times.
+    pub fn record_presented_observation(
+        &mut self,
+        warp_id: u64,
+        revision: Option<u64>,
+        present_us: Option<u64>,
+        stale_since_us: Option<u64>,
+    ) {
+        let Some((pending_id, mut entry)) = self.pending_presentation else {
             return;
         };
         if pending_id == warp_id {
             self.pending_presentation = None;
-            self.facts.presentation_ledger.record(entry);
+            entry.details.request_revision = revision;
+            entry.details.present_us = present_us;
+            entry.details.stale_since_us = stale_since_us;
+            self.facts.presentation_ledger.record(&entry);
+        }
+    }
+
+    /// Inspect only the staged draw for the completed warp.
+    #[must_use]
+    pub fn pending_draw(&self, warp_id: u64) -> Option<&crate::PresentationLedgerEntry> {
+        self.pending_presentation
+            .as_ref()
+            .filter(|(id, _)| *id == warp_id)
+            .map(|(_, entry)| entry)
+    }
+
+    /// Retire a dropped draw without changing the last presentation.
+    pub fn discard_presentation(&mut self, warp_id: u64) {
+        if self.pending_draw(warp_id).is_some() {
+            self.pending_presentation = None;
         }
     }
 
