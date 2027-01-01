@@ -20,6 +20,8 @@ For End Game, the [combat feedback design](end-game-combat-feedback.md) distingu
 
 [What is this? Understanding and sharing the results](what-is-this-better.md) connects timings and partial results to the visitor’s choice to run again, download the report or send it. The design draws on the page, client and receiver code, with [staged browser checks](what-is-this-better.md#browser-acceptance-on-a-staged-build) still to run.
 
+For Four Kings, the [board and online recovery design](kings-better.md) connects legal moves to marks on the grid and admission replies to the player's next choice. [Staged hotseat play](kings-better.md#what-goes-wrong) confirmed the board failures, and online recovery still needs a [two-browser check](kings-better.md#staged-browser-acceptance).
+
 ## Active studies
 
 This table is the complete index of active studies; implementation plans and completed records remain organized by their existing filenames and changelog entries.
