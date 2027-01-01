@@ -1,7 +1,7 @@
 # Live Julibrot lab
 
-This directory contains the Julibrot page, controls, checked TypeScript templates for the main module graph, worker and controls-free driver, and frozen whole-grid oracle data for the four-dimensional slice viewer. Pages emits the four `.js` modules from the templates; the HTML pages retain small module bootstraps.
+This directory contains the lab, controls-free driver and frozen whole-grid reference data. `index.html:138` and `drive.html:16` load external modules. The unlinked `whole-grid-oracle.html:16–23` still has inline behaviour. The [surface table](../../../docs/plans/typed-web-study.md#current-surfaces) separates that page from the three DOM templates and worker.
 
-The launcher links this lab through [`../../games.json`](../../games.json), crate page-contract tests include these sources directly, and Pages deployment adds the generated Julibrot wasm package while shipping the proof driver.
+The launcher links this lab through [the catalog](../../games.json). [Assembly](../../../deploy/deploy-pages.sh) copies the lab, including the oracle and fixtures, adds the four emitted modules and Julibrot wasm package, then stamps the top-level HTML and JavaScript (lines 328–353,421–495,939–953).
 
 Start with [`docs/julibrot-lab.md`](../../../docs/julibrot-lab.md), then use [`docs/julibrot/`](../../../docs/julibrot/) for component contracts and [`docs/minimum-requirements.md`](../../../docs/minimum-requirements.md) for the WebGL2 floor.

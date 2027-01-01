@@ -41,7 +41,7 @@ Arena 12 and Fire 1 retain their established fixed-step rules inside their versi
 
 ## Hosts
 
-The game servers run on many independent machines at once. They share no state and never talk to each other; what they share is one published address book, `server.json` on the Pages site, which lists every host with its addresses, its build and the protocol each of its servers speaks. The client does the choosing — the module emitted from `web/hosts.ts.j2` loads the book, probes every host, and picks the newest build that speaks its own protocol. The model, the file format, the `Welcome` fields that carry a server's identity, and how to run a host are all in **`docs/hosts.md`**.
+Independent game servers share the published address book, `server.json`. The browser probes hosts for a game before filtering by protocol. It prefers the newest compatible responders unless the player has pinned a responding candidate (`web/hosts.ts.j2:450–488,508–530`). See [host discovery](hosts.md#5-how-a-page-picks-a-host) for the selection rules and [typed web](plans/typed-web-study.md#the-host-interface) for how browser and Node consumers share the interface.
 
 ## Rendering and assets
 

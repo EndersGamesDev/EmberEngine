@@ -2,7 +2,7 @@
 
 The versioned browser shell loads the Ember Rust/WASM game and provides controller, keyboard/mouse and touch controls. The castle contains sword and spear soldiers, hollow axe knights and the one-eyed Castellan. Read inscriptions, recover the boss's crown seal, awaken the three vows and leave through the west garden sally-port.
 
-`main.js` owns input, pause, settings, sound and the HUD. `castle-ui.js` renders discovered journal entries and enemy warnings from simulation state; `castle-audio.js` queues the generated castle voice clips with subtitles, pause offsets and duplicate-event protection. `dialogue.js` retains the prison warden dialogue and shared audio output. `quality.js` selects resolution within the display and frame-time budget.
+Edit the six [checked templates](../../../../docs/plans/typed-web-study.md#limits-of-source-checks) here. `main.ts.j2:1–17,264,721–728,819–837,991–1056` connects input, pause, audio and HUD to the game. `castle-ui.ts.j2:33–56` renders journal entries and warnings. `castle-audio.ts.j2:37–81` queues castle lines from the `voice-lines.ts.j2` data with captions, pause handling and duplicate protection. `dialogue.ts.j2:51,175–224` owns the warden dialogue and shared output. `quality.ts.j2:20–45` controls resolution.
 
 The journal is inside Menu, with Earlier/Later controls for controller navigation. Healing shrines use the same Interact action as clues. The castle entry checkpoint retains defeated enemies, discovered clues, shrine usage and seal progress until the page is restarted. A browser reload begins a new run.
 
