@@ -418,8 +418,12 @@ self_test() {
         printf 'no proto · stamp — · source `%s` · tag `julibrot-1.3.0`\n\n' "$commit"
         printf '## Ember\n\n### 1.1.0 — 2026-09-12\n\n'
         printf 'no proto · stamp — · source `%s` · tag `ember-1.1.0`\n\n' "$commit"
+        printf '### 1.2.0 — 2026-09-13\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `ember-1.2.0`\n\n' "$commit"
         printf '## Fixture Game\n\n### v2 — 2026-09-13\n\n'
         printf 'no proto · stamp — · source `%s` · tag `fixture-2.2.0`\n\n' "$commit"
+        printf '### v2 — 2026-09-14\n\n'
+        printf 'no proto · stamp — · source `%s` · tag `fixture-2.3.0`\n\n' "$commit"
         printf '### v0 — 2026-09-14\n\n'
         printf 'no proto · stamp — · source `%s` · tag `fixture-0.2.0`\n' "$commit"
         printf '\n### v3 — 2026-09-15\n\n'
@@ -550,8 +554,30 @@ self_test() {
     git -C "$fixture" tag -a ember-1.1.0 -m 'fixture second eligible tag' "$game_commit"
     check_single_publish fixture-2.2.0 true "first tag at shared promoted commit"
     check_single_publish ember-1.1.0 true "second tag at shared promoted commit"
-    check_bulk_refusal "several eligible release tags" "bulk two eligible tags at main"
+    if selected="$(promoted_latest_tag)" && [ "$selected" = ember-1.1.0 ]; then
+        ok "bulk chooses the unique eligible Ember tag at main"
+    else
+        bad "bulk did not choose the unique Ember tag: $selected"
+    fi
+    : > "$fixture/gh.log"
+    if GITHUB_RELEASES_REPO="$fixture" GH="$fixture/gh-record" \
+            GH_LOG="$fixture/gh.log" bash "$RELEASE_SCRIPT" --apply \
+            > "$fixture/apply.out" 2> "$fixture/apply.err"; then
+        check_recorded_latest create ember-1.1.0 "bulk shared-commit create"
+    else
+        bad "bulk shared-commit publication failed"
+    fi
     git -C "$fixture" tag -d ember-1.1.0 >/dev/null
+    git -C "$fixture" tag -a fixture-2.3.0 -m 'fixture second game tag' "$game_commit"
+    check_bulk_refusal "without one unique Ember tag" "bulk two games at main without Ember"
+    git -C "$fixture" tag ember-1.1.0 "$game_commit"
+    check_bulk_refusal "without one unique Ember tag" "bulk ignores a lightweight Ember tag beside two games"
+    git -C "$fixture" tag -d ember-1.1.0 >/dev/null
+    git -C "$fixture" tag -d fixture-2.3.0 >/dev/null
+    git -C "$fixture" tag -a ember-1.1.0 -m 'fixture first Ember tag' "$game_commit"
+    git -C "$fixture" tag -a ember-1.2.0 -m 'fixture second Ember tag' "$game_commit"
+    check_bulk_refusal "without one unique Ember tag" "bulk two Ember tags at main"
+    git -C "$fixture" tag -d ember-1.1.0 ember-1.2.0 >/dev/null
 
     fixture_tag_count="$(git -C "$fixture" tag -l | wc -l)"
     if [ "$FAILURES" -eq 0 ]; then

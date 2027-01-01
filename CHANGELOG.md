@@ -10,6 +10,8 @@ Every version the launcher (`web/games.json`) lists, and every Ember whole-site 
 
 **Tags.** Every release tag is annotated and signed and names its series and full three-grade version: `SERIES-MAJOR.MINOR.PATCH`, with `ember` as the engine and workspace series. Historical `vN` and `ID-vN` tags are re-issued at the same commits as `SERIES-N.0.0` by `deploy/retag.sh`; during that migration the verifier accepts either name, and the old names are then removed. A row authored in its release's own pull request uses ``tag `SERIES-MAJOR.MINOR.PATCH` (pending)``, records the authored version commit as its source and uses `stamp —` because GitHub has not created the merge commit or its build stamp yet. The missing tag is accepted before integration; once it exists, it must be annotated and target the two-parent merge commit that integrated the row, whose first parent lacks the exact release line, whose merged tree contains it and whose second parent contains the recorded source. Release tooling removes the pending marker from public notes, identifies the peeled tag commit as their source and renders `stamp rCOMMIT-COUNT` for that commit. After publication, a documentation change completes the row: `source` becomes the merge commit the tag points at, `stamp` becomes that deterministic `rCOMMIT-COUNT`, the tag field returns to plain ``tag `SERIES-MAJOR.MINOR.PATCH` `` and `published` remains absent because the publication is the GitHub release's archive rather than a `gh-pages` commit. The archive-root `version.json`, copied from source `web/version.json`, must name the same commit and version value. This retrospective change follows the ledger rule that a version's source is the commit its stamp names; neither that future merge commit nor its stamp can be named while the pull request is authored. `deploy/tests/test-changelog.sh` fully defines allowed line shapes 1–5, the heading-text rules, the positional release line, the ban on angle brackets everywhere and the ban on asterisk-only lines, so its line-oriented reader and GitHub's renderer agree which lines are entries. The `(points at …)` form remains for a tag whose target intentionally differs from a row's source. An existing tag is never moved. Releases without a tag state that directly.
 
+For a row authored in its release's own pull request, the pending heading carries its UTC authoring date because the future publication date is unknown. The completion change that replaces its source and stamp also sets the heading to the UTC date of the tag's publication, so completed rows carry the release date.
+
 The full evidence for every row, including the freeze commits and every publication considered, is the release ledger this file was built from.
 
 ## Pending
@@ -18,23 +20,9 @@ This is the repository's only ledger for finished work that has not yet been ass
 
 ### Integration and release process
 
-The live hub now tells players that games run on WebGL2 and that archived versions with original graphics behavior are marked on their pages. The shared engine's non-sRGB surface and limit comments describe its required GL path. The typed-web source check refuses direct browser WebGPU API calls and direct presence probes in rendered templates; tracked handwritten root, live game, landing and lab scripts are selected when present, though none exists today. Quoted text remains allowed. The retained bootstrap reads through a local alias that this direct check does not follow; its absence check has its own Pages proof. The shader gate validates the engine and diagnostic's shared WGSL with no optional naga capabilities, lowers every entry point to GLSL ES 3.00 and runs Julibrot's existing translation check through CI. Browser pipeline creation, not this source gate, checks WebGL2 resource limits. These source and native shader checks passed on the build node; live browser play and produced-pixel comparison are not established here. The Ember workspace patch advances to 1.1.5; dedicated game and lab versions do not change (`0e44aa90`, `4adfc43e`, `a3441037`).
+Bulk reconciliation now nominates the unique eligible `ember-` tag for Latest and processes it last when several eligible tags share `main`; among several tags, no eligible Ember or more than one makes it refuse apply. The versioning rule cuts several releases on one merge one signed tag per push, with a repair path after a burned name, and keeps unserved labs on patch versions until their first public page. The publisher's repository checks and 58-check self-test passed on the node; no release was published (`71e2ffbc128fec9aaa3a35c28a34f979c382adcc`).
 
-Browser play, transition, denied-WebGL2 refusal and bundle-byte evidence now admits 45 retained slots to their unchanged bundles' WebGL2 path. Fire v1 remains disclosed because its release cannot move a car on either backend. The admitted notices link to the ancestor records and pin the inline bootstrap digest; no retained game version, glue or wasm changes. Arena v3–v30 were played with their release servers because no public server speaks their protocols. The browser observations were made in Chromium 156 on 14 December 2026; the final declaration was not itself run in a browser. The admission rule asks for one transition: another scene or level where the release has one; for a single place to play, a new match, round, respawn or the end of its single chapter. The admitted notice names the transition in its linked record. The shared assembly advances the Ember workspace patch to 1.1.4 (`d7963149`, `666eb36c`).
-
-Retained page assembly first gave each of the 46 cared slots its own static graphics disclosure while all kept their original graphics behavior. A candidate can assemble with the inline WebGL2 bootstrap in a local staging tree, but cannot enter a release archive; admission requires an ancestor commit with a slot record and the bootstrap's SHA-256 digest. The care proof pins the notice and bootstrap insertion bytes and position, declared companion HTML, and every undeclared sibling. All 46 slots were assembled as candidates and the first eight were played on WebGL2 in Chromium 156 on 14 December 2026; none had yet been admitted, and worker realm coverage was a per-version admission check. The shared generator change advanced the Ember workspace to 1.1.3; retained game versions and catalog slots stayed fixed (`52f563b9`, `84c91338`).
-
-Browser builds of the engine now request WebGL2 only, check the selected backend before resource creation and carry typed initialization failures to terminal messages on all five live game pages. Page fixtures reject renderer readiness and check the displayed cause; online starts open a session before renderer initialization, and the engine exits on refusal. Every connection drop now detaches handlers and closes its socket, including ordinary handover and game end; that behavior is unverified in play. A locked feature-graph gate covers the live games and labs. The What Is This diagnostic was temporarily excepted for its WebGPU compute stage until `c56d6c05` ended the exception; it reported unavailable stages as before. Native backends retain their target-specific features. Browser builds, generated glue and page fixtures were checked on the build node; denied-WebGL2 browser execution and canvas context attributes on the live pages remain unverified by these checks (`38828c23`, `0c16d67a`).
-
-The retained WebGL2 design distinguishes the archive's total wasm count from engine bundles, diagnostic copies and the loader. The bootstrap preserves charset placement before scripts, its proof checks exact position, and refusals use DOM insertion without reopening the document. Admitted notices resolve to commit-pinned slot records in the tracked admission document. The policy wording is simplified and deferred scanning sits under platform/web/deploy. Reading and `git diff --check` passed; no new archive inventory, browser run, build or suite was performed (`5417449d14f4fbcb1472c29f6e0df927429faa06`).
-
-The WebGL2 design now preserves retained module ordering with one exactly checked inline classic bootstrap and limits realm restrictions to glue/wasm evaluation, with evidence for other workers. Admission includes play and a scene or level change; every cared slot has bounded notice text and placement, and game refusals are separate from diagnostic wording. The invariant states a requirement and conditional admission, observations name their date and scope, locked feature checks land with the engine change, and retained care has its own series. Reflection, alias and assembled-glue analysis moves to the backlog; diagnostic wasm size gets before/after evidence, the limits citation is corrected, and latency M5 retains a concrete measuring command. Reading and `git diff --check` passed; browser admission, builds, suites and size measurements were not run for that design change (`f27cb6391af6da7b130dd1009592923e1e93e5b5`).
-
-The retained-version policy now permits declared page care to hide WebGPU before glue loads and select each unchanged bundle's own WebGL2 backend. The design places a shared bootstrap, worker coverage and entry ordering in the existing loading and preservation owners, requires first-frame GL and denied-WebGL2 evidence per version, and specifies retained-page disclosures when that evidence is missing or fails. Historical bytes and version records remain fixed; buildable source follows current build policy. Reading and `git diff --check` passed. The byte inventory taken on 13 December 2026 from the `ember-1.1.0` release archive counted 62 wasm files: the 59 engine bundles, live and retained, each carry both the WebGL2 and WebGPU context strings; What Is This's two copies carry the WebGPU strings and no GL strings; the shared loader carries neither. That inventory is not runtime proof: fallback, worker behavior and browser execution remain unverified, and no new archive check, build or test suite was run (`387c0bade795d077774bae94f7fc54a7af8cac3c`).
-
-The browser substrate invariant now requires WebGL2 runtime selection and excludes WebGPU from current browser builds, while preserving native backend choice and historical publication bytes. The migration design covers engine initialization refusals, a renderer-owned diagnostic bar, removal of the WebGPU compute stage, new render-cadence identities within report schema 1, compatible live minor releases, player-facing wording and repository-wide checks through existing owners. Conflicting WebGPU recommendations are reconciled. On 13 December 2026, in Chromium 156 against the published site at r2492 (`9c5414bd`), End Game v12 held a WebGPU canvas context and refused a WebGL2 one; in the same browser and site, with `navigator.gpu` hidden before the run, What Is This v1 completed its non-GPU stages while the bar and both GPU stages reported unavailable and the bar showed the raw library error. The documents were checked by reading at the fixed base and with `git diff --cached --check`; no new build, test suite or browser run was performed. Label syntax remains a separate repository decision (`a2c054b50d88b12a5446c2d2101dddcc8294e6a1`).
-
-The release publisher now keeps Pending prose out of release-entry lookup. Single-tag publication gives Latest to a stable tag at `origin/main` and otherwise publishes with Latest false; bulk apply requires one eligible annotated tag there and processes it last. Drafts nominate none. The changelog checker uses temporary files under `${TMPDIR:-/tmp}`. Node documentation, changelog, workflow, syntax and publisher suites passed; no live forge call or release occurred (`207d722fc1a06ef6df2bd300836a39c7497e50ef`, `68f48919218488b02bb71ed4a42bf49a8458e27d`, `535b451094c707d803a6bb2be3eac7ccc9ea3561`).
+The earlier release publisher change kept Pending prose out of release-entry lookup. Single-tag publication gives Latest to a stable tag at `origin/main` and otherwise publishes with Latest false; bulk apply then required one eligible annotated tag there and processed it last. Drafts nominate none. The changelog checker uses temporary files under `${TMPDIR:-/tmp}`. Node documentation, changelog, workflow, syntax and publisher suites passed; no live forge call or release occurred (`207d722fc1a06ef6df2bd300836a39c7497e50ef`, `68f48919218488b02bb71ed4a42bf49a8458e27d`, `535b451094c707d803a6bb2be3eac7ccc9ea3561`).
 
 The changelog checker now accepts a whole-site Ember release only when its `## Ember` heading, exact four-field line, `ember-` tag and workspace version at the recorded source agree. Ordinary ledger checks refuse duplicate tag names and release lines hidden under Pending; unique temporary files keep concurrent runs separate. Existing game-slot coverage stays in place. The versioning, branching and ledger introductions describe the same entry, and the release publisher fixture reads Ember notes from a real entry without changing publication or Latest selection. Pending citations from rebased Fire Racer, Four Kings and End Game work name their integrated commits after eleven matching stable patch identities; the different pointer-release patch is named as a revised study. The node changelog, publisher, workflow and documentation suites passed on the source commits; no release tag, archive or forge publication was attempted (`262833e9`, `088564fd`).
 
@@ -84,7 +72,7 @@ Branch integrity now leaves commit signatures optional on `develop` and `main` w
 
 The workspace CI job now installs `pkg-config`, `libudev-dev` and `libasound2-dev` before Rust setup so a clean Ubuntu runner can compile Ember's Linux gamepad and audio backends, the release asset job uses the same setup before compiling its native wasm-bindgen CLI, and workflow policy tests prove the workspace order and package set in both parser modes while rejecting a one-package-short fixture (`c3dc7b1e`).
 
-Integration now lands on `develop` through pull requests whose required CI checks include the complete workspace and deployment policy suites; required approvals start at zero because CI is the merge gate and review is recorded in the pull-request body. Tracked active ruleset payloads bind those literal CI jobs to `develop`, separate immutable `main` and release-tag integrity from narrow creation and update bypasses, and block all other tags. Every `develop` push runs the complete CI workflow, including documentation-only merges, so the release gate can select the successful push run at the exact tagged SHA rather than relying on a pull request's synthetic merge SHA. Signed, annotated release tags select green `develop` commits, and the queued release workflow validates their shape, series, signature, ancestry, every dedicated manifest version, exact accepted changelog entry and the newest successful completed `.github/workflows/ci.yml` run with exactly the three successful required jobs before building the whole Pages site as one release archive, attaching it to an unpublished draft, fast-forwarding the tagged commit onto `main` and only then publishing the release; `queue: max` retains later tag runs for sequential execution, Ember tags additionally prove every shared crate inherits the checked workspace version, a failed promotion deletes its draft, and single-tag publication fails closed rather than deriving public notes from an annotation fallback. Draft creation explicitly suppresses latest-release selection, while post-promotion publication recomputes the tag's prerelease and latest metadata before making the release public. Pages waits for the release workflow to succeed and deploys that published archive at `main` HEAD; its tag lookup uses the same coarse numeric release namespace as the repository rulesets, and secondary host and design descriptions name this workflow-success trigger. Hosts follow only the fetched remote `main`; a missing remote release branch fails before the deployed marker or live servers change, and the timer preserves that failure status. Host test remotes reproduce CI's detached source shape before publishing the tested commit as a real `main` branch, so every Git version exercises the branch-shaped deployment contract. Workflow policy tests inspect parsed triggers, job keys and release dependencies, exercise the runtime tag regex against accepted and rejected tags, and prove quoted-job and permissive-regex fixtures fail even on the normalized shell fallback. The written contract now records End Game's actual `12.0.0` baseline, the historical retag tool's standing safety rule, prospective signature enforcement, the single present armored release key and its signing-subkey fingerprint, the second-key prerequisite, the external credential boundary, and ruleset activation before the first governed pull request. Legacy Pages publishers are preparation-only, trusted signing keys live in `deploy/keys`, and the hourly repository heartbeat is retired because pull requests and CI now record integration health; every repository description now treats its workflow and committed log as retired or closed rather than promising new hourly markers (`ed152c7c`, `2f3e3423`, `b76f9177`, `a8032fd6`, `86e4954d`, `0fce9805`, `6e9de077`, `7841b85e`, `0c2e54c3`, `936f9557`, `47f06884`, `832c612d`, `99cb9dd8`, `f52142ae`, `e21cf621`, `7ad7f820`, `c6971bcf`, `7ac533a9`, `62d057f0`, `e3c22108`, `4bb23da5`, `9ee338ed`, `ce764420`, `87acb1eb`, `b1cb82c5`, `573734e2`, `38001427`, `fce0c508`, `9438e0d7`, `2c6e2a89`, `76e5ac31`, `2524477e`, `5d28367c`, `6cc6260c`, `682fc471`, `1a189e46`, `b05530e7`, `01aaa5c1`, `4607565c`, `9466dd56`, `3d22eec5`).
+Integration now lands on `develop` through pull requests whose required CI checks include the complete workspace and deployment policy suites; required approvals start at zero because CI is the merge gate and review is recorded in the pull-request body. Tracked active ruleset payloads bind those literal CI jobs to `develop`, separate immutable `main` and release-tag integrity from narrow creation and update bypasses, and block all other tags. Every `develop` push runs the complete CI workflow, including documentation-only merges, so the release gate can select the successful push run at the exact tagged SHA rather than relying on a pull request's synthetic merge SHA. Signed, annotated release tags select green `develop` commits, and the queued release workflow validates their shape, series, signature, ancestry, every dedicated manifest version, exact accepted changelog entry and the newest successful completed `.github/workflows/ci.yml` run with exactly the four successful required jobs before building the whole Pages site as one release archive, attaching it to an unpublished draft, fast-forwarding the tagged commit onto `main` and only then publishing the release; `queue: max` retains later tag runs for sequential execution, Ember tags additionally prove every shared crate inherits the checked workspace version, a failed promotion deletes its draft, and single-tag publication fails closed rather than deriving public notes from an annotation fallback. Draft creation explicitly suppresses latest-release selection, while post-promotion publication recomputes the tag's prerelease and latest metadata before making the release public. Pages waits for the release workflow to succeed and deploys that published archive at `main` HEAD; its tag lookup uses the same coarse numeric release namespace as the repository rulesets, and secondary host and design descriptions name this workflow-success trigger. Hosts follow only the fetched remote `main`; a missing remote release branch fails before the deployed marker or live servers change, and the timer preserves that failure status. Host test remotes reproduce CI's detached source shape before publishing the tested commit as a real `main` branch, so every Git version exercises the branch-shaped deployment contract. Workflow policy tests inspect parsed triggers, job keys and release dependencies, exercise the runtime tag regex against accepted and rejected tags, and prove quoted-job and permissive-regex fixtures fail even on the normalized shell fallback. The written contract now records End Game's actual `12.0.0` baseline, the historical retag tool's standing safety rule, prospective signature enforcement, the single present armored release key and its signing-subkey fingerprint, the second-key prerequisite, the external credential boundary, and ruleset activation before the first governed pull request. Legacy Pages publishers are preparation-only, trusted signing keys live in `deploy/keys`, and the hourly repository heartbeat is retired because pull requests and CI now record integration health; every repository description now treats its workflow and committed log as retired or closed rather than promising new hourly markers (`ed152c7c`, `2f3e3423`, `b76f9177`, `a8032fd6`, `86e4954d`, `0fce9805`, `6e9de077`, `7841b85e`, `0c2e54c3`, `936f9557`, `47f06884`, `832c612d`, `99cb9dd8`, `f52142ae`, `e21cf621`, `7ad7f820`, `c6971bcf`, `7ac533a9`, `62d057f0`, `e3c22108`, `4bb23da5`, `9ee338ed`, `ce764420`, `87acb1eb`, `b1cb82c5`, `573734e2`, `38001427`, `fce0c508`, `9438e0d7`, `2c6e2a89`, `76e5ac31`, `2524477e`, `5d28367c`, `6cc6260c`, `682fc471`, `1a189e46`, `b05530e7`, `01aaa5c1`, `4607565c`, `9466dd56`, `3d22eec5`).
 
 ### Exact camera
 
@@ -166,8 +154,6 @@ Validation covered six simulation tests, three client input tests, three resolut
 
 ### Killshot engineering
 
-Killshot's browser bundle now uses the engine's WebGL2-only renderer, and its page shows the renderer's typed startup refusal after rejecting readiness. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build and rejected-readiness page fixture passed; browser play was not exercised (`38828c23`, `0c16d67a`).
-
 Killshot has a landing page at `web/games/arena/`: what the game is, its eight weapons, its three maps and its rules, and a trailer that plays real gameplay recorded from the shipped client alongside generated cinematic shots, a generated score and a spoken narration. The launcher's story link became generic at the same time, reading a `landing` key from `web/games.json` so any game that grows a landing page gets the link by adding one line, while the league's existing block stayed byte-identical because its publisher asserts on those exact bytes. The page's copy was written against `crates/arena-core` rather than the launcher's marketing line, which corrected three claims a reader could otherwise draw from it: there are eight weapons in total and the Breach-12 is the eighth rather than a ninth, slot 9 is permanently empty, and wall kicks chain between opposing walls rather than up one. The page is not published by `deploy/deploy-pages.sh`, which copies only the live version's `index.html` and `settings.js` for this game (`b85ac8d9`).
 
 The server bot and client transport now share the network predicate that treats an interrupted read as transient, Arena's remaining core lint suppressions carry reasons or disappeared where forced lint proved them stale, and frozen protocol fixtures retain their bytes (`9918e39c`).
@@ -180,8 +166,6 @@ The completed Trench City roadmap item is already recorded under the existing v1
 
 ### UltimateLegue engineering
 
-League's browser bundle now uses the engine's WebGL2-only renderer, and its page shows the renderer's typed startup refusal after rejecting readiness. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build and rejected-readiness page fixture passed; browser play was not exercised (`38828c23`, `0c16d67a`).
-
 League's protocol sanitizer now uses the shared network implementation while preserving its game-specific fallback word and wire behavior (`9501ec2b`).
 
 The League server now has a positional oracle for the exact roster, live-phase and state start-message sequence, and stale League client and core lint suppressions were removed (`49b6518f`).
@@ -189,8 +173,6 @@ The League server now has a positional oracle for the exact roster, live-phase a
 League's V4-touched scene and core files now match the formatter of record, every server target passes the pedantic lint gate, and its browser-only dependency is scoped to wasm without changing play (`9324f9af`).
 
 ### Fire Racer engineering
-
-Fire Racer's browser bundle now uses the engine's WebGL2-only renderer, and its page shows the renderer's typed startup refusal after rejecting readiness. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build and rejected-readiness page fixture passed; browser play was not exercised (`38828c23`, `0c16d67a`).
 
 The Fire Racer page now serves its own type. Its stylesheet opened with an `@import` of `fonts.googleapis.com`, which made it the one page on this site that asks another operator for part of itself on every load, against a deploy that otherwise assembles one tree and ships it. Seven `@font-face` rules load woff2 files placed beside the page, keeping the `font-display` and `unicode-range` the imported sheet declared so nothing about the rendering changes but the origin. Seven, not the nine the import fetched: the stylesheet selects Barlow at 400, 500, 600 and 700 and Barlow Condensed at 600, 700 and 800, and never selects the Condensed 500 and 900 that every player was downloading. The faces are Google's latin-subset builds of upstream Barlow, 156,980 bytes, deployed with the 4,377-byte SIL Open Font License 1.1 the fonts are released under, because that licence requires its notice to travel with them — 161,357 bytes added to the published tree. `deploy/deploy-pages.sh` places the directory and `deploy/tests/test-pages.sh` pins it in both its fixture and its expected tree, since a face the assembly leaves behind is a silent fallback to system type rather than an error anyone sees. `.gitattributes` marks the faces binary, so no Windows checkout can rewrite a font into something that will not load, and exempts the licence from the whitespace check, because one line of upstream's text ends in a space and a licence is reproduced rather than reformatted (`76cc7fce`).
 
@@ -214,8 +196,6 @@ The first bounded cross-client waits removed scheduler races from Fire's online 
 
 ### Four Kings engineering
 
-Four Kings' browser bundle now uses the engine's WebGL2-only renderer, and its page shows the renderer's typed startup refusal after rejecting readiness. Its browser dependency no longer enables WebGPU, and its patch version advances with the changed bundle. The wasm build and rejected-readiness page fixture passed; browser play was not exercised (`38828c23`, `0c16d67a`).
-
 Kings now uses the shared protocol sanitizer without changing its fallback or wire bytes, and its online creator waits for the two-seat waiting board before reading it, closing the observed roster/state race (`9501ec2b`).
 
 Kings client and server integration tests now synchronize readiness and disconnect reads against the exact state transition instead of a fixed delay (`49b6518f`).
@@ -224,17 +204,13 @@ The first bounded cross-client waits removed scheduler races from the Kings onli
 
 ### what is this engineering
 
-What Is This draws its 3D progress bar through the shared WebGL2 renderer and replaces its WebGPU compute measurements with adapter facts and render cadence inside report schema 1. Its page names WebGL2 and shows the plain floor refusal; the feature gate now requires its wasm build to resolve without WebGPU. Shared engine crates advance to patch version 1.1.2 with the renderer change. The diagnostic wasm build, locked feature graph, generated glue, schema consumer tests and page fixtures passed on the node (`c56d6c05`). A build of `71e097f9` ran in Chromium 156 on 2026-12-14: loss during rendering, between runs and during initialization showed the loss text, left other stages and download available, and a fresh canvas completed a later run with 20 frames; no lost-context run read WebGPU. With WebGL2 denied and WebGPU absent, the page showed the plain refusal and finished the other tests (`71e097f9`). In a later build the same browser showed the reframed bar correctly at 0, 50 and 100 percent; other browsers and narrow windows remain unverified.
-
-What Is This explicitly requested WebGPU and WGSL for its compute stage until `c56d6c05` removed that stage; workspace defaults were disabled. Its browser behavior remained for that migration series, and its patch version advanced with the rebuilt bundle. The wasm build passed; browser diagnostics were not exercised (`38828c23`).
-
 The frozen diagnostic source keeps its historical behavior while its lint annotation now states why plumbing may change without changing the hosted contract (`9918e39c`).
 
 The diagnostic crate's client-network dependency is now wasm-only, matching its sole caller and removing it from native builds (`9324f9af`).
 
 ### Engine and workspace debt cleanup
 
-End Game's browser bundle now uses the engine's WebGL2-only renderer, and its page keeps the typed start-phase refusal from the shared loader. The Julibrot, Heap and Layer lab browser builds now resolve wgpu without WebGPU; their existing GL selection and backend check are unchanged. These patch versions advance with the changed bundles. Individual wasm builds, generated-glue checks and End Game's rejected-readiness page fixture passed; browser execution was not exercised (`38828c23`, `0c16d67a`).
+The Heap and Layer lab browser builds resolve wgpu without WebGPU; their GL selection and backend check are unchanged, and browser execution was not exercised (`38828c23`, `0c16d67a`).
 
 The compiler-owned boundary foundation now describes every Rust protocol, loader event and catalog or host-book value that crosses into scripts, including directional omission and nullability, Serde tags and casing, League's intersected command payload and generated JSON Schema validation (`a9a30aca`, `0868bd83`).
 
@@ -278,6 +254,12 @@ The backlog was rebuilt from a four-way audit so closed and obsolete rows left t
 The public-presence pass established the developer landing page, contribution and issue routes, heartbeat record, launch drafts, neutral article, repository metadata and the first public release; distribution that needs a human account remains open in the marketing plan (`527c2ca3`).
 
 ## Killshot (arena)
+
+### v31 — 2026-12-31
+
+proto 24 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `arena-31.1.0` (pending)
+
+Killshot now uses WebGL2 only. If that browser floor is unavailable, the page shows a startup refusal instead of leaving a game waiting. The v31 maps, controls, Breach-12 shotgun and protocol 24 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, a match reached its first GL frame with WebGPU offered and absent, and the denied-WebGL2 case showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
 ### v31 — 2026-09-06
 
@@ -565,6 +547,12 @@ The page itself is older than its arena path: it entered as `web/games/pong/v2/i
 
 ## End Game
 
+### v12 — 2026-12-31
+
+no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `end-game-12.1.0` (pending)
+
+End Game now uses WebGL2 only and keeps a visible startup refusal when that floor is unavailable. The v12 parry and castle chapter remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, Begin reached GL drawing with WebGPU offered and absent; denied WebGL2 showed the refusal and its capability. Play beyond start and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
+
 ### v12 — 2026-09-09
 
 no proto · stamp — · source `e8af2e30809053f1d67f0d57476cde5969c34f24` (not on main) · no tag · published `bce6ca2b6850ec82bf769f2845fc6ab69223997a` (release stamp)
@@ -643,6 +631,12 @@ The Awakening introduces the first Ember dungeon chapter, wolf armor, greatsword
 
 ## UltimateLegue (league)
 
+### v4 — 2026-12-31
+
+proto 2 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `league-2.1.0` (pending)
+
+League now uses WebGL2 only. A missing floor shows a startup refusal with a Return to lobby control; the Crystalforge lane and protocol 2 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, practice reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
+
 ### v4 — 2026-09-07
 
 proto 2 · stamp r1799 · source `bc7baa80` · no tag · published `68b6eea8` (release stamp)
@@ -693,6 +687,12 @@ Verified at the source: 47 core tests and all-target core Clippy, all twenty abi
 
 ## Fire Racer
 
+### v2 — 2026-12-31
+
+proto 2 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `fire-1.1.0` (pending)
+
+Fire Racer now uses WebGL2 only and shows a startup refusal when it is unavailable. The GT Circuit garage, rematches and protocol 2 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, a practice race reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
+
 ### v2 — 2026-09-05
 
 proto 2 · stamp — · source `86086a2` (not on main) · no tag · published `80cf00ef` (message)
@@ -713,6 +713,12 @@ The page was frozen at `5e240574`, "Add fire racer game — 8-player car racing"
 
 ## Four Kings
 
+### v1 — 2026-12-31
+
+proto 1 · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `kings-1.1.0` (pending)
+
+Four Kings now uses WebGL2 only and shows a startup refusal when it is unavailable. The four-corner board and protocol 1 remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, hotseat reached GL drawing with WebGPU offered and absent, and denied WebGL2 showed the refusal. Play beyond start, connection close during play and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
+
 ### v1 — 2026-09-02
 
 proto 1 · stamp r1469 · source `f28a145f` · tag `kings-1.0.0` · published `92320cb1`
@@ -725,6 +731,12 @@ The page was frozen at `1c07df06` and first published at `fef6d6ff` from r383 `2
 
 ## what is this?
 
+### v1 — 2026-12-31
+
+no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `what-is-this-1.1.0` (pending)
+
+What Is This now draws its 3D progress bar through the shared WebGL2 renderer without WebGPU compute. Its eight stages report CPU, presentation and Julibrot measurements inside schema 1; the page offers a report and submission remains optional. A missing WebGL2 floor is reported plainly while the other stages continue (`c56d6c05`, `71e097f9`). In Chromium 156 on 2026-12-14, a build of `71e097f9` showed the loss text when context was lost during rendering, between runs or during initialization; the other stages and download remained available, and a fresh canvas completed a later run with 20 frames. Narrow windows were not checked in that observation. In a Chromium desktop smoke on 2026-12-31 of the tree merged as `924d84d2`, with WebGPU offered the run completed every stage; with WebGPU absent its WebGL2 stage completed; with WebGL2 denied the other stages completed and the report was offered. The download was not exercised, Submit was not pressed, the embedded Julibrot frame was not denied WebGL2, and other browsers were not checked against the release source.
+
 ### v1 — 2026-09-04
 
 no proto · stamp r1469 · source `f28a145f` · tag `what-is-this-1.0.0` · published `92320cb1`
@@ -736,6 +748,12 @@ Fixed wasm CPU and timing kernels, floating-point and feature fingerprints, and 
 The first publication, `070e4cd9`, was stamped r583 `b9ae7bb1` — a commit that is in this repository's object store but reachable from no ref, the deploy having been run from a working branch whose change reached `main` as a different commit with a different tree. Nine publications later the page has been rebuilt from `main` proper, and the newest with an on-`main` stamp, r1469 `f28a145f`, is what serves and what the note above describes. That is what the tag marks; the dangling first stamp is recorded here and is not tagged.
 
 ## Julibrot Lab
+
+### v1 — 2026-12-31
+
+no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `julibrot-1.4.0` (pending)
+
+Julibrot's browser build now excludes WebGPU while keeping its existing WebGL2 selection and floor check. The slice viewer, deep navigation and relief zoom remain (`38828c23`, `0c16d67a`). In a Chromium desktop smoke on 2026-12-31, the page requested WebGL2 contexts with WebGPU offered and absent and showed its floor refusal when WebGL2 was denied. It logged no backend line; navigation beyond start and other browsers were not checked against the release source. This smoke used the tree merged as `924d84d2`.
 
 ### v1 — 2026-09-11
 
@@ -788,6 +806,16 @@ Updated slice viewer: saved-view application, retained frames across partition c
 The launcher lists the lab as a game, but it is a lab and its page is live, so every hub deploy rebuilds it. Its first publication, `d4966d3f`, was stamped r1239 `e409e6e1`, "merge lane/pages-julibrot: publish the Julibrot lab on GitHub Pages" — a commit `main` does not carry, though `main` carries the same publication as `4d7e0d28` with a different tree. Ten publications later the newest with an on-`main` stamp is r1469 `f28a145f`, which is what serves and what the note above describes. Charter: `docs/julibrot-lab.md`.
 
 ## Ember
+
+### 1.2.0 — 2026-12-31
+
+no proto · stamp — · source `012819015cfb832b06bcfa0da2b4618583027e51` · tag `ember-1.2.0` (pending)
+
+Ember 1.2.0 prepares one whole-site WebGL2 release. The five live games select the GL backend, refuse a missing browser floor with visible messages and compile without WebGPU; the diagnostic uses the same renderer for its progress bar and replaces its compute stage with WebGL2 adapter facts and render cadence. The live hub says what graphics path games use. The locked feature graph, direct browser API check and shader translation gate cover current browser sources through their declared owners; browser pipeline creation, not the source gate, checks WebGL2 resource limits. Every connection drop now detaches handlers and closes its socket, including ordinary handover and game end; that behavior is unverified in play (`38828c23`, `0c16d67a`, `c56d6c05`, `0e44aa90`, `4adfc43e`, `a3441037`).
+
+Forty-five retained slots use their unchanged bundles on an admitted WebGL2 path, with a record and notice for each; Fire v1 keeps the original-graphics disclosure because its car cannot be driven on either backend. The care assembly pins the bootstrap, page edits and unchanged glue, wasm and sibling bytes. The browser play, transition and refusal evidence is in `docs/retained-webgl2-admissions.md`; the final declaration itself was not run in a browser (`52f563b9`, `84c91338`, `d7963149`, `666eb36c`). The migration design and its later corrections established the scope and limits of this care (`a2c054b5`, `387c0bad`, `f27cb639`, `5417449d`).
+
+On 2026-12-31, a private assembly of the source merged as `924d84d2` was checked in Chromium on desktop Linux with WebGPU offered, absent and WebGL2 denied. The seven live pages reached their named startup paths, and the diagnostic completed with WebGPU offered and with WebGL2 denied; the page realm requested no WebGPU adapter or context. This was a smoke of one browser and one machine. Play beyond start, connection close during play, other browsers, diagnostic download and submission, and a WebGL2-denied embedded Julibrot frame remain unverified for this release source.
 
 ### 1.1.0 — 2026-12-13
 

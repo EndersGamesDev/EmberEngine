@@ -5,7 +5,8 @@
 # entry and applies one tag from a clean checkout at its target, which is the
 # release workflow's path. Single-tag publication nominates its stable tag
 # only when it points at origin/main; drafts nominate no latest release. Bulk
-# apply requires a unique eligible tag there and places it last. Use
+# apply requires one eligible tag there, or one eligible Ember tag among
+# several, and places that tag last. Use
 # --replace-drafts only in bulk mode for the
 # superseded v20/v22 drafts.
 #
@@ -27,7 +28,7 @@ usage() {
     echo "usage: bash deploy/github-releases.sh [--apply] [--tag TAG] [--draft] [--replace-drafts]"
     echo "       --tag requires an exact CHANGELOG.md entry; only bulk backfill uses annotation and series-path fallback"
     echo "       --draft keeps the selected single-tag release unpublished until a later explicit edit"
-    echo "       single-tag publication nominates its stable tag only at origin/main; bulk apply requires one eligible tag there"
+    echo "       single-tag publication nominates its stable tag only at origin/main; bulk apply chooses one eligible tag or the unique Ember tag there"
 }
 
 die() {
@@ -197,7 +198,7 @@ changelog_entry_for() {
 
 promoted_latest_tag() {
     local main_sha tag target entry
-    local -a eligible=()
+    local -a eligible=() ember_eligible=()
     main_sha="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null)" || {
         echo "github-releases: origin/main is missing or does not resolve to a commit" >&2
         return 1
@@ -210,11 +211,18 @@ promoted_latest_tag() {
         entry="$(changelog_entry_for "$tag" 2>/dev/null)" || continue
         [ -n "$entry" ] || continue
         eligible+=("$tag")
+        [ "${tag%-*}" = ember ] && ember_eligible+=("$tag")
     done < <(release_tags)
     case "${#eligible[@]}" in
         1) printf '%s\n' "${eligible[0]}" ;;
         0) echo "github-releases: no eligible annotated stable release tag with an exact CHANGELOG.md entry points at origin/main $main_sha" >&2; return 1 ;;
-        *) echo "github-releases: several eligible release tags point at origin/main $main_sha: ${eligible[*]}" >&2; return 1 ;;
+        *)
+            if [ "${#ember_eligible[@]}" -eq 1 ]; then
+                printf '%s\n' "${ember_eligible[0]}"
+            else
+                echo "github-releases: several eligible release tags point at origin/main $main_sha without one unique Ember tag: ${eligible[*]}" >&2
+                return 1
+            fi ;;
     esac
 }
 

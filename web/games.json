@@ -14,12 +14,12 @@
       "versions": [
         {
           "v": "v31",
-          "version": "31.0.4",
+          "version": "31.1.0",
           "path": "games/arena/v31/",
           "live": true,
           "proto": 24,
           "handover": true,
-          "note": "Breach-12 shotgun: eight pellets per shell, six-shell magazine, pump action and individual reload; slot 8 pickups and custom starting loadout with existing Killshot HUD and controls preserved"
+          "note": "Killshot now uses WebGL2 only, with a clear startup refusal when it is unavailable; Breach-12 and the v31 maps and controls remain."
         },
         {
           "v": "v30",
@@ -280,10 +280,10 @@
       "versions": [
         {
           "v": "v12",
-          "version": "12.0.6",
+          "version": "12.1.0",
           "path": "games/end-game/v12/",
           "live": true,
-          "note": "Parry and Impact — tap guard to deflect a strike inside a 120 ms window; sword soldiers and the Castellan turn a cut aside during their own windup"
+          "note": "End Game now uses WebGL2 only, with a clear startup refusal when it is unavailable; the v12 parry and castle chapter remain."
         },
         {
           "v": "v11",
@@ -372,11 +372,11 @@
       "versions": [
         {
           "v": "v4",
-          "version": "2.0.3",
+          "version": "2.1.0",
           "path": "games/league/v4/",
           "live": true,
           "proto": 2,
-          "note": "Crystalforge environment pass: broad stone paving, layered plazas and clearer landmarks; open spell effects, order markers and confirmed combat feedback."
+          "note": "League now uses WebGL2 only, with a clear startup refusal when it is unavailable; the Crystalforge lane and controls remain."
         },
         {
           "v": "v3",
@@ -416,12 +416,12 @@
       "versions": [
         {
           "v": "v2",
-          "version": "1.0.5",
+          "version": "1.1.0",
           "path": "games/fire/v2/",
           "live": true,
           "proto": 2,
           "handover": true,
-          "note": "GT Circuit V2: three vehicles, tactical items, contact physics, garage and rematches"
+          "note": "Fire Racer now uses WebGL2 only, with a clear startup refusal when it is unavailable; the GT Circuit garage and rematches remain."
         },
         {
           "v": "v1",
@@ -440,11 +440,11 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.0.2",
+          "version": "1.1.0",
           "path": "games/kings/v1/",
           "live": true,
           "proto": 1,
-          "note": "first build: within-class card swap, 15 s turns"
+          "note": "Four Kings now uses WebGL2 only, with a clear startup refusal when it is unavailable; the four-corner board and turns remain."
         }
       ]
     },
@@ -456,10 +456,10 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.0.3",
+          "version": "1.1.0",
           "path": "games/what-is-this/v1/",
           "live": true,
-          "note": "eight-stage WebGL2 diagnostic suite with CPU, presentation and Julibrot measurements; report submission remains optional"
+          "note": "The eight-stage diagnostic now draws its progress bar with WebGL2 and no longer needs WebGPU; it offers a report, and sending it stays optional."
         }
       ]
     },
@@ -472,10 +472,10 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.3.1",
+          "version": "1.4.0",
           "path": "labs/julibrot/",
           "live": true,
-          "note": "Deep navigation keeps retained and pending views anchored as sampled-reference frames arrive, while relief zoom transitions preserve covering imagery and GPU scene completion remains reliable on slower software adapters."
+          "note": "Julibrot's slice viewer now needs only WebGL2 and says so when it is unavailable; deep navigation and relief zoom remain."
         }
       ]
     }
