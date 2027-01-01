@@ -1,9 +1,9 @@
 # Julibrot worker source
 
-`lib.rs` exposes worker configuration and endpoints, orbit request codecs, ownership leases, credit accounting, reference tasks, viewer drains, registry handles, wire records, and browser transfer entry points.
+`lib.rs` exposes the app and producer interfaces. `wire.rs:7–63` defines message kinds and sizes, and `codec.rs:144–184` defines canonical centre storage.
 
-`wire.rs` validates the little-endian header, payload, facts, pool trailer, and ABI version; `channel.rs` and `endpoint.rs` reconcile the four buffers; `credit.rs` bounds producer work; and `compute.rs` advances cancellable reference orbits in measured chunks.
+Follow a submission through `endpoint.rs:283–428`, `credit.rs:130–225` and `compute.rs:115–199` to see why new edits can replace work while a slot still needs its return.
 
-`owner.rs` publishes independently staged HOT and MAIN `ViewerState`, `registry.rs` generation-checks installed orbits, and the browser modules lower those contracts to transferable arrays and a dedicated Worker scope.
+`owner.rs:647–798` publishes viewer state, `registry.rs:40–103` guards handles and `browser.rs:762–905` drives the producer.
 
-Module tests pin byte offsets and poisoned tails, pool return exactly once, resize and shutdown, stale work charging, timing walls, generation replacement, coalescing, registry reuse, and same-thread/browser-equivalent ownership under [`../../../../../docs/julibrot/worker.md`](../../../../../docs/julibrot/worker.md).
+For the ownership traces, failure cases and timing evidence see the [worker contract](../../../../../docs/julibrot/worker.md).

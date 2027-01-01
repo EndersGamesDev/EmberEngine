@@ -1,9 +1,9 @@
 # Julibrot presentation contracts
 
-`api_contract.rs` pins callable application-facing signatures, and `allocation_contract.rs` counts allocations across the hot planning and event paths that must stay bounded.
+The app depends on the surface in `api_contract.rs:18–56`. The allocation harness starts at `allocation_contract.rs:63`.
 
-`reprojection_oracle.rs` compares retained-image decisions, homographies, relief redraw, palettes, and sample placement against CPU truth over named views.
+`reprojection_oracle.rs:49–86` builds comparison poses. `steep_row.rs:14–24` explains why the binary32 payload matters.
 
-`steep_row.rs` inspects the exact binary32 payloads for a fully rotated saved row, while `steep_frame.rs` rasterizes that row natively so conclusions about visible streaks, depth, and background come from a picture-level census.
+`steep_frame.rs:1510–1709` compares redraws with fresh samples. Keep disagreement, holes and changes due to resolution separate.
 
-These suites protect the public, allocation, numerical, and visual-oracle surfaces listed in [`../../../../../docs/julibrot/present.md`](../../../../../docs/julibrot/present.md); GPU execution remains a separately reported gate.
+The [presentation contract](../../../../../docs/julibrot/present.md) explains what these comparisons can establish.

@@ -1,62 +1,45 @@
-# The Julibrot lab — charter
+# Julibrot lab
 
-Status: charter for the lab that prototypes the real toolchain; five slice documents under `docs/julibrot/` refine it, and the implementation follows those documents, not this one, wherever they are more specific.
+The lab asks whether a viewer can steer through a mathematical object at display cadence while a slower renderer refines the picture. It exercises the [engine's presentation design](engine-design.md) on one real object, without a simulation tick, a general resource graph or gameplay authority. Start with the [document map](julibrot/README.md) for the calculation, implementation and evidence behind each decision.
 
-The lab's published state, and what its launcher entry names, is the `v1` entry under Julibrot Lab in `CHANGELOG.md`.
+## The picture
 
-## 1. Why this lab exists
+The mathematical Julibrot consists of pairs of complex numbers `(z,c)` for which repeated application of `z → z² + c` stays bounded. Fixing `z = 0` gives the Mandelbrot set. Fixing `c` gives a filled Julia set. The viewer samples a two-dimensional affine plane in these four real coordinates. Finite escape records describe the sampled iterations. Reaching the cap cannot prove membership.
 
-The heap lattice (`docs/gpu-heap-lattice.md`) paid for the middle of the engine chain on the WebGL2 floor: descriptors, heaps, kernels landing GPU-resident data into geometry. This lab pays for the rest of the chain once, in its smallest real form, on one object that needs every stage: a worker producing data under forward pressure, a lock boundary with a versioned owner, two update rates, kernels over heap spans, geometry and projection, and cooperative re-projection that keeps the picture moving while the next frame computes.
+An object rotation in SO(4) and an origin choose the slice. Escape height lifts it along a fifth coordinate. An independent camera rotates in SO(5) and translates, followed by two perspective reductions and the observer. The requested zoom frames the floor, so changing relief need not change the selected scale. A preset assigns continuous controls. Changing the viewpoint can reuse the same samples, whereas tilting the slice generally asks for points the old picture never contained. This distinction makes reprojection useful for aiming and explains its limit.
 
-It is a prototype of the toolchain, so every mechanism it builds is meant to be lifted into the engine; every mechanism it does not need is deliberately absent, and the absence is a design statement, not an omission.
+## Two rates, one surface
 
-## 2. The object
+The [presentation policy](atw-first-rendering.md) lets the latest input reach the surface while a scene is in flight. The lab separates hot view updates from slower reference and scene work. The [browser floor](minimum-requirements.md) is wgpu over WebGL2 with `EXT_color_buffer_float`. The app requests GL and checks the adapter (`crates/labs/julibrot/app/src/runtime.rs:80–112`). A faster path that requires another backend would exclude the devices this experiment is for.
 
-The Julibrot is the set of pairs `(z, c)` in ℂ², which is ℝ⁴, whose orbit under `z → z² + c` stays bounded; the Mandelbrot set is its slice at `z = 0`, every Julia set is its slice at a fixed `c`, and every other 2D plane through it is a hybrid between them.
+The implementation at `3afa557f17b355630ccab5472b0253421c6c29d7` has a whole-grid renderer. One completed scene supplies the retained view, with a second texture for replacement. Reprojection works on values and presentation applies the palette, so a display change need not recompute the orbit (`crates/labs/julibrot/present/src/state.rs:64–69`, `present/src/gpu/device.rs:57,298–326`, `present/src/gpu/device/warp.rs:334–405`, paths relative to `crates/labs/julibrot/`). The [rendered-tile study](julibrot/tiled-reprojection.md) explains how several views could supply coverage a single view lacks.
 
-The lab renders a 2D slice of the 4D Julibrot, chosen and positioned by an affine object pose in ℝ⁴; the escape value lifts that plane by height into ℝ⁵, and an independent affine 5D camera pose sees the lifted slice through the double perspective `d₅` and `d₄` and the 3D observer.
+The escape grid stays on the GPU except for measurement and conformance. Reading it back on the display path would make a fresh view wait for a GPU transfer and CPU synchronization. The conformance exception covers readback of shallow and perturbation samples for comparison with CPU oracles (`kernels/src/conformance.rs:51–56,117–150`).
 
-Nothing in the lab reads a clock for geometry and nothing selects a view mode: every degree of freedom is a slider, and a preset is a named row of slider values. Two boxes hold saved rows and one slider morphs between them; navigation uses a target click, plain-drag pan, Shift-drag box zoom, and a `scale` slider, never the wheel, while a fresh whole-set view visibly targets Seahorse Valley at the slice point `(0,0,−0.743643887037151,0.13182590420533)` so its first scale move enters boundary structure.
+## What fast and robust mean
 
-Arbitrary zoom means arbitrary: shallow zoom runs in `f32`; deep zoom uses perturbation, one reference orbit iterated in high precision on the CPU and per-pixel deltas iterated in `f32` on the GPU, with rebasing so glitches are corrected rather than hidden; zoom depth is displayed in decimal digits with the precision in use beside it.
+**Fast** means continuous visible response to input, a short wait for the first useful new sample and convergence after motion stops. Measure foreground input to actual presentation, intervals between useful presents, stale-picture age, time to first new coverage and time to the requested settled result separately. A rapid stream of identical holds can have excellent cadence while aiming is frozen. Record requested and delivered extent, cap and quality, memory high-water mark, discarded work and refusals alongside latency. The [navigation inventory](julibrot/navigation-calculations.md) separates CPU edit bounds from these end-to-end costs.
 
-Every refinement grid is screen-aligned: each grid pixel samples the inverse image of its own render-surface pixel centre through the accepted neutral-height view, so object rotation, camera rotation, scaling, tilt, and perspective change the sampled plane points while every completed scene paints the whole page-owned render surface.
+**Robust** means preserving the selected point and slice, showing only compatible samples as current, making gaps and uncertainty visible, and retaining a route to progress or a reported refusal under rapid changes, finite memory and stalled work. The intended display order is reprojection, coarse feedback when needed, fast completion, then deterministic completion on a still view or explicit request. An accepted better picture can skip drafts. The [precision ledger](julibrot/precision-ledger.md) distinguishes moving feedback, fast Final, deterministic computation and independent truth. A level name alone certifies none of the other three.
 
-## 3. The chain, and which slice owns which link
+Two rendering rules protect smooth steering under input. Holding still buys accuracy.
 
-`AST → lock boundary → owner → descriptors → heaps → kernels → geo → projection → scene → re-projection → surface`
+- **A moving frame may be inaccurate but never wrong.** A coarse sample can help aim if its tier and uncertainty are clear. A picture at the wrong scale or a face spanning empty space asserts false geometry, even if it arrives on time (`present/src/lattice.rs:180–184`, `present/src/gpu/device/ledger.rs:368–371`, `present/src/gpu/device/tests.rs:1878–1881,2020–2023,2613–2614`).
+- **A covered zoom-in must never present the clear colour, only lower resolution.** When retained samples cover the closer view, losing the picture would take away the landmark that guides the gesture just when it is needed.
 
-The engine-wide contract for this chain is [Engine design](engine-design.md), whose §11 names the Julibrot refactoring seams.
+Browser thresholds remain open. On the [supported floor](webgl2-design.md), replay the same foreground edits across shallow and deep views, camera poses, relief, reference changes and rapid reversals, then let each view settle. Separate warm-up, sample foreground refresh opportunities, compare median, p95 and worst stalls with the refresh interval and inspect presented pixels and status together. Repeat under memory pressure and after visibility changes. Those distributions and the cost of the worst acceptable visible gaps would set the device classes, time budgets and coverage tolerances. The [engine timing proposals](dynamic-scene-timing-and-scaling.md) supply measurement ideas. They set no measured Julibrot target.
 
-|Slice|Package|Owns|
-|-----|-------|----|
-|math|`crates/labs/julibrot/math`|the Julibrot algebra: object rotation `O`, camera rotation `Q`, plane basis, presets, `f32` escape reference, high-precision reference orbits, perturbation and rebasing theory, the navigation-drift and warp-accuracy oracles, the bignum choice|
-|kernels|`crates/labs/julibrot/kernels`|the dialect v2 kernels over heap spans: the `f32` escape kernel and the perturbation kernel, their conformance against the math oracles, the scratch-copy landing of the escape grid|
-|worker|`crates/labs/julibrot/worker`|the Web Worker producer of reference orbits, the ownership-transfer channel with its credit header, the versioned owner with its two drains, the same-thread lowering of the same channel|
-|present|`crates/labs/julibrot/present`|the one ambient height-field scene fetching the escape grid by handle, the slider-driven 5D camera presentation, the warp pass that re-projects the last completed frame under the current zoom, object and camera, the hot ring|
-|app|`crates/labs/julibrot/app` and `web/labs/julibrot/`|the GL-only device and surface, single surface ownership, the panic hook and the non-panicking error handler, counted fences, the progressive-refinement policy, controls, the facts overlay, page-contract tests, the versioned loader|
+## When is the 2D projection finished?
 
-Each slice is a package with its own tests and its own example or page where one makes sense; `app` integrates the other four through the interfaces their documents pin, and no slice edits another slice's package.
+The completion boundary is open. Both answers require the response, placement, provenance and progress evidence above.
 
-The lab is reachable by a script as well as by hand: `web/labs/julibrot/lab.ts.j2` is the checked source of the emitted `lab.js` that opens it on a canvas, settles it to a named refinement level and copies the presented frame's pixels, and `web/labs/julibrot/drive.html` is the page that does exactly that and prints the numbers through emitted `drive.js`. The control page is one client of the same module rather than the only way in. `docs/julibrot/app.md` section 10 states the entry, the settle contract, what the frame copy reads and what it costs.
+- **Whole-grid completion** would demonstrate that one retained view, relief redraw and the coarse coverage grid meet the agreed bar. This keeps the current memory and scheduling model and leaves multi-view storage, depth composition and regional work for later. The critical experiment is a covered relief zoom where an old triangle bridges newly visible space. Discarding it can expose a hole while keeping it can put the wrong surface under the pointer. A bounded, honestly labelled hold is useful only if the delay and subsequent correction remain acceptable.
+- **Completion through multi-view composition** would also demonstrate that independently posed retained samples can reconstruct their target positions and resolve overlaps by depth, keeping coarse coverage ahead of detail. That costs paired sample storage, reconstruction, overlap handling, extra raster work and bounded scheduling. Whole views can test the geometry before subdivision. How much regional caching and eviction is needed then depends on coverage and measured resource limits. A finite cache still cannot recover points no source observed.
 
-## 4. Laws that bind every slice
+If a single view cannot meet both the coverage and placement requirements within the allowed delay, that result rules out the first answer. A second view earns its cost by supplying the missing samples in the same experiment. The [presentation evidence](julibrot/present.md) describes the conflict and its present limits. The design of rendered tiles is settled separately from the question of when they are needed.
 
-- Substrate: wgpu 24 `Backends::GL` over WebGL2 only, at the project's established minimum device floor, nothing more.
-- Per-frame CPU-to-GPU traffic is uniforms plus regional writes for changed data; the reference orbit changes only when the zoom centre moves far enough, and the escape grid never crosses back to the CPU except for measurement and conformance.
-- Kernel outputs land in the heap through the paid scratch-copy path; the heap bind group's identities never change; a hot ring selected by dynamic offset carries zoom and rotation at refresh rate.
-- No shared memory: the worker owns what it writes, transfers it, and reads the owner's credit from the buffer that comes back; the same-thread lowering of the channel is the cheapest case of the same abstraction, not a special mode.
-- Honesty: requested versus delivered, walls computed from live limits and labelled apart from policies, zoom depth in digits, precision in use, orbit length, rebase and glitch counts, delivered resolution and iteration cap, warm-up frames labelled and excluded, polls counted, never a hang, never a number that was not measured, browser values `requires visible replay` until a visible replay supplies them.
-- Every wasm entry installs a panic hook and replaces wgpu's fatal uncaptured-error handler before the first device call; a bare `unreachable` is a bug nobody can read.
-- The CPU-math question is answered by measurement, not assumption: random-angle object/camera oracles measure orthonormality in `f64`, a warp-accuracy oracle checks inverse times forward against identity across the zoom range, and `faer` enters only if one of the hand-written `f64` cases fails.
-- Renderer austerity, authority and the one-way layering are unchanged; nothing here authors gameplay truth.
+## Dependencies and later work
 
-## 5. Deliberately out of scope
+Presented-frame identity and trustworthy timings make performance comparisons interpretable. Navigation and coverage evidence must separate an incorrect placement from a change of sample lattice. Independent deep samples are needed to judge numerical detectors. Optimization depends on measuring the bottleneck on the same workload before and after the change. The [backlog](plans/backlog.md) records the remaining work.
 
-The general resource DAG and petgraph, more than one world, the simulation tick, more than one heap class, shared-memory threads, WebGPU; each is a later decision that this lab's evidence informs and must not pre-empt.
-
-## 6. Process
-
-Each slice runs the same sequence the heap lattice ran: a slice document under `docs/julibrot/<slice>.md` written first and reviewed in writing, a refined document, then implementation in phases with a commit per phase, gates green at every stop; the five documents are reviewed together for interface consistency before any implementation begins, and the app slice's document is the integration contract the other four must satisfy.
-
-Gates are the workspace's nine plus the release bundle of the app package; they run on the sanctioned server, never on the workstation.
+The interface follows completion of the 2D projection. A later study asks how a sampled plane relates to volume and hypervolume representations, which domain has bounded support and how that support would determine clipping. A cut can discard samples, while increasing dimension needs new ones. Neither the numerical escape bailout nor a perspective singularity guard establishes a geometric bound.

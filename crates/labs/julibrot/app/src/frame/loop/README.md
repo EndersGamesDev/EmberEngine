@@ -1,9 +1,9 @@
-# Julibrot frame-loop tests
+# Julibrot frame loop
 
-`tests.rs` is the large native mirror of the browser refresh loop, using fake worker and presenter endpoints to exercise the same scheduling transactions without a DOM or GPU.
+`browser/` implements the live viewer. `tests.rs` exercises the shared orchestration with controlled clocks and resources.
 
-Its scenarios pin HOT and MAIN drain order, worker service and surface resolution, accepted and refused warps, progressive ladders, stale generations, reference renewal, backdrop alternation, heap fallback, manual controls, deadlines, and convergence back to idle.
+Compare the [browser lowering](browser/README.md) with the parent turn at `../loop.rs:574–581` and the trace fixture near `tests.rs:6089`.
 
-Frozen trace builders record complete turns as plain data, making browser/native ordering and named interaction histories reviewable independently of asynchronous callbacks.
+Use `tests.rs:6191–6265` for same-turn reference acceptance and `tests.rs:8657–8728` for anchor placement. Native traces cannot measure browser delivery.
 
-These tests enforce the orchestration contract in [`../../../../../../../docs/julibrot/app.md`](../../../../../../../docs/julibrot/app.md), while the nested `browser/` directory supplies the wasm lowering they model.
+The [application contract](../../../../../../../docs/julibrot/app.md) explains the evidence these comparisons supply.

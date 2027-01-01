@@ -16,3 +16,4 @@ This table is the complete index of active studies; implementation plans and com
 |-----|----------------|
 |[Pointer release](pointer-release.md)|The Escape fullscreen/release/menu ladder, browser limits, free-pointer control policy, and live-versus-archived rollout choices.|
 |[Typed web generation](typed-web-study.md)|How Rust-generated declarations make pedantic browser and Node TypeScript templates fail on boundary drift before selective Rust ownership, with frozen publication bytes treated explicitly.|
+|[Julibrot rendered tiles](../julibrot/tiled-reprojection.md)|When the 2D projection needs depth-bearing views, how they fill coverage and what remains to prove on the browser floor.|

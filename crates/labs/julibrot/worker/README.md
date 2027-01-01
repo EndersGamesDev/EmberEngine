@@ -1,9 +1,9 @@
 # Julibrot reference worker
 
-`ember-julibrot-worker` moves expensive arbitrary-precision reference-orbit construction off the browser main thread through four transferable, ownership-tracked buffers and a versioned fixed-layout wire ABI.
+`ember-julibrot-worker` provides the app with a reference-orbit producer and two transports. The browser uses a dedicated worker with four transferable buffers (`src/browser_owner.rs:70–124`, `src/endpoint.rs:792–811`).
 
-The application consumes its owner endpoint and versioned viewer state; the worker side consumes Julibrot math, returns compact orbit records and verification facts, and receives explicit applied-or-stale credit when ownership comes back.
+Viewer snapshots carry the selected view and resource handles. Both drains publish the staged pair (`src/owner.rs:627–647,754–798`).
 
-The same-thread native lowering exercises buffer reconciliation, generation rules, cancellation, deadlines, and producer credit without pretending to be a browser Worker implementation.
+Use the transport traces in `src/channel.rs:1251–1481` for the expected ownership differences between same-thread and browser operation.
 
 Pool ownership, ABI fields, precision requests, credit shaping, HOT and MAIN publication, and shutdown are specified in [`../../../../docs/julibrot/worker.md`](../../../../docs/julibrot/worker.md).

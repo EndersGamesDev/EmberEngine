@@ -1,9 +1,9 @@
 # Julibrot application
 
-`ember-julibrot-app` is the integration and page-contract crate for the Julibrot laboratory, combining numeric truth, GPU kernels, reference-orbit workers, heap resources, and presentation into one cooperative browser viewer.
+`ember-julibrot-app` connects the browser runtime to the viewer, renderer and worker. `src/lib.rs:75–210,478–562` exposes startup, refresh, capture and reporting.
 
-The cdylib exports the wasm-facing application while the rlib supports headless contract tests; saved views use exact JSON float round trips so reloading a coordinate cannot silently select a neighboring row. `ember-julibrot-boundary` owns the saved-view and timing records and the six wire descriptions shared with the declaration generator; this crate owns their application adapters and native serializer parity tests.
+The control page and programmatic driver share these entry points. Saved views use the row adapters in `src/saved.rs:25–66,103–126`.
 
-This crate owns orchestration and user-request state, not the numerical, compute, ownership, or rendering rules delegated to its four sibling Julibrot crates.
+Follow the [navigation inventory](../../../../docs/julibrot/navigation-calculations.md) for the camera boundary and the [precision ledger](../../../../docs/julibrot/precision-ledger.md) for what a completed picture establishes.
 
 Its runtime boundaries, refresh order, page API, and evidence obligations are specified in [`../../../../docs/julibrot/app.md`](../../../../docs/julibrot/app.md), with the overall experiment in [`../../../../docs/julibrot-lab.md`](../../../../docs/julibrot-lab.md).

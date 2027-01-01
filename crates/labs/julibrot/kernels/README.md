@@ -1,9 +1,9 @@
 # Julibrot kernels
 
-`ember-julibrot-kernels` owns GPU escape-grid contracts and their CPU mirrors for both shallow direct iteration and deep reference-orbit perturbation.
+`ember-julibrot-kernels` exposes shallow iteration, reference-orbit perturbation, refinement plans, heap execution and paired output types (`src/lib.rs:16–51`).
 
-The application consumes its refinement plans and heap-backed `JulibrotKernels`; presentation consumes the same grid records and levels, while conformance code compares visible GPU-compatible outputs with CPU truth.
+The app requests levels and presentation reads their grids. The comparison code in `src/conformance.rs:287–355` needs the [precision ledger](../../../../docs/julibrot/precision-ledger.md) to interpret disagreements.
 
-Shader bodies are lowered through `ember-lab-heap` so WebGL2 fragment compute, output spans, dispatch receipts, and typed refusals share one allocation and execution model.
+`src/gpu.rs:1325–1346` connects level publication to the shared heap executor.
 
 Record layouts, numerical tolerances, shader dialect, refinement policy, and conformance cases are defined in [`../../../../docs/julibrot/kernels.md`](../../../../docs/julibrot/kernels.md).

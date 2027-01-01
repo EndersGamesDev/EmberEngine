@@ -30,7 +30,7 @@ tar -xzf target/ember-pages-local.tar.gz -C target/ember-pages-local
 python3 -m http.server 8000 --directory target/ember-pages-local
 ```
 
-The assembly builds every current bundle and emits the checked scripts; open `http://localhost:8000/` for the launcher or `http://localhost:8000/labs/julibrot/` for the lab. The earlier direct-source recipe in [`docs/julibrot/refactor-survey.md`](julibrot/refactor-survey.md) is a historical measurement, not the current serving path.
+The assembly builds every current bundle and emits the checked scripts; open `http://localhost:8000/` for the launcher or `http://localhost:8000/labs/julibrot/` for the lab.
 
 ## Run a dedicated server
 

@@ -1,9 +1,7 @@
 # Julibrot mathematical contracts
 
-`contracts.rs` exercises the public math API as a downstream consumer, pinning cross-module invariants that should remain true even when internal representations are reorganized.
+The public API suite exercises layouts used by kernels and the worker, plus function signatures used by the app (`contracts.rs:19–79`).
 
-The suite covers canonical views and planes, screen round trips, scale and centre splits, deep precision choices, reference-orbit and perturbation agreement, navigation anchors, morph endpoints, scene footprints, and reprojection validity.
+The numerical cases check the scaled offset at the shallow boundary, a cooperatively produced orbit through escape and the signs of two reference displacements (`contracts.rs:81–123`).
 
-Keeping these checks outside `src` ensures the documented surface is sufficient and prevents tests from relying on private helpers unavailable to kernels, workers, or presentation.
-
-The public truth boundary they defend is specified in [`../../../../../docs/julibrot/math.md`](../../../../../docs/julibrot/math.md).
+See [math](../../../../../docs/julibrot/math.md) for the numerical arguments and [navigation](../../../../../docs/julibrot/navigation-calculations.md) for how the app now selects a point.
