@@ -7453,6 +7453,254 @@ fn measured_relief_zoom_viewer() -> ViewerController {
 }
 
 const MEASURED_FINAL_EXTENT: [u32; 2] = [960, 540];
+
+fn coverage_row() -> String {
+    let mut viewer = measured_relief_zoom_viewer();
+    let centre = [
+        -0.446_045_388_951_547_5,
+        -0.036_447_606_537_045_21,
+        1.027_888_715_651_299_5,
+        -0.205_307_539_517_433_4,
+    ];
+    viewer
+        .set_centre(&BigCentre::from_f64(centre, 1024).unwrap())
+        .unwrap();
+    crate::saved::saved_view_to_page_json(&crate::saved::capture_saved_view(&viewer).unwrap())
+        .unwrap()
+}
+
+fn coverage_viewer(json: &str) -> ViewerController {
+    let mut v = ViewerController::new(MEASURED_FINAL_EXTENT).unwrap();
+    v.apply_saved_view(&crate::saved::saved_view_from_page_json(json).unwrap())
+        .unwrap();
+    v.set_iteration_cap(512).unwrap();
+    v
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "print the exact saved row and endpoints for native and browser replay"
+)]
+fn covered_relief_controller_poses() {
+    // If these endpoints or the admission policy change, revisit the copied poses in
+    // present/tests/steep_frame/coverage.rs and the evidence in docs/plans/julibrot-covered-relief.md.
+    let json = coverage_row();
+    eprintln!("ROW={json}");
+    let mut viewer = coverage_viewer(&json);
+    let initial = viewer.drain_hot(MEASURED_FINAL_EXTENT).unwrap().pose;
+    for (name, delta, q, shift, centre, covered) in [
+        (
+            "small",
+            0.1,
+            1.358_398_437_5_f64,
+            [33.174_807_250_245_14, -6.608_974_295_747_31],
+            [
+                -0.437_284_665_641_647_36,
+                -0.038_192_888_573_818_95,
+                1.081_083_268_122_273_5,
+                -0.215_904_780_589_628_36,
+            ],
+            true,
+        ),
+        (
+            "large",
+            0.5,
+            1.758_789_062_5,
+            [192.233_061_394_445_4, -38.296_028_427_996_866],
+            [
+                -0.407_583_549_543_711_9,
+                -0.044_109_845_720_414_33,
+                1.261_426_548_332_104_5,
+                -0.251_832_166_522_178_77,
+            ],
+            true,
+        ),
+        (
+            "box",
+            0.0,
+            0.788_085_937_5,
+            [361.860_551_444_630_63, -78.895_009_476_324_4],
+            [
+                -0.304_154_677_576_752_74,
+                -0.067_383_471_123_074_12,
+                1.889_440_053_865_677_3,
+                -0.393_148_133_694_950_2,
+            ],
+            false,
+        ),
+    ] {
+        let mut v = coverage_viewer(&json);
+        if name == "box" {
+            let corner = |point| {
+                crate::state::anchor_px_up(point, [960., 540.], MEASURED_FINAL_EXTENT).unwrap()
+            };
+            v.zoom_box(corner([300., 150.]), corner([600., 350.]))
+                .unwrap();
+        } else {
+            v.set_crosshair([0.; 2]).unwrap();
+            v.set_zoom_log2(initial.zoom_log2 + delta).unwrap();
+        }
+        let to = v.drain_hot(MEASURED_FINAL_EXTENT).unwrap().pose;
+        let mut scene = measured_relief_scene(37, RefinementLevel::Final, &initial);
+        scene.iteration_cap = 512;
+        let plan = measured_relief_plan(&scene, &to);
+        assert_eq!(to.zoom_log2.to_bits(), q.to_bits());
+        assert!(
+            to.centre_from_reference_px
+                .into_iter()
+                .zip(shift)
+                .all(|(a, b)| (a - b).abs() < 1e-8)
+        );
+        assert!(
+            v.navigation_centre_f64()
+                .into_iter()
+                .zip(centre)
+                .all(|(a, b)| (a - b).abs() < 1e-12)
+        );
+        assert_eq!(
+            relief_redraw_source_covers_destination(&scene, &to),
+            covered
+        );
+        assert_eq!(
+            plan.kind,
+            if covered {
+                WarpKind::ReliefRedraw
+            } else {
+                WarpKind::ClearOnly
+            }
+        );
+        eprintln!(
+            "{name} q={q} shift={shift:?} centre={centre:?} covers={covered} plan={:?} refusal={:?}",
+            plan.kind, plan.refusal_reason
+        );
+    }
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report the hold candidate for the browser"
+)]
+fn covered_relief_manual_hold_candidate() {
+    let mut viewer = coverage_viewer(&coverage_row());
+    let initial = viewer.drain_hot(MEASURED_FINAL_EXTENT).unwrap().pose;
+    let mut scene = measured_relief_scene(37, RefinementLevel::Final, &initial);
+    scene.iteration_cap = 512;
+    let mut view = initial.view;
+    view.camera_translation[0] = 0.75;
+    viewer.set_view_controls(view).unwrap();
+    // Only the prepared destination changes. Rounding the Preview height up to 68
+    // extends its chart beyond the last half texel of the full source.
+    for (extent, covered, exposed) in [
+        (MEASURED_FINAL_EXTENT, true, 510),
+        ([480, 270], true, 510),
+        (MEASURED_PREVIEW_EXTENT, false, 591),
+    ] {
+        let target = viewer.drain_hot(extent).unwrap().pose;
+        let plan = measured_relief_plan(&scene, &target);
+        let hold = measured_relief_source_covers_destination(&plan, &scene, &target);
+        eprintln!(
+            "t1=0.75 {extent:?} {:?} {:?} hold={hold}",
+            plan.kind, plan.refusal_reason
+        );
+        assert_eq!(plan.kind, WarpKind::ClearOnly);
+        assert_eq!(
+            plan.refusal_reason,
+            Some(WarpRefusalReason::ReliefExposure {
+                predicted_fraction: f64::from(exposed) / 4_225.0,
+                limit: ember_julibrot_present::RELIEF_REDRAW_MAX_EXPOSED_FRACTION,
+            })
+        );
+        assert_eq!(hold, covered, "{extent:?}");
+    }
+}
+
+#[test]
+fn covered_relief_chart_controls() {
+    let mut viewer = coverage_viewer(&coverage_row());
+    let initial = viewer.drain_hot(MEASURED_FINAL_EXTENT).unwrap().pose;
+    assert_eq!(initial.zoom_log2.to_bits(), 1.258_789_062_5_f64.to_bits());
+    assert_eq!(
+        initial.object.rho_13.to_bits(),
+        (-0.163_226_878_231_798_52_f64).to_bits()
+    );
+    assert_eq!(
+        viewer
+            .scene_footprint([480, 270])
+            .unwrap()
+            .apron_scale
+            .to_bits(),
+        2_f64.to_bits()
+    );
+    let scene = measured_relief_scene(37, RefinementLevel::Final, &initial);
+    assert!(relief_redraw_source_covers_destination(&scene, &initial));
+    viewer.set_crosshair([0.; 2]).unwrap();
+    viewer.set_zoom_log2(initial.zoom_log2 - 0.5).unwrap();
+    assert!(!relief_redraw_source_covers_destination(
+        &scene,
+        &viewer.drain_hot(MEASURED_FINAL_EXTENT).unwrap().pose
+    ));
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report simulated presentation opportunities separately from wall clocks"
+)]
+fn covered_relief_turns() {
+    let json = coverage_row();
+    let small = 102. / 1024.;
+    let isolated = &[(0, 0.5, Some([0., 0.]))][..];
+    let rapid = &[
+        (0, small, Some([0., 0.])),
+        (2, 0.5 - small, None),
+        (5, -0.5, None),
+        (7, 0.5, None),
+    ][..];
+    for (scenario, edits, forget) in [
+        ("isolated", isolated, None),
+        ("unavailable", isolated, Some(0)),
+        ("reverse", rapid, None),
+    ] {
+        let script = ZoomScript {
+            scenario,
+            retained_level: RefinementLevel::Final,
+            edits,
+            initial_scene: ZoomInitialScene::SettledFinal,
+            refinement_on_edit: ZoomRefinementOnEdit::Restart,
+            edit_trigger: ZoomEditTrigger::RequestedFrame,
+            forget_records_before_selection_at_turn: forget,
+            destination_extent: MEASURED_FINAL_EXTENT,
+            lattice_probe: ZoomLatticeProbe::Enforce,
+        };
+        let trace = drive_zoom_from(script, coverage_viewer(&json), 512);
+        let presents = trace
+            .iter()
+            .filter_map(|t| {
+                t.presented
+                    .map(|kind| (t.turn, kind, t.completed_requested_final))
+            })
+            .collect::<Vec<_>>();
+        eprintln!("{scenario} {presents:?}");
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|t| t.edit_state == ZoomEditState::Applied)
+                .count(),
+            edits.len()
+        );
+        assert!(trace.iter().all(
+            |t| t.source_coverage != ZoomSourceCoverage::CoversDestination
+                || t.presented != Some(WarpKind::ClearOnly)
+        ));
+        if forget.is_some() {
+            assert!(presents.iter().any(|p| p.1 == WarpKind::HoldStale));
+        }
+        assert!(trace.last().unwrap().completed_requested_final);
+    }
+}
+
 const MEASURED_PREVIEW_EXTENT: [u32; 2] = [120, 68];
 
 fn measured_relief_scene(scene_id: u64, level: RefinementLevel, pose: &Pose) -> SceneFrame {
@@ -7685,16 +7933,23 @@ fn measured_relief_exposure_zoom_edit() -> Option<(u32, f64, Option<[f64; 2]>)> 
     None
 }
 
+fn drive_measured_zoom_trace(script: ZoomScript<'_>) -> Vec<ZoomTurnRecord> {
+    drive_zoom_from(script, measured_relief_zoom_viewer(), 128)
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "the visible-turn reproduction keeps its edit, render, and presentation order in one trace"
 )]
-fn drive_measured_zoom_trace(script: ZoomScript<'_>) -> Vec<ZoomTurnRecord> {
+fn drive_zoom_from(
+    script: ZoomScript<'_>,
+    mut viewer: ViewerController,
+    cap: u32,
+) -> Vec<ZoomTurnRecord> {
     const WARP_FLIGHT_TURNS: u32 = 12;
     const SCENE_FLIGHT_TURNS: u32 = 30;
     const TOTAL_TURNS: u32 = 120;
 
-    let mut viewer = measured_relief_zoom_viewer();
     let source_extent = if script.retained_level == RefinementLevel::Preview {
         MEASURED_PREVIEW_EXTENT
     } else {
@@ -7709,6 +7964,7 @@ fn drive_measured_zoom_trace(script: ZoomScript<'_>) -> Vec<ZoomTurnRecord> {
         .expect("settled Final pose")
         .pose;
     let mut retained = measured_relief_scene(37, script.retained_level, &retained_pose);
+    retained.iteration_cap = cap;
     let mut frame_loop = FrameLoop::default();
     let mut requested_revision = 0_u32;
     let mut presented_revision = 0_u32;
@@ -7742,6 +7998,7 @@ fn drive_measured_zoom_trace(script: ZoomScript<'_>) -> Vec<ZoomTurnRecord> {
         if pending_scene.is_some_and(|scene| scene.completes_at_turn == turn) {
             let scene = pending_scene.take().expect("due scene is pending");
             retained = measured_relief_scene(next_scene_id, RefinementLevel::Final, &scene.pose);
+            retained.iteration_cap = cap;
             next_scene_id = next_scene_id.saturating_add(1);
             records_ready = true;
             if scene.requested_revision == requested_revision {
