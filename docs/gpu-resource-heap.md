@@ -58,7 +58,7 @@ The prototype deliberately does not perform shader-side generation checking beca
 
 ## 5. The one bind group
 
-The heap path creates one bind group at initialization containing the DATA array and non-filtering sampler, IMAGE array and filtering sampler, descriptor UBO, and frame uniform buffer, and that bind group's resource identities and ranges never change.
+The heap path in the fetch and draw benchmarks creates one bind group at initialization with the DATA array and non-filtering sampler, IMAGE array and filtering sampler, descriptor UBO and frame uniform buffer. The two pipelines reuse `heap_bind_group` with fixed resource identities and ranges (`crates/labs/heap/src/wasm.rs:490–558,859–862,968–970,1020–1032,1074–1088` at `3afa557f`). The benchmark embeds WGSL files and substitutes the descriptor capacity into the two heap shaders. Their parse and validation test exercises that substitution. Deriving the interface from the binding and upload definitions remains part of [the Heap shader port](shaders.md#closed-migration-debt) (`crates/labs/heap/src/wasm.rs:272–280,677–711,1090–1101`, `crates/labs/heap/src/kernels.rs:21–27,112–116` at `3afa557f`).
 
 Allocation, freeing, streaming, and animation mutate contents through regional `Queue::write_texture` and `Queue::write_buffer` calls, never through bind-group replacement.
 

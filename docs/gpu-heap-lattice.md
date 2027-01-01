@@ -135,11 +135,11 @@ Step changes may free and replace Mode B or Mode C spans, but allocation never o
 
 ## 8. Kernel dialect v2 over heap handles
 
-The author-visible body remains entry-point-free WGSL declarations plus `fn kernel(index: u32, uniforms: UniformType) -> ResultType`; the author declares stable kernel name, uniform type and nonzero 16-byte-multiple size, accessor names, result field names, and an output count from one through four.
+Dialect v2 takes entry-point-free declarations and `fn kernel(index: u32, uniforms: UniformType) -> ResultType`. Today `KernelDesc` takes the body as a WGSL string, a stable kernel name, the uniform type name and nonzero size in multiples of 16 bytes, accessor names, one to four result field names and an output page side. The [shader migration](shaders.md#order-and-dependencies) covers this input as well as the stages Heap generates around it (`crates/labs/heap/src/dialect.rs:13–40,312–358` at `3afa557f`).
 
 Every declared input produces the author-visible signature `fn load_name(index: u32) -> vec4<f32>`; access outside that input span's logical length returns canonical zero, so padding and absent pages never become observable data.
 
-Registration receives names and shapes but no resource handles, builds accessor stubs, parses the body, rejects forbidden IR, assembles the fullscreen-triangle vertex and fragment entry points, maps result fields to MRT locations, validates with Naga, and creates the pipeline once.
+Registration takes names and shapes without resource handles. It parses the body with accessor stubs, rejects forbidden constructs, assembles the fullscreen-triangle vertex and fragment stages, maps result fields to MRT locations and validates the module with all Naga capabilities. The executor creates a render pipeline once per registration from the resulting string. That validation establishes neither agreement with Rust layouts nor [WebGL2 translation](shaders.md#browser-validation) (`crates/labs/heap/src/dialect.rs:244–298,359–382,509–553`, `crates/labs/heap/src/executor.rs:707–738,1457–1477` at `3afa557f`).
 
 The forbidden constructs remain module-scope workgroup variables, atomic types or operations, barriers including workgroup-uniform loads, and raw storage resource declarations; kernel bodies also cannot declare bindings or entry points because all resources and entry points belong to the generated lowering.
 
@@ -211,7 +211,9 @@ A leaked-differences ledger is opened only when another physical lowering exists
 
 ## 12. Layer comparator
 
-Comparator provenance has two explicit branches: if `ember-lab-layer` from `lane/comp-layer` is present in main before implementation begins, the heap lab takes it as a workspace package dependency and makes no shared-crate edit or copy; otherwise the heap lab carries a private faithful copy budgeted at about 2,400 lines, with v1 generated source, square-slot arithmetic, golden checksum, and CPU kernel oracle pinning fidelity.
+Heap depends on `ember-lab-layer`. Mode C registers Layer's `LATTICE_EDGE_KERNEL` with dialect v2 and the comparator wraps the same body for Layer's square slot. The comparison signature hashes the body, and a test checks its inclusion and the 192-byte frame size (`crates/labs/heap/Cargo.toml:11`, `crates/labs/heap/src/mode_c.rs:8,147–174,258–275,305–309`, `crates/labs/layer/src/kernels.rs:119,190` at `3afa557f`). Matching the bodies across the two arms isolates the cost of the different storage paths. This remains compatible with [changing the WGSL during a port](shaders.md#accepting-a-port) when both arms change together.
+
+The standalone Layer demo registers a 48-byte `LatticeUniform`. In the comparison that same type forms the prefix of Heap's 192-byte `ModeCFrameUniform`, followed by draw values and padding. Compare the kernel's layout with its prefix and the draw shader's layout with the full upload. The larger write does not enlarge the type the kernel reads (`crates/labs/layer/src/demo.rs:498–508`, `crates/labs/layer/src/kernels.rs:31–53,119–130`, `crates/labs/heap/src/mode_c.rs:16–48,159–174`, `crates/labs/heap/src/mode-c.wgsl:4–18`, `crates/labs/heap/src/lattice_gpu.rs:1027–1040,1323–1331,1482–1495` at `3afa557f`).
 
 At each selected ladder step, shipped Modes A and C and layer receive the identical tuple, geometry, 3,000-edge-per-copy submitted count, pole epsilon, animation time, camera, render target, indexed box mesh, and overlay fields; clipped edges remain included in submitted counts in all paths, and the retained Mode B design must obey the same rule if implemented later.
 
