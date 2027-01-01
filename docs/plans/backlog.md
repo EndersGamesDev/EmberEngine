@@ -168,7 +168,6 @@ Each line says what is wrong or missing, where it can be seen, and what closes i
 - Hosts do not talk to each other — no lobby sharing, migration or cross-host matchmaking — and the client-side merge at `web/hosts.ts.j2:205` is the whole discovery story; recorded as deliberate at `docs/hosts.md:177`.
 - The workspace defines no release profile for the wasm payload: `Cargo.toml` carries only the development profile and its per-package override.
 - The offline End Game publisher fixture compares synthetic v1–v11 bytes (`tools/end-game/publish_test.py:19–49`). Decide whether to include it in regular runs (`deploy/tests/run.sh:38–43`) or keep it manual. The live assembler checks retained files separately (`deploy/deploy-pages.sh:1520–1542`).
-- A record commit that cites its own series cannot be gated at the id it ships, because writing the ids changes the tree that was gated. `docs/pull-requests.md:17` requires every gate record to name its tested commit and says nothing about this case, so each such body currently has to argue the exception in prose; state the rule once there instead.
 
 ## infrastructure-servers
 
@@ -398,6 +397,7 @@ The [2D completion question](../julibrot-lab.md#when-is-the-2d-projection-finish
 
 ## docs-process
 
+- Local checks on a candidate tip no longer mechanically catch an intermediate code commit that fails to compile (`docs/pull-requests.md:9`). needs: measure the warm-tree wall of `cargo check --workspace --all-targets --locked` per intermediate commit, then run it over intermediate commits in recently landed code series to measure the share that fail; compare that cost and occurrence before deciding whether to require compile-only checks, which would still miss test and policy failures.
 - `deploy/tests/test-commit-messages.sh` validates commit-subject structure but does not enforce the closed scope list in `docs/commit-messages.md`; add allowlist enforcement and rejection fixtures.
 - `docs/authority-and-time.md:11` and 25 further lines cite crates renamed the day after the document was last touched; the rename updated the other documents and skipped this one, so every one of those citations resolves to nothing.
 - `docs/one-server-evergreen.md:12` states a protocol number and a line that are both wrong, `:17` cites a deploy script deleted when the cube demo surface was retired, and `:226` still poses as open the recovery and admission of the historical arena versions, which have since landed as contract crates with fixtures.
