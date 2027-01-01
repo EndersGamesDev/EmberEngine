@@ -34,6 +34,7 @@ pub fn run_local() {
 
 /// Start practice with a selected GT, lightweight or muscle car.
 pub fn run_local_vehicle(vehicle: u8) {
+    online_game::reset_view();
     let track = fire_core::castle::track();
     tracing::info!(
         "fire: castle circuit — {:.0} m lap, {:.0} m wide, tightest corner {:.0} m",
@@ -134,6 +135,12 @@ mod wasm_api {
         super::online_game::status()
     }
 
+    /// Request the creator's offered start action on the next game update.
+    #[wasm_bindgen]
+    pub fn ready_online() {
+        super::online_game::request_ready();
+    }
+
     /// The page draws the HUD: this renderer has one scene pass, no 2D layer
     /// and no text, so speed, lap, place and boost charges are handed to the
     /// surrounding HTML instead of drawn in the world.
@@ -144,7 +151,7 @@ mod wasm_api {
             "{{\"speed\":{:.0},\"lap\":{},\"laps\":{},\"place\":{},\"racers\":{},\
              \"boost\":{},\"boosting\":{},\"drifting\":{},\"countdown\":{:.2},\"finished\":{},\
              \"item\":{},\"vehicle\":{},\"gear\":{},\"race_time\":{:.3},\"drift_charge\":{:.3},\
-             \"shield\":{:.2},\"grip\":{:.2},\"hit\":{:.2}}}",
+             \"shield\":{:.2},\"grip\":{:.2},\"hit\":{:.2},\"online\":{}}}",
             h.speed_kmh,
             h.lap,
             h.laps_total,
@@ -162,7 +169,8 @@ mod wasm_api {
             h.drift_charge,
             h.shield,
             h.grip,
-            h.hit
+            h.hit,
+            super::online_game::view_json()
         )
     }
 }

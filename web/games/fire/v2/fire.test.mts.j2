@@ -17,13 +17,11 @@ class FakeClassList {
   add(...tokens: string[]): void { for (const token of tokens) this.names.add(token); }
   remove(...tokens: string[]): void { for (const token of tokens) this.names.delete(token); }
   contains(token: string): boolean { return this.names.has(token); }
-  toggle(token: string): boolean {
-    if (this.names.has(token)) {
-      this.names.delete(token);
-      return false;
-    }
-    this.names.add(token);
-    return true;
+  toggle(token: string, force?: boolean): boolean {
+    const present = force ?? !this.names.has(token);
+    if (present) this.names.add(token);
+    else this.names.delete(token);
+    return present;
   }
 }
 
@@ -43,7 +41,8 @@ class FakeElement {
 
   constructor(tagName = 'DIV') { this.tagName = tagName.toUpperCase(); }
   addEventListener(): void {}
-  focus(): void {}
+  focuses = 0;
+  focus(): void { this.focuses++; }
   remove(): void {}
   setAttribute(): void {}
   appendChild(child: unknown): unknown { this.children.push(child); return child; }
@@ -68,7 +67,7 @@ class FakeInput extends FakeElement {
 
 const buttons = new Set([
   'btn-practice', 'btn-online', 'btn-refresh', 'btn-create', 'btn-garage',
-  'btn-rematch', 'sound-toggle',
+  'btn-rematch', 'sound-toggle', 'grid-ready',
 ]);
 const inputs = new Set(['handle', 'newlobby', 'newpass']);
 const elements = new Map<string, FakeElement>();
@@ -99,6 +98,7 @@ const documentDouble = {
     if (selector === '#speed .n') return byId('speed-number');
     if (selector === '#lap .n') return byId('lap-number');
     if (selector === '#drift-meter i') return byId('drift-meter-fill');
+    if (selector === '#ember-root canvas') return byId('canvas');
     return new FakeElement();
   },
   querySelectorAll(selector: string): FakeElement[] {
@@ -165,8 +165,9 @@ await writeFile(join(pkg, 'fire.js'), [
   'export function start_local_vehicle() {}',
   'export function start_online() {}',
   "export function ember_renderer_ready() { return globalThis.__fireRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__fireRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); }",
-  "export function online_status() { return ''; }",
-  "export function hud_json() { return '{}'; }",
+  "export function online_status() { return globalThis.__fireNotice || ''; }",
+  'export function ready_online() { globalThis.__readyCalls++; }',
+  'export function hud_json() { return JSON.stringify(globalThis.__fireHud); }',
 ].join('\n'), 'utf8');
 
 const pageUrl = pathToFileURL(join(scratch, 'index.html'));
@@ -187,6 +188,9 @@ Reflect.set(globalThis, 'sessionStorage', storageDouble());
 Reflect.set(globalThis, 'addEventListener', () => undefined);
 Reflect.set(globalThis, 'requestAnimationFrame', () => 0);
 Reflect.set(globalThis, '__fireRejectReady', false);
+Reflect.set(globalThis, '__readyCalls', 0);
+byId('grid').classList.add('hidden');
+byId('grid-ready').disabled = true;
 Reflect.set(globalThis, 'fetch', async () => new Response('missing', { status: 404 }));
 
 const garageUrl = new URL('../js/games/fire/v2/garage.js', import.meta.url);
@@ -200,6 +204,7 @@ interface GarageModule {
   vehicles: readonly unknown[];
   selectedVehicle(): number;
   formatTime(seconds: unknown): string;
+  startCue(current: unknown, previous: unknown): unknown;
 }
 
 function garageModule(value: unknown): GarageModule {
@@ -207,6 +212,7 @@ function garageModule(value: unknown): GarageModule {
   const module = value as UnknownRecord;
   if (!Array.isArray(module['vehicles'])
       || typeof module['selectedVehicle'] !== 'function'
+      || typeof module['startCue'] !== 'function'
       || typeof module['formatTime'] !== 'function') throw new Error('garage module exports are incomplete');
   return value as GarageModule;
 }
@@ -236,6 +242,110 @@ test('the emitted race entry reaches the ready garage state with DOM doubles', (
   assert.equal(documentDouble.title, 'Fire Racer · Version 2 · Ember');
 });
 
+const snapshot = (online: unknown, countdown = 0, race_time = 0) => ({
+  online, countdown, race_time, lap: 0, laps: 3, racers: 8, place: 2, speed: 0,
+  boost: 2, boosting: false, drifting: false, finished: false, gear: 1, vehicle: 2,
+  item: 0, drift_charge: 0, hit: 0, shield: 0, grip: 0,
+});
+const waiting = {
+  phase: 'waiting', creator: true, lobby: 'Castle', slot: 1, action: 'start',
+  roster: [{ slot: 1, handle: '<friend>' }, { slot: 0, handle: '<friend>' }],
+};
+const paint = (h: ReturnType<typeof snapshot>): void => {
+  assert.ok(raceValue && typeof raceValue === 'object');
+  const frame: unknown = Reflect.get(raceValue, 'paintHud');
+  assert.ok(typeof frame === 'function');
+  Reflect.set(globalThis, '__fireHud', h);
+  frame(h.online === null);
+};
+function element(value: unknown): FakeElement {
+  assert.ok(value instanceof FakeElement);
+  return value;
+}
+
+test('only a valid creator grid offers one start, preserving names and focus across frames', () => {
+  const ready = byId('grid-ready');
+  const grid = byId('grid');
+  const rows = byId('grid-drivers').children;
+  paint(snapshot({ phase: 'joining' }));
+  assert.ok(ready.disabled);
+  paint(snapshot({ ...waiting, creator: false, action: null }));
+  assert.ok(ready.classList.contains('hidden'));
+  assert.match(byId('grid-status').textContent, /open and active/);
+  for (const invalid of [
+    { ...waiting, roster: [waiting.roster[0], waiting.roster[0]] },
+    { ...waiting, slot: 7 }, { ...waiting, creator: false },
+    { ...waiting, roster: [{ slot: 8, handle: 'bad' }] }, { ...waiting, action: 'retry' },
+    { ...waiting, phase: 'unknown' }, { ...waiting, lobby: 1 },
+  ]) {
+    paint(snapshot(waiting));
+    assert.ok(!ready.disabled);
+    paint(snapshot(invalid));
+    assert.ok(ready.disabled);
+    assert.match(byId('grid-status').textContent, /unavailable/);
+  }
+  paint(snapshot(waiting));
+  assert.equal(byId('grid-name').textContent, 'Castle');
+  assert.equal(byId('grid-count').textContent, '2 of 8 drivers');
+  const first = element(rows[0]);
+  assert.equal(element(first.children[0]).textContent, '01');
+  assert.equal(element(first.children[1]).textContent, '<friend>');
+  assert.equal(element(first.children[1]).innerHTML, '');
+  assert.equal(element(element(rows[1]).children[2]).textContent, 'You');
+  paint(snapshot(waiting));
+  assert.equal(rows[0], first);
+  paint(snapshot({ ...waiting, roster: [waiting.roster[0], { slot: 0, handle: 'new' }] }));
+  assert.equal(element(element(rows[0]).children[1]).textContent, 'new');
+  assert.ok(!byId('hud').classList.contains('live'));
+  ready.onclick?.({});
+  paint(snapshot(waiting));
+  ready.onclick?.({});
+  assert.equal(Reflect.get(globalThis, '__readyCalls'), 1);
+  assert.ok(ready.disabled);
+  paint(snapshot({ ...waiting, action: null }));
+  assert.match(byId('grid-status').textContent, /Waiting/);
+  const before = byId('canvas').focuses;
+  const count = snapshot({ phase: 'countdown' }, 3);
+  paint(count);
+  paint(count);
+  assert.ok(grid.classList.contains('hidden'));
+  assert.equal(byId('canvas').focuses, before + 1);
+  assert.equal(byId('state').textContent, '3');
+  assert.deepEqual(byId('boost').children.map(p => element(p).classList.contains('on')), [true, true, false]);
+});
+
+test('countdown, start text and audio follow the same live transition', () => {
+  const { startCue } = garageModule(garageValue);
+  const count = snapshot({ phase: 'countdown' }, 2);
+  const zero = snapshot({ phase: 'countdown' });
+  const go = snapshot({ phase: 'racing', live_start: true }, 0, .1);
+  const recovered = snapshot({ phase: 'racing', live_start: false }, 0, .1);
+  const late = snapshot(go.online, 0, .65);
+  assert.equal(startCue(count, snapshot(waiting)), 'count');
+  assert.equal(startCue(count, count), null);
+  assert.equal(startCue(zero, count), null);
+  assert.equal(startCue(go, count), 'go');
+  assert.equal(startCue(go, snapshot(waiting)), 'go');
+  assert.equal(startCue(go, go), null);
+  assert.equal(startCue(recovered, snapshot(waiting)), null);
+  assert.equal(startCue(recovered, count), null);
+  assert.equal(startCue(late, count), null);
+  assert.equal(startCue(snapshot(null), snapshot(null, 1)), 'go');
+  paint(go);
+  assert.equal(byId('state').textContent, 'GO');
+  assert.equal(byId('state').style['display'], 'block');
+  for (const hidden of [late, recovered, zero]) {
+    paint(hidden);
+    assert.equal(byId('state').style['display'], 'none');
+  }
+  paint(snapshot({ phase: 'finished' }));
+  assert.match(byId('grid-status').textContent, /results/);
+  Reflect.set(globalThis, '__fireNotice', 'Connection lost');
+  paint(snapshot({ phase: 'failed' }));
+  assert.equal(byId('grid-status').textContent, 'Connection lost');
+  assert.ok(byId('grid-ready').disabled);
+});
+
 test('the emitted Fire page shows a terminal renderer refusal', async () => {
   Reflect.set(globalThis, '__fireRejectReady', true);
   byId('btn-practice').onclick?.({});
@@ -244,6 +354,9 @@ test('the emitted Fire page shows a terminal renderer refusal', async () => {
     'This device cannot provide the graphics capability this game needs. Capability: scene colour target.');
   assert.equal(byId('btn-rematch').classList.contains('hidden'), true);
   assert.equal(byId('result-title').textContent, 'RACE COULD NOT START');
+  paint(snapshot(waiting));
+  assert.ok(byId('grid-ready').disabled);
+  assert.ok(byId('grid').classList.contains('hidden'));
   Reflect.set(globalThis, '__fireRejectReady', false);
 });
 

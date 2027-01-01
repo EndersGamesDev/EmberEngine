@@ -39,6 +39,16 @@
 <div id="session-toolbar" class="session-toolbar hidden"><a class="micro" href="./">↖ Back to garage</a><div><span class="micro">CASTLE CIRCUIT / 3 LAPS</span><button id="sound-toggle" aria-pressed="true">SOUND ON</button></div></div>
 <div id="stage" class="hidden">
 <div id="ember-root"><span id="loading">Preparing your race…</span></div>
+<section id="grid" class="hidden" aria-label="Starting grid">
+  <div class="grid-card">
+    <div class="grid-heading"><span class="eyebrow orange">Starting grid</span><strong id="grid-count"></strong></div>
+    <h2 id="grid-name" dir="auto"></h2>
+    <ol id="grid-drivers" aria-label="Drivers by slot" aria-live="polite" aria-atomic="true" tabindex="0"></ol>
+    <p id="grid-fill">Open places fill with AI.</p>
+    <p id="grid-status" role="status"></p>
+    <button id="grid-ready" type="button" class="primary hidden" disabled>Ready to start</button>
+  </div>
+</section>
 <div id="hud">
 <div class="panel" id="speed"><span id="gear">N</span><span class="n">0</span><div class="u">KM/H &nbsp; / &nbsp; <span id="hud-car">GT-01</span></div></div>
 <div class="panel" id="lap"><div><span class="hud-lbl">POSITION</span><span id="place">1/8</span></div><div><span class="hud-lbl">LAP</span><span class="n">1/3</span></div></div>

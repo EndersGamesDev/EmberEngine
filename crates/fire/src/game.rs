@@ -597,6 +597,11 @@ fn push_prop(frame: &mut Frame, ids: &Meshes, kind: PropKind, pos: Vec2, yaw: f3
 /// the two modes cannot drift apart visually.
 #[must_use]
 pub fn scene(race: &Race, ids: &Meshes, _me: usize, camera: Camera) -> Frame {
+    let lit = race.countdown_left().ceil().clamp(0.0, 3.0);
+    scene_with_lights(race, ids, camera, lit)
+}
+
+pub(crate) fn scene_with_lights(race: &Race, ids: &Meshes, camera: Camera, lit: f32) -> Frame {
     let mut frame = Frame {
         camera,
         instances: Vec::with_capacity(700),
@@ -652,7 +657,6 @@ pub fn scene(race: &Race, ids: &Meshes, _me: usize, camera: Camera) -> Frame {
     if race.state == RaceState::Countdown {
         let (c, tan) = race.track.at(0.0);
         let left = Vec2::new(-tan.y, tan.x);
-        let lit = race.countdown_left().ceil().clamp(0.0, 3.0);
         for n in 0_u8..3 {
             let p = c + left * (f32::from(n) - 1.0) * 3.2;
             let on = f32::from(n) < lit;

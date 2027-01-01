@@ -186,6 +186,16 @@ pub enum Screen {
     InLobby,
 }
 
+/// Waiting is also the placeholder on admission. Only a received phase can
+/// open the grid, and only a live countdown can lead to a start cue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartSignal {
+    AwaitingPhase,
+    Quiet,
+    Counting,
+    Go,
+}
+
 pub struct Online {
     /// Local mirror of the race, used for rendering. Authoritative only for
     /// the local car between snapshots.
@@ -194,6 +204,7 @@ pub struct Online {
     pub my_slot: Option<u8>,
     pub phase: Phase,
     pub countdown: f32,
+    signal: StartSignal,
     pub lobby_name: Option<String>,
     pub roster: Vec<PlayerMeta>,
     pub lobbies: Vec<LobbyInfo>,
@@ -233,6 +244,7 @@ impl Online {
             my_slot: None,
             phase: Phase::Waiting,
             countdown: 0.0,
+            signal: StartSignal::AwaitingPhase,
             lobby_name: None,
             roster: Vec::new(),
             lobbies: Vec::new(),
@@ -312,6 +324,91 @@ impl Online {
         }
     }
 
+    pub(crate) fn waiting(&self) -> bool {
+        self.my_slot.is_some()
+            && self.signal != StartSignal::AwaitingPhase
+            && self.phase == Phase::Waiting
+            && self.notice.is_none()
+            && !self.local_finished()
+    }
+
+    pub(crate) fn local_finished(&self) -> bool {
+        self.results.is_some()
+            || self
+                .my_slot
+                .and_then(|s| self.race.racers.get(usize::from(s)))
+                .is_some_and(|r| r.finish_tick.is_some())
+    }
+
+    pub(crate) fn driving(&self) -> bool {
+        self.my_slot.is_some()
+            && self.phase == Phase::Racing
+            && self.notice.is_none()
+            && !self.local_finished()
+    }
+
+    pub(crate) const fn live_start(&self) -> bool {
+        matches!(self.signal, StartSignal::Go)
+    }
+
+    pub(crate) fn lights(&self) -> f32 {
+        if self.signal == StartSignal::Counting && self.notice.is_none() {
+            self.countdown.ceil().clamp(0.0, 3.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) const fn silence_start(&mut self) {
+        if matches!(self.signal, StartSignal::Counting | StartSignal::Go) {
+            self.signal = StartSignal::Quiet;
+        }
+    }
+
+    fn set_phase(&mut self, phase: Phase, countdown: f32) {
+        if self.phase == Phase::Finished {
+            return;
+        }
+        self.signal = match phase {
+            Phase::Countdown => StartSignal::Counting,
+            Phase::Racing if self.signal == StartSignal::Counting => StartSignal::Go,
+            Phase::Racing if self.phase == Phase::Racing => self.signal,
+            _ => StartSignal::Quiet,
+        };
+        self.phase = phase;
+        self.countdown = countdown;
+        self.race.state = match phase {
+            Phase::Waiting => RaceState::Waiting,
+            Phase::Countdown => RaceState::Countdown,
+            Phase::Racing => RaceState::Racing,
+            Phase::Finished => RaceState::Finished,
+        };
+        if phase == Phase::Waiting {
+            self.results = None;
+            self.reconciler.clear_history();
+        }
+    }
+
+    // The single Racing announcement can be lost when a hidden tab fills
+    // its inbox. The tick advances on the grid too, but elapsed time cannot.
+    fn recover_start(&mut self, cars: &[CarState], elapsed: f32) {
+        if !matches!(self.phase, Phase::Waiting | Phase::Countdown)
+            || self.notice.is_some()
+            || elapsed <= 0.0
+            || !elapsed.is_finite()
+        {
+            return;
+        }
+        let Some(mine) = cars.iter().find(|c| Some(c.id) == self.my_slot) else {
+            return;
+        };
+        self.signal = StartSignal::Quiet;
+        self.countdown = 0.0;
+        if mine.finish_tick.is_none() && !self.local_finished() {
+            self.set_phase(Phase::Racing, 0.0);
+        }
+    }
+
     /// Apply one server message.
     pub fn apply(&mut self, msg: S2C) {
         match msg {
@@ -337,6 +434,7 @@ impl Online {
                 }
                 self.race = race;
                 self.phase = Phase::Waiting;
+                self.signal = StartSignal::AwaitingPhase;
                 self.countdown = 0.0;
                 self.screen = Screen::InLobby;
                 self.lobby_name = Some(lobby);
@@ -357,25 +455,11 @@ impl Online {
             }
             S2C::PlayerLeft { id } => self.roster.retain(|p| p.id != id),
 
-            S2C::Phase { phase, countdown } => {
-                self.phase = phase;
-                self.countdown = countdown;
-                self.race.state = match phase {
-                    Phase::Waiting => RaceState::Waiting,
-                    Phase::Countdown => RaceState::Countdown,
-                    Phase::Racing => RaceState::Racing,
-                    Phase::Finished => RaceState::Finished,
-                };
-                if phase == Phase::Waiting {
-                    self.results = None;
-                    self.reconciler.clear_history();
-                }
-            }
+            S2C::Phase { phase, countdown } => self.set_phase(phase, countdown),
 
             S2C::Results { order } => {
                 self.results = Some(order);
-                self.phase = Phase::Finished;
-                self.race.state = RaceState::Finished;
+                self.set_phase(Phase::Finished, 0.0);
             }
             S2C::Pong { .. } => {}
 
@@ -387,6 +471,7 @@ impl Online {
                 projectiles,
                 hazards,
             } => {
+                self.recover_start(&cars, elapsed);
                 self.race.elapsed = elapsed;
                 self.race.tick = tick;
                 self.race.pickups = pickups
@@ -785,6 +870,62 @@ mod tests {
     }
 
     #[test]
+    fn grid_recovers_a_missed_start_only_from_elapsed_time_for_our_slot() {
+        for phase in [None, Some(Phase::Waiting), Some(Phase::Countdown)] {
+            let mut online = Online::new();
+            online.apply(joined(1));
+            if let Some(phase) = phase {
+                online.apply(S2C::Phase {
+                    phase,
+                    countdown: 2.8,
+                });
+            }
+            online.apply(state_for(1, 0.0, 0.0, 0));
+            assert!(!online.driving());
+            online.apply(moving_snapshot(0, None));
+            assert!(!online.driving());
+            online.apply(moving_snapshot(1, None));
+            assert!(online.driving());
+            assert_eq!(online.phase, Phase::Racing);
+            assert_eq!(online.race.state, RaceState::Racing);
+            assert_eq!(online.lights(), 0.0);
+            assert!(!online.live_start());
+            online.apply(S2C::Phase {
+                phase: Phase::Racing,
+                countdown: 0.0,
+            });
+            assert!(!online.live_start());
+        }
+    }
+
+    fn moving_snapshot(slot: u8, finish: Option<u64>) -> S2C {
+        let mut snapshot = state_for(slot, 1.0, 2.0, 0);
+        if let S2C::State { elapsed, cars, .. } = &mut snapshot {
+            *elapsed = 0.1;
+            cars[0].finish_tick = finish;
+        }
+        snapshot
+    }
+
+    #[test]
+    fn grid_never_restarts_a_finished_driver() {
+        let mut online = Online::new();
+        online.apply(joined(0));
+        online.apply(S2C::Phase {
+            phase: Phase::Countdown,
+            countdown: 1.0,
+        });
+        online.apply(moving_snapshot(0, Some(99)));
+        assert!(online.local_finished());
+        assert!(!online.driving());
+        assert_eq!(online.lights(), 0.0);
+        online.apply(S2C::Results { order: vec![0] });
+        online.apply(moving_snapshot(0, None));
+        assert_eq!(online.phase, Phase::Finished);
+        assert!(!online.driving());
+    }
+
+    #[test]
     fn nothing_moves_outside_the_racing_phase() {
         let mut o = Online::new();
         o.apply(joined(0));
@@ -840,6 +981,15 @@ mod tests {
         assert_eq!(o.roster.len(), 2);
         o.apply(S2C::PlayerLeft { id: 3 });
         assert_eq!(o.roster.len(), 1);
+        o.apply(S2C::PlayerJoined {
+            meta: PlayerMeta {
+                id: 3,
+                handle: "replacement".into(),
+                slot: 3,
+            },
+        });
+        assert_eq!(o.roster.len(), 2);
+        assert_eq!(o.roster[1].handle, "replacement");
     }
 
     /// A malformed or hostile slot index must not panic the client.
