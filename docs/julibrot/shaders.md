@@ -1,68 +1,64 @@
 # Julibrot shader templates
 
-Julibrot owns a lab-local rule: WGSL submitted by its presentation and kernel crates is rendered at runtime from an embedded Minijinja `.wgsl.jinja` template by `ember-julibrot-shader`. The wasm carries templates rather than pre-rendered source, so native tests and the browser execute the same rendering before their target-specific validation steps.
+Julibrot keeps `ember-julibrot-shader`, the design upstream for the shared crate. The [repository policy](../shaders.md) explains why Rust owns the interface, how generation works and what a port must demonstrate. In Julibrot, **only the shade pass** currently uses a registered production template. Scene, glitch count, warp and the kernel bodies still have the [sources below](#migration-order).
 
-This lane's scope is the Julibrot lab, its docs and `deploy/tests`, plus the root Cargo workspace manifest, lockfile and changelog metadata required to integrate the crate. Engine and game sources remain outside this implementation.
-
-## Why Rust owns the interface
-
-A handwritten Rust layout and a separate WGSL declaration can drift without either compiler seeing the disagreement. The first visible failure may be a rejected device pipeline, a wrong binding, or valid bytes decoded through the wrong layout. Rendering the GPU interface from the Rust type, enum and binding items used by the CPU makes that disagreement mechanically observable before wgpu receives the source.
-
-Runtime rendering is deliberate. It keeps context-dependent shader construction in the wasm execution path, avoids generated source artifacts and build-script state, and lets a pipeline owner retain the exact validated source associated with its context. Templates are embedded with `include_str!`; rendered WGSL is not checked in as production source.
+Unless marked otherwise, paths here are relative to `crates/labs/julibrot/` at `3afa557f17b355630ccab5472b0253421c6c29d7`.
 
 ## Mechanism
 
-`crates/labs/julibrot/shader` owns the Minijinja environment, the production template registry, `WgslType` and `WgslEnum` descriptions, `ShaderContext`, declaration filters, stable source hashing and Naga 24 parsing and validation. It has no global cache or mutable static state.
+`shader/src/runtime.rs:12–13,69–85,400–440,1081–1168` embeds `present-shade.wgsl.jinja` and keeps the fixture registry under test configuration. Each expansion builds its environment and emission record from the supplied context without a global cache. Native diagnostics identify the template and include the rendered WGSL line and text when Naga supplies a location (`shader/src/runtime.rs:447–519`).
 
-Release builds keep Minijinja's complete shader code-generation set: built-ins, deserialization, macros, multiple templates, adjacent loop items, standard collections, Serde and loop controls. Only `debug` leaves the release wasm; native shader tests enable it directly and present tests enable the crate's `template-debug` feature so diagnostics retain template source context. `json`, `urlencode`, `unicode`, `custom_syntax`, `fuel`, `loader`, `preserve_order` and `speedups` remain disabled because no shader template needs them, and each is added when a template does.
+The shader crate requests built-ins, deserialization, macros, multiple templates, adjacent loop items, standard collections, Serde and loop controls. `json`, `urlencode`, `unicode`, `custom_syntax`, `fuel`, `loader`, `preserve_order` and `speedups` remain disabled because no shader template needs them, and each is added when a template does (`shader/Cargo.toml:6–17`). The presenter enables the shader crate's `template-debug` feature for tests (`present/Cargo.toml:21–23`).
 
-The Rust owner registers every CPU-visible shader struct, enum discriminant, bind-group and binding number, and named ABI or layout constant needed by a template. Struct metadata is compile-time type-checked against each Rust field. Scalar and explicitly aligned vector mappings carry compile-time size and alignment equalities; raw array and matrix mappings are not accepted, and three-lane vectors use an explicitly padded wrapper whose storage size is emitted as `@size(16)`. Each declaration filter records its exact rendered emission; native validation audits every registered item and rejects any CPU-visible declaration that does not overlap the corresponding emission. A pipeline creation retains one `RenderedShader`, including its stable hash, beside the pipeline. A changed context is rendered and retained as a new value.
-
-Templates may hand-write control flow, arithmetic, entry-point bodies and shader-private stage plumbing. They may not hand-write a type, enum value, binding number or named constant that the CPU stores, uploads, decodes or uses to construct a layout; those declarations come through context filters from the same Rust items. Inline production WGSL strings and production `.wgsl` files are migration debt, never examples for new code.
-
-Every render uses Minijinja's strict undefined behavior. Native renders then use Naga's WGSL parser and validator, so a syntactic or semantic failure names the embedded template and, when Naga supplies a span, the rendered WGSL line and its text. On wasm, rendering returns the source and stable hash before wgpu validates that source while creating the shader module; the browser therefore carries only the validator path it already needs.
-
-Every template in the production registry must have exactly one `::ember_julibrot_shader::production_template_test!(TEMPLATE_CONST, render_fn, test_name)` invocation. The leading `::` binds the path through edition 2024's extern prelude. The test name is mechanically `production_template_<render_fn>_renders_and_validates`; for example, `shade_shader` produces `production_template_shade_shader_renders_and_validates`. The macro generates that native test, renders with the named production context and passes the exact source through Naga parsing and validation. The deployment check requires the derived identifier to occur exactly once in the owning crate's stripped Rust source, as the third argument of the sole exact absolute-path macro invocation, and rejects a hand-written function or a direct `cfg` or `cfg_attr` attribute with its file and line. Locked Cargo metadata must also resolve the owning crate's `ember_julibrot_shader` dependency to the workspace package `ember-julibrot-shader` at `crates/labs/julibrot/shader/Cargo.toml`. `ember_julibrot_shader` is a reserved extern-prelude name in every template-owning crate; source may not rebind it with an `extern crate … as …` declaration. The checker also rejects every `macro_rules! production_template_test` definition in an owning crate, with or without an export attribute. It then requires `cargo test --list` to report the fully qualified name in the compiled test binary. The checker runs that test normally and again with a fresh `EMBER_SHADER_VALIDATION_PROBE`; probe mode appends a declaration that uses the unresolved WGSL identifier `ember_shader_validation_probe_missing`, requires the crate validator's Naga diagnostic and prints a nonce-bearing receipt whose diagnostic must name that identifier. Comments, local shadow modules, dependency aliases, disabled ancestors, unexpanded macro bodies and hand-written empty tests therefore cannot attest validation. This native coverage makes deferring the browser's validation to wgpu safe.
+The local layout descriptions include padded three-lane vectors and a specific array of four `F32Vec4` values. That mapping does not extend to arbitrary arrays or matrices (`shader/src/type_meta.rs:37–60,91–130,142–169`). The [layout check](../shaders.md#what-the-layout-check-proves) runs on the production context. Separate fixtures exercise padding after a three-lane vector, signed and unsigned enum discriminants and a missing type (`shader/src/oracle.rs:50–93`).
 
 ## Anti-drift oracle
 
-Every native render runs the anti-drift oracle against that render's complete `ShaderContext`. For every registered struct it compares Naga's member names, types, byte offsets, alignment and struct span with Rust metadata derived from the same fields, `offset_of!`, `align_of` and `size_of`; the generic test context includes explicit padding after a `vec3`. It compares every rendered signed and unsigned enum constant with the Rust discriminant, checks every binding and named constant, requires each CPU-visible declaration to come from its traced filter, and proves that an unregistered type fails with that type's name.
+For `JB-PRESENT-SHADE`, `ember-julibrot-present` converts a `PaletteRecord` into an aligned `PaletteUniform` with three four-lane fields. It registers that type, `PaletteId`, three binding slots, status codes, diagnostic colors and lighting bounds. The template consumes these declarations through filters (`present/src/shade_shader.rs:14–83`, `shader/templates/present-shade.wgsl.jinja:2–18`). GPU initialization renders the template once, passes a typed `RenderedShader` to module creation and keeps the result with the pipeline (`present/src/gpu/device.rs:318,747–779`, `present/src/gpu/device/shade.rs:55–65`).
 
-The first production proof applies that oracle to `PaletteUniform`, the aligned GPU wire type constructed byte-for-byte from the real `PaletteRecord`, and to the real `PaletteId` used by `ember-julibrot-present`. `present-shade.wgsl.jinja` takes their declarations, status sentinels, diagnostic colours, light limits and all three bind slots from CPU-side items. The presenter renders once while creating GPU state and retains the `RenderedShader` beside the shade pipeline. Tests prove the wire conversion preserves every palette byte and pin every status colour, palette mapping and sole-reader boundary.
+The [production test](../shaders.md#accepting-a-port) is `production_template_shade_shader_renders_and_validates` (`present/src/shade_shader.rs:86–95`). The macro's probe must produce a Naga diagnostic naming `ember_shader_validation_probe_missing` (`shader/src/lib.rs:41–83`, repository `deploy/tests/test-shaders.sh:612–639,697–728`). [WebGL2 translation](../shaders.md#browser-validation) has separate coverage.
 
-## Measured bundle cost
-
-Sizes are measured on the release `ember_lab_julibrot.wasm` before wasm-bindgen. The baseline is commit `1e81e358`; subsequent rows isolate the template feature set and the direct validation path.
-
-| Build stage | Bytes | Delta from baseline | Included mechanism |
-|---|---:|---:|---|
-| Baseline | 6,870,688 B | 0 B | No runtime shader-template mechanism |
-| Default set | 7,620,854 B | +750,166 B (+10.9%) | Minijinja's default features, including `debug`, plus direct Naga validation |
-| Code-generation set without debug | 7,653,093 B | +782,405 B (+11.4%) | The full dynamic code-generation feature set, including loop controls, because generated shaders need the complete template language; `debug` is excluded from release |
-| Native-only validation and declaration audit (reviewed lane tip) | 7,640,932 B | +770,244 B (+11.2%) | The same feature-full Minijinja build without `debug`; wgpu owns wasm validation, while the runtime declaration audit verifies Rust-rendered provenance on every target |
-
-Layout hardening measured 7,615,863 B at `64a04bef`. Declaration-provenance auditing measured 7,633,778 B at `f5f0ff9e`, a 17,915-byte increase. Exact emission-byte verification adds 7,154 B; the 7,640,932 B figure was measured at the lane's reviewed tip. The merge commit message records that tip's SHA together with the merge candidate's own measured size after the series bump, making the reachable merge record the durable provenance for both measurements.
-
-`arena.wasm` remains outside the Julibrot dependency graph. Its baseline is 44,934,492 B; the full gate supplies the post-change confirmation.
+A correct layout alone cannot prove that a status selects the right color. Tests compare all the palette bytes, parsed field offsets and span, enum values and status branches, and check that scene and warp do not read the palette (`present/src/shade_shader.rs:103–179`). A native readback exercises all eight statuses with the Classic, Ember and Ice palettes (`present/src/gpu/device/tests.rs:641–665,698–788`). For a port, also compare the served whole grid. The browser fixture checks the exact RGBA output for preset 0 and deterministic facts, reporting load-dependent differences separately (repository `web/labs/julibrot/whole-grid-oracle.html:25–27,263–313`). That pixel comparison does not freeze the old WGSL text.
 
 ## Migration order
 
-The allowlist used by `deploy/tests/test-shaders.sh` cites these row IDs and may only shrink as the pending rows migrate. Test configuration is not an exemption: a test-only shader source and the function that lowers it to wgpu carry a reviewed test row just like the existing present fixture.
+See the [lab overview](../julibrot-lab.md) and [implementation index](README.md) for projection priorities. Within shader migration, finish the other presentation inputs and their fixture first. They exercise the same presenter as shade. Then migrate the kernel bodies together with the descriptors and reconstruction that consume them. The [relative order with Heap and Layer](../shaders.md#order-and-dependencies) remains open.
 
-R3-04 landed three records on main at `7d8b1cb4` between this lane's base and merge: one production source, `RECONSTRUCTION_BODY`, plus the paired-output test fixture and its lowering. The production migration ceiling therefore grows by exactly one source; the two test-only records remain explicit because test fixtures do not bypass the boundary.
+The [repository inventory](../shaders.md#closed-migration-debt) explains how to read the [Julibrot exceptions](../../deploy/tests/julibrot-shader-allowlist.txt). The checker currently recognizes only the typed call in `create_shade_pipeline` and requires exactly one such call (repository `deploy/tests/test-shaders.sh:841–863,927–936`). Additional typed module creation sites need corresponding recognition before their exceptions can disappear.
 
-A migration does not preserve or pin the old WGSL text. The rendered picture is the compatibility bar: focused behavioral tests pin the shader's CPU-visible cases, and the merge candidate must pass the served whole-grid comparison. Moving declarations and values under their Rust owners may deliberately improve the rendered source without weakening that evidence.
+|Row|Owner and input|What still couples the sources|
+|---|---|---|
+|`JB-PRESENT-SCENE`|Presenter scene and glitch count|Both concatenate a common prefix with different bodies and use the same pipeline constructor (`present/src/shader.rs:3,42,237,281–320`, `present/src/gpu/device.rs:687–719`, `present/src/gpu/device/scene.rs:86`).|
+|`JB-PRESENT-WARP`|Presenter warp|The inline source goes directly to wgpu (`present/src/warp_shader.rs:1–37`, `present/src/gpu/device/warp.rs:550`).|
+|`JB-PRESENT-NATIVE-TEST`|Presenter split-value fixture|The native fixture supplies its own source and module alongside the presentation tests (`present/src/gpu/device/tests.rs:404–423,489`).|
+|`JB-KERNEL-SHALLOW`|Shallow escape|The descriptor includes the body and specifies the uniform type and byte count (`kernels/src/dialect.rs:27,32–42`, `kernels/src/shallow.wgsl:88`).|
+|`JB-KERNEL-PERTURB`|Scaled perturbation|The descriptor also names a reference accessor (`kernels/src/dialect.rs:26–28,46–56`, `kernels/src/perturb.wgsl:191`).|
+|`JB-KERNEL-DIALECT`|Kernel integration with Heap dialect v2|This row groups the two descriptors above. Tests register their bodies with Heap and translate the assembled vertex and fragment stages to GLSL ES 3.00 (`kernels/src/dialect.rs:97–178`).|
+|`JB-KERNEL-RECONSTRUCTION`|Paired reconstruction|The generator substitutes uniform names and extracts a declaration from the value kernel by splitting its source at a blank line. Changing the body format alone can break registration (`kernels/src/gpu.rs:789,934–993`).|
+|`JB-APP-PAIRED-TEST`|App readback fixture|Migrate with reconstruction. One inline template supplies the value and reconstruction readback pipelines (`app/src/frame/loop/tests.rs:3414,3591–3623`).|
 
-| Row | Source | Crate | State and owner |
-|---|---|---|---|
-| `JB-PRESENT-SHADE` | `shader/templates/present-shade.wgsl.jinja` replacing `present/src/shade_shader.rs` inline source | `ember-julibrot-shader`, consumed by `ember-julibrot-present` | Complete; Rust-owned metadata and behavioral shade pins cover the proof |
-| `JB-PRESENT-SCENE` | `present/src/shader.rs` scene and glitch-count inline sources | `ember-julibrot-present` | Next Julibrot presentation-template lane |
-| `JB-PRESENT-WARP` | `present/src/warp_shader.rs` | `ember-julibrot-present` | Next Julibrot presentation-template lane |
-| `JB-PRESENT-NATIVE-TEST` | `present/src/gpu/device/tests.rs` split-value shader fixture | `ember-julibrot-present` | Migrates with the remaining presentation templates |
-| `JB-APP-PAIRED-TEST` | `app/src/frame/loop/tests.rs` paired-output readback fixture and direct wgpu lowering | `ember-julibrot-app` | Test-only R3-04 evidence; migrates with the paired reconstruction template |
-| `JB-KERNEL-SHALLOW` | `kernels/src/shallow.wgsl` | `ember-julibrot-kernels` | Julibrot kernel-template follow-up |
-| `JB-KERNEL-PERTURB` | `kernels/src/perturb.wgsl` | `ember-julibrot-kernels` | Julibrot kernel-template follow-up |
-| `JB-KERNEL-DIALECT` | `kernels/src/dialect.rs`, including heap dialect v2 validation | `ember-julibrot-kernels` | Migrates with the two kernel templates |
-| `JB-KERNEL-RECONSTRUCTION` | `kernels/src/gpu.rs` `RECONSTRUCTION_BODY` paired reconstruction pass | `ember-julibrot-kernels` | Production R3-04 source; the kernel-template follow-up owns its rendered form |
+The paired output introduced in `7d8b1cb4` accounts for the reconstruction body and the separate test source and module creation records. Both the production and test paths expose the same risk of a byte layout drifting away from its reader.
 
-Julibrot keeps this implementation. Once the lab's shader design is complete, a later lane may re-implement the lessons as a separate shared facility for the engine, the other labs and games, with games last. That shared facility will not replace this crate, and those consumers will not depend on `ember-julibrot-shader`.
+## Measured bundle cost
+
+The following measurements concern release `ember_lab_julibrot.wasm` before wasm-bindgen (`app/Cargo.toml:6–8`). The records span 2026-09-08 and 2026-09-09. The dates identify the source or measurement record where the exact build time is unavailable. The comparison uses the 6,870,688-byte baseline throughout.
+
+Four source revisions in the table predate integration. Published history does not contain `9fd626ca`, `64a04bef`, `f5f0ff9e` or `d8544175`, so line citations into those trees cannot be followed there. For those rows, the configuration column points to published examples of the same features or checks. The sizes belong to the original builds.
+
+|Source or record|Configuration|Bytes|Change from baseline|
+|---|---|---:|---:|
+|`1e81e358` (2026-09-08)|Before template generation|6,870,688|0|
+|`9fd626ca` (2026-09-08)|Debug and multiple templates, direct Naga validation (`shader/Cargo.toml:8–9` at `3b602282`)|7,620,846|+750,158 (+10.9%)|
+|`f1641888` (2026-09-09), build ID unknown|Reported as default features with debug and direct validation|7,620,854|+750,166 (+10.9%)|
+|`f1641888`, build ID unknown|Full generation features without debug, direct validation|7,653,093|+782,405 (+11.4%)|
+|`f1641888`, build ID unknown|Full generation features without debug, native-only direct validation|7,615,046|+744,358 (+10.8%)|
+|`64a04bef` (2026-09-09)|Field layout checks (`shader/src/runtime.rs:439–445` at `9c9a0920`)|7,615,863|+745,175|
+|`f5f0ff9e` (2026-09-09)|Declaration provenance (`shader/src/runtime.rs:468–510` at `5f7408e6`)|7,633,778|+763,090|
+|`d8544175` (2026-09-09)|Exact emission bytes (`shader/src/runtime.rs:1216` at `437695a5`)|7,640,932|+770,244 (+11.2%)|
+|`24f68e45` (2026-09-09)|Full application after the series version change|7,669,363|+798,675|
+
+The first debug measurement used explicit `debug` and `multi_template` features with defaults disabled. The published manifest confirms the configuration only. The second debug figure comes from the earlier table in this document at `f1641888` (lines 37–42). The available evidence does not explain the eight-byte difference. That table also reports reduced-feature diagnostic builds of 7,578,154 bytes without debug and 7,539,257 bytes with direct validation moved to native only. Their exact build revisions are unknown. These configurations isolate costs but lack the full dynamic generation feature set.
+
+The published table in this document at `1be8f1e3` (lines 39–44) records the layout and provenance measurements, a difference of 17,915 bytes. The exact emission check adds another 7,154 bytes. The message of `24f68e45` identifies the source of the exact emission measurement and records the subsequent full application size. For the feature settings of all three checks see `shader/Cargo.toml:6–17` at `9c9a0920`, `5f7408e6` and `437695a5` respectively.
+
+The separate `arena.wasm` control measured 44,934,492 bytes at `1e81e358` (this document at `bad49915`). A matching after value is unconfirmed. The [shared engine measurement](../shaders.md#measured-cost) has a different baseline. To resolve the missing comparisons, build the same application on one host and toolchain with each recorded feature set, pin the source and resolved features for each build and compare release bytes before wasm-bindgen.
