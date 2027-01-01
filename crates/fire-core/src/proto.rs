@@ -182,7 +182,7 @@ pub enum C2S {
     },
     LeaveLobby,
     /// Vote to start. The race begins when every player in the lobby is
-    /// ready, or when the lobby is full.
+    /// ready.
     Ready {
         ready: bool,
     },
