@@ -1,9 +1,9 @@
 # Browser frame-loop lowering
 
-These modules implement the wasm-only side of `BrowserFrameLoop`: `submit.rs` prepares refinement levels and installs scene inputs, while `reference.rs` validates worker arrivals, expands compact orbit records into heap texels, and applies accepted reference generations.
+The browser uses `submit.rs:4–113,344–489` to prepare a level and request a scene. `reference.rs:56–242,458–618` installs or renews reference leases.
 
-`backdrop.rs` owns the coarse coverage layer, alternating it with main refinement so continuous navigation gains coverage without starving the higher-quality ladder.
+`backdrop.rs:4–114` prepares the coverage grid using the alternating policy at `../../loop.rs:155–185`.
 
-`facts.rs` exposes borrowed presentation, kernel, worker, and pending-work facts to the page without polling or mutating the loop; all four modules extend the single frame-loop type rather than creating another scheduler.
+`facts.rs:254–260` supplies map uncertainty to the viewer snapshot. Consult the [precision ledger](../../../../../../../../docs/julibrot/precision-ledger.md) before interpreting it.
 
 Browser ordering, ownership, and refusal recovery are specified in [`../../../../../../../../docs/julibrot/app.md`](../../../../../../../../docs/julibrot/app.md), with worker transfer rules in [`../../../../../../../../docs/julibrot/worker.md`](../../../../../../../../docs/julibrot/worker.md).

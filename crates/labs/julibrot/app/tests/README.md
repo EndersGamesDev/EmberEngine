@@ -1,9 +1,9 @@
 # Julibrot application contracts
 
-`final_conformance.rs` drives the assembled native slices through the published final-view cases, checking that math, kernels, ownership, and presentation agree on the result rather than merely compiling together.
+The application depends on agreements between math, sampling and presentation. `final_conformance.rs:73–143,151–287,362–525` compares selected cases across those boundaries.
 
-`page_contract.rs` pins the wasm-facing names, facts, saved-view fields, controls, and error/status vocabulary expected by the surrounding Julibrot page.
+`page_contract.rs:5–18` takes the page and its TypeScript templates as inputs. Emitted scripts and a live browser are separate evidence.
 
-Together these integration tests protect the application boundary above the dense unit suites in each sibling crate; changes should update them only when the documented page or final-conformance contract intentionally moves.
+See the [precision ledger](../../../../../docs/julibrot/precision-ledger.md) for the limits of the native comparisons.
 
-The expected integration surface and gate inventory are maintained in [`../../../../../docs/julibrot/app.md`](../../../../../docs/julibrot/app.md).
+The [app contract](../../../../../docs/julibrot/app.md) describes the runtime behavior the suites support.
