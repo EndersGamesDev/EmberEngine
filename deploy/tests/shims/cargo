@@ -59,11 +59,21 @@ fi
 # The ordinary ssh-deploy tests leave these variables unset and retain the
 # original log-and-succeed behaviour above.
 if [ -n "${EMBER_FAKE_CARGO_TARGET:-}" ]; then
+    # Match whole -p arguments before writing any product of a combined build.
+    fail_packages=""
+    if [ "${1:-}" = build ]; then fail_packages="${EMBER_FAKE_CARGO_FAIL_PACKAGES:-}"; fi
     example=""
     packages=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -p) packages="$packages ${2:-}"; shift 2 ;;
+            -p)
+                if [[ " $fail_packages " == *" $2 "* ]]; then
+                    echo "cargo shim: refused build for $2" >&2
+                    exit 1
+                fi
+                packages="$packages $2"
+                shift 2
+                ;;
             --example) example="${2:-}"; shift 2 ;;
             *) shift ;;
         esac

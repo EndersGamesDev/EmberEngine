@@ -123,6 +123,99 @@ is "$(pidof_file "$EMBER_HOME/run/server-kings.pid")" "$BEFORE" "unchanged updat
 is "$(pidof_file "$EMBER_HOME/run/server-league.pid")" "$LEAGUE_BEFORE" "unchanged update did not restart League"
 if [ -s "$LOCAL" ]; then ok "unchanged update left host.json current"; else bad "unchanged update lost host.json"; fi
 
+RUN="$EMBER_HOME/run"
+RELEASE="$EMBER_FAKE_CARGO_TARGET/release"
+EXAMPLES="$RELEASE/examples"
+mkdir "$TMP/before"
+
+# Give each attempt a new commit with the same valid inputs, even if the
+# previous attempt recorded its revision. Only the disposable origin moves.
+advance_main() {
+    local parent
+    parent="$(git --git-dir="$EMBER_REPO" rev-parse refs/heads/main)"
+    NEXT="$(git --git-dir="$EMBER_REPO" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        commit-tree "$parent^{tree}" -p "$parent" -m "Update for $1")"
+    git --git-dir="$EMBER_REPO" update-ref refs/heads/main "$NEXT" "$parent"
+}
+
+# Simulate partial build output on disk. The launchers report their own
+# labels so we can distinguish old Fire from the three new products. The
+# logging probes accept every build and cannot verify a compiled identity.
+seed_mixed_target() {
+    local game revision
+    for game in arena fire kings league; do
+        revision="$NEXT"
+        if [ "$game" = fire ]; then revision="$(cat "$RUN/deployed")"; fi
+        printf '#!/usr/bin/env bash\necho "%s build %s" >> "$SHIM_LOG"\n. "$EMBER_FAKE_SERVER"\n' \
+            "$game" "$revision" > "$RELEASE/$game-server"
+    done
+}
+
+for fault in first all mixed copy; do
+    # Both entry points must let the build stop on its first failure.
+    action=update
+    if [ "$fault" = all ]; then action=up; fi
+    echo "== failed source build: $action ($fault) =="
+    advance_main "$fault"
+    cp "$RUN"/server-*.pid "$RUN/deployed" "$LOCAL" "$TMP/before/"
+    book_before="$(git --git-dir="$PAGES" rev-parse refs/heads/host-book)"
+    case "$fault" in
+        first) refuse=arena-server ;;
+        all) refuse="arena-server fire-server kings-server league-server" ;;
+        mixed)
+            seed_mixed_target
+            refuse=fire-server
+            ;;
+        copy)
+            # Fire's cp must reject two names for the same file. League's
+            # final copy uses the independent wsprobe and league-probe paths.
+            ln -f "$EXAMPLES/probe" "$EXAMPLES/fire-probe"
+            refuse=""
+            ;;
+    esac
+
+    : > "$SHIM_LOG"
+    rc=0
+    EMBER_FAKE_CARGO_FAIL_PACKAGES="$refuse" bash "$DEPLOY/host.sh" "$action" > "$TMP/build.log" 2>&1 || rc=$?
+    output="$(cat "$TMP/build.log")"
+    is "$(git -C "$EMBER_HOME/src" rev-parse HEAD)" "$NEXT" "$action checked out the new revision"
+    is "$(head -n 1 "$SHIM_LOG")" "cargo [build] [--release] [-p] [arena-server] [-p] [fire-server] [-p] [kings-server] [-p] [league-server]" "the first build selected all four servers"
+    if [ "$fault" = copy ]; then
+        contains "$output" "fire-probe" "the intermediate copy failed at Fire"
+        rm "$EXAMPLES/fire-probe"
+    else
+        contains "$output" "cargo shim: refused build for ${refuse%% *}" "Cargo refused the selected package"
+    fi
+
+    # Characterize the fault: the successful final copy hides each failure.
+    # Real Kings rejects a stale commit. The stand-in accepts it, so here
+    # even a completely stale target reaches publication.
+    if [ "$fault" = all ]; then
+        is "$(grep -c 'cargo shim: refused build' "$TMP/build.log")" 5 "all five builds failed"
+    fi
+    is "$(grep -c '^cargo ' "$SHIM_LOG")" 5 "the build continued through League"
+    contains "$output" "stopping the servers" "shutdown was reached after a build failure"
+    for game in arena fire kings league; do
+        if cmp -s "$TMP/before/server-$game.pid" "$RUN/server-$game.pid"; then
+            bad "$game was not restarted"
+        else
+            ok "$game was restarted"
+        fi
+        if [ "$fault" = mixed ]; then
+            expected="$NEXT"
+            if [ "$game" = fire ]; then expected="$(cat "$TMP/before/deployed")"; fi
+            contains "$(cat "$SHIM_LOG")" "$game build $expected" "$game started from its seeded product"
+        fi
+    done
+    is "$rc" 0 "the stand-in probes let $action report success"
+    is "$(cat "$RUN/deployed")" "$NEXT" "the failed revision was recorded"
+    if [ "$(git --git-dir="$PAGES" rev-parse refs/heads/host-book)" = "$book_before" ]; then
+        bad "the book did not move"
+    else
+        ok "the failed revision reached the fixture book"
+    fi
+done
+
 echo "== a missing remote main never falls back to stale local main =="
 DEPLOYED_BEFORE="$(cat "$EMBER_HOME/run/deployed")"
 SERVER_BEFORE="$(pidof_file "$EMBER_HOME/run/server-kings.pid")"
