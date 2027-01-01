@@ -435,6 +435,7 @@ Source locations in this subsection refer to `008ec204`.
 
 ## end-game
 
+- A guard tap between client updates can disappear because the client samples guard as a held state while it saves action presses across frames without a simulation tick (`web/games/end-game/v12/main.ts.j2:484–489`, `crates/end-game/src/lib.rs:1264–1275,1336–1366,1535–1542`) — needs: measure the [fraction of uncancelled taps that produce no guard edge](end-game-combat-feedback.md#other-candidates) with guard available, by device, tap duration and frame rate, before changing which presses count.
 - Restore the original label of a reused progress bar from the helper's timer path when the page itself hides that bar during a pending transfer; keep the page's visibility choice and leave byte delivery running (`web/wasm-progress.ts.j2`, `viewFor`).
 - Exercise the archived initializer glue for every cared slot in `deploy/cared-pages.txt`, beyond the existing End Game fixture, including path, default and automatic initialization and unchanged error propagation.
 - The corrected retained-page helper lacks browser evidence across all cared layouts; needs: a staged browser check of warm cache, WebKit, blocked helper, failed download, speech and 200% zoom, verifying visible placement without moving controls and one announcement source. The narrower End Game checks below retain their specific questions and prior evidence.

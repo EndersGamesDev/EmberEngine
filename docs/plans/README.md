@@ -10,6 +10,8 @@ For shader work, start with the [migration backlog](backlog.md#shader-migration)
 
 For Julibrot, the [presentation and drag design](julibrot-presentation-and-drag.md) connects the displayed picture and its captured pixels to the [base-plane gesture](../julibrot/navigation-calculations.md). Its [browser evidence](julibrot-presentation-and-drag.md#staged-browser-check) covers two builds in one configuration.
 
+For End Game, the [combat feedback design](end-game-combat-feedback.md) distinguishes a deflected cut from a wound and separates the Castellan's slam warning into preparation and the moment to dodge.
+
 [What is this? Understanding and sharing the results](what-is-this-better.md) connects timings and partial results to the visitor’s choice to run again, download the report or send it. The design draws on the page, client and receiver code, with [staged browser checks](what-is-this-better.md#browser-acceptance-on-a-staged-build) still to run.
 
 ## Active studies
