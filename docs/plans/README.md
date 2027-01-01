@@ -10,6 +10,8 @@ For shader work, start with the [migration backlog](backlog.md#shader-migration)
 
 For Julibrot, the [presentation and drag design](julibrot-presentation-and-drag.md) connects the displayed picture and its captured pixels to the [base-plane gesture](../julibrot/navigation-calculations.md). Its [browser evidence](julibrot-presentation-and-drag.md#staged-browser-check) covers two builds in one configuration.
 
+For Heap, Layer and the Killshot and League landings, the [publication design](publish-labs-landings.md) covers visitor routes, release scope and archive contents. Follow the [staged browser procedure](publish-labs-landings.md#staged-browser-acceptance) with private hosts.
+
 For UltimateLegue, the [Court and base design](ultimate-league-objectives.md) separates Court respawns from team boons and checks the drawn fountain and core boundaries against the simulation. Its [staged browser checks](ultimate-league-objectives.md#staged-browser-acceptance) cover local practice and a private online duel.
 
 For Killshot, the [objectives and lobby recovery design](killshot-objectives-and-lobby-recovery.md) puts match progress and results in the playing view, keeps Join on the selected server and gives players a way back after a refusal or disconnect. Its [staged browser checks](killshot-objectives-and-lobby-recovery.md#staged-browser-acceptance) use private servers.
