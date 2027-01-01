@@ -102,6 +102,10 @@ fn pose(displacement: [f64; 2]) -> Pose {
 
 const fn frame(pose: &Pose) -> SceneFrame {
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 7,
         pose: *pose,
         iteration_cap: 256,

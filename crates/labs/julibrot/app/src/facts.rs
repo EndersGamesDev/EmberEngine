@@ -813,6 +813,7 @@ mod tests {
     #[test]
     fn presentation_entry_serializes_the_driver_facing_shape() {
         let entry = PresentationLedgerEntry {
+            details: ember_julibrot_present::PresentationDetails::default(),
             scene_id: Some(17),
             level: Some(RefinementLevel::Preview),
             warp_kind: WarpKind::AnchorHomography,

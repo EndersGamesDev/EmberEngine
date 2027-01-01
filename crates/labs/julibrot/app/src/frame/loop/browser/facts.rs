@@ -1,6 +1,24 @@
 use super::*;
 
 impl BrowserFrameLoop {
+    /// Observe the start of continuous visible lag, including edits before MAIN drains.
+    pub fn observe_stale_since(&self, viewer: &ViewerController) -> Option<u64> {
+        let entry = self.present_facts_ref().presentation_ledger.iter().last()?;
+        self.presented_scene_id?;
+        if entry.warp_kind != ember_julibrot_present::WarpKind::HoldStale
+            && entry.details.request_revision == Some(viewer.requested_revision())
+            && !self.presented_view_is_stale(viewer)
+            && entry.details.palette_id == viewer.requested().palette as u32
+        {
+            return None;
+        }
+        if self.stale_since_us.get().is_none() {
+            self.stale_since_us
+                .set(super::reference::monotonic_now_us());
+        }
+        self.stale_since_us.get()
+    }
+
     pub(super) fn main_epoch(&self) -> u64 {
         self.owner_epoch
     }
@@ -195,7 +213,13 @@ impl BrowserFrameLoop {
     /// Returns the latest post-fence presented zoom, when known.
     #[must_use]
     pub fn last_presented_zoom_log2(&self) -> Option<f64> {
-        self.presented_view.map(|stamp| stamp.zoom_log2)
+        let entry = self.present_facts_ref().presentation_ledger.iter().last()?;
+        self.presented_scene_id?;
+        if entry.warp_kind == ember_julibrot_present::WarpKind::HoldStale {
+            entry.details.source_zoom_log2
+        } else {
+            Some(entry.details.requested_zoom_log2)
+        }
     }
 
     /// Returns the zoom captured by the currently accepted reference orbit.

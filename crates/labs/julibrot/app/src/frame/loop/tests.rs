@@ -816,6 +816,10 @@ fn fake_scene_frame(scene: PendingFakeScene, completion_sequence: u64) -> SceneF
         basis_v: [0.0, 1.0, 0.0, 0.0],
     };
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: scene.id,
         pose: Pose {
             epoch: u64::from(scene.generation),
@@ -1652,6 +1656,7 @@ impl FakePresenter {
             .record_submission(SubmissionKind::Warp, self.next_id);
         self.warp_submissions.push(self.next_id);
         FrameReceipt {
+            offscreen_copy: false,
             refresh_id: self.surface_receipt_refresh_id.unwrap_or(job.refresh_id),
             warp_id: self.next_id,
             source_scene_id: self.pending_warp_source,
@@ -4413,6 +4418,10 @@ fn replay_present_scene() -> SceneFrame {
         basis_v: [0.0, 1.0, 0.0, 0.0],
     };
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 41,
         pose: Pose {
             epoch: 7,
@@ -7448,6 +7457,10 @@ const MEASURED_PREVIEW_EXTENT: [u32; 2] = [120, 68];
 
 fn measured_relief_scene(scene_id: u64, level: RefinementLevel, pose: &Pose) -> SceneFrame {
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id,
         pose: *pose,
         iteration_cap: 128,
@@ -8109,6 +8122,10 @@ fn anchor_trace_scene(
         .drain_hot(MEASURED_FINAL_EXTENT)
         .expect("anchor trace pose");
     SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id,
         pose,
         iteration_cap: ANCHOR_TRACE_ORBIT_LENGTH,
@@ -9183,6 +9200,10 @@ fn measured_height_drag_plan(
 ) -> WarpKind {
     let retained = measured_height_drag_pose(row, retained_height_scale);
     let frame = SceneFrame {
+        samples: ember_julibrot_present::SceneSamples {
+            main: None,
+            backdrop: None,
+        },
         scene_id: 37,
         pose: retained,
         iteration_cap: 128,
@@ -9607,7 +9628,7 @@ fn browser_kernel_transactions_own_the_lowering_and_precede_scene_submission() {
         .find("self.kernel_submission")
         .unwrap_or_else(|| unreachable!("main calls the kernel owner"));
     let main_scene = main
-        .find("self.presenter.submit_scene(slot, now_ms)")
+        .find("self.presenter.submit_sampled_scene(slot, now_ms, samples)")
         .unwrap_or_else(|| unreachable!("main calls the presenter"));
     assert!(main_kernel < main_scene);
 
@@ -9615,7 +9636,7 @@ fn browser_kernel_transactions_own_the_lowering_and_precede_scene_submission() {
         .find("self.kernel_submission")
         .unwrap_or_else(|| unreachable!("backdrop calls the kernel owner"));
     let backdrop_scene = backdrop
-        .find("self.presenter.submit_scene(slot, now_ms)")
+        .find("self.presenter.submit_sampled_scene(slot, now_ms, samples)")
         .unwrap_or_else(|| unreachable!("backdrop calls the presenter"));
     assert!(backdrop_kernel < backdrop_scene);
 
@@ -10252,4 +10273,73 @@ fn a_ladder_that_cannot_be_served_stands_down_and_says_why() {
         None,
         "new scene input retires the verdict"
     );
+}
+
+#[test]
+fn capture_requires_the_same_presentation_and_map_in_either_order() {
+    use ember_julibrot_present::{
+        FrameReadback, FrameReadbackRoute, PresentationDetails, PresentationLedgerEntry,
+    };
+    let route = FrameReadbackRoute::OffscreenRerender;
+    let copy = FrameReadback {
+        width: 1,
+        height: 1,
+        warp_id: 19,
+        scene_id: None,
+        route,
+        rgba: vec![0, 0, 0, 255],
+    };
+    let mut entry = PresentationLedgerEntry {
+        scene_id: None,
+        level: None,
+        warp_kind: ember_julibrot_present::WarpKind::ClearOnly,
+        requested_centre_px: None,
+        anchor_px: None,
+        details: PresentationDetails {
+            warp_id: 19,
+            surface_extent: [1, 1],
+            ..PresentationDetails::default()
+        },
+    };
+    for map_first in [true, false] {
+        let mut capture = super::FrameCapture::new(route);
+        assert!(capture.arm());
+        assert!(!capture.arm());
+        capture.bind(19);
+        if map_first {
+            capture.map(copy.clone());
+        } else {
+            capture.present(&entry, 17);
+        }
+        assert!(capture.take().is_none());
+        assert!(!capture.arm());
+        if map_first {
+            capture.present(&entry, 17);
+        } else {
+            capture.map(copy.clone());
+        }
+        for next in 20..30 {
+            let mut later = entry;
+            later.details.warp_id = next;
+            capture.present(&later, 18);
+        }
+        assert_eq!(capture.presented, Some((entry, 17)));
+        assert!(!capture.arm());
+        assert_eq!(capture.take(), Some(copy.clone()));
+        assert!(capture.take().is_none());
+        assert!(capture.arm());
+        capture.bind(19);
+        capture.map(copy.clone());
+        capture.fail("dropped".into());
+        assert!(capture.take().is_none());
+        assert!(capture.arm());
+        assert!(capture.refusal.is_none());
+        capture.bind(19);
+        entry.scene_id = Some(37);
+        capture.present(&entry, 17);
+        capture.map(copy.clone());
+        assert!(capture.take().is_none());
+        assert!(capture.refusal.is_some());
+        entry.scene_id = None;
+    }
 }

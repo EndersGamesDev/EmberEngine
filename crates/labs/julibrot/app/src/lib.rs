@@ -196,8 +196,8 @@ impl App {
     }
 
     /// Arms one copy of the next presented frame; the copy itself is taken at present time.
-    pub const fn request_frame_capture(&mut self) {
-        self.frame_loop.arm_frame_capture();
+    pub fn request_frame_capture(&mut self) -> bool {
+        self.frame_loop.arm_frame_capture()
     }
 
     /// Takes the completed frame copy, leaving nothing behind for a second caller.
@@ -534,8 +534,11 @@ mod wasm_entry {
     #[wasm_bindgen]
     pub fn app_request_frame_capture() -> Result<(), JsValue> {
         with_app_mut(|app| {
-            app.request_frame_capture();
-            Ok(())
+            if app.request_frame_capture() {
+                Ok(())
+            } else {
+                Err(JsValue::from_str("a frame capture is already outstanding"))
+            }
         })
     }
 

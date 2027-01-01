@@ -78,6 +78,8 @@ pub struct FrameReadback {
     pub route: FrameReadbackRoute,
     /// The completed scene the presentation pass was reading when the copy was encoded.
     pub scene_id: Option<u64>,
+    /// Warp whose shade pass supplied these bytes.
+    pub warp_id: u64,
     /// Packed RGBA bytes, `width * height * 4` of them, first row first.
     pub rgba: Vec<u8>,
 }
@@ -98,6 +100,7 @@ pub(super) struct EncodedFrameReadback {
     bytes_per_row: u32,
     order: ChannelOrder,
     route: FrameReadbackRoute,
+    warp_id: u64,
     scene_id: Option<u64>,
 }
 
@@ -119,6 +122,7 @@ impl EncodedFrameReadback {
             bytes_per_row: self.bytes_per_row,
             order: self.order,
             route: self.route,
+            warp_id: self.warp_id,
             scene_id: self.scene_id,
             signal,
         }
@@ -131,6 +135,7 @@ pub(super) struct PendingFrameReadback {
     bytes_per_row: u32,
     order: ChannelOrder,
     route: FrameReadbackRoute,
+    warp_id: u64,
     scene_id: Option<u64>,
     signal: MapSignal,
 }
@@ -154,6 +159,21 @@ impl Presenter {
     /// Returns a typed refusal when a copy is already in flight, when the texture cannot be a copy
     /// source, when its extent is zero, or when its format is not an eight-bit four-channel one.
     pub fn request_frame_readback(&mut self, texture: &wgpu::Texture) -> Result<(), PresentError> {
+        let (warp_id, entry) = self
+            .pending_presentation
+            .as_ref()
+            .ok_or(PresentError::Device {
+                operation: "copy a frame without a pending presentation",
+            })?;
+        self.copy_surface(texture, *warp_id, entry.scene_id)
+    }
+
+    pub(super) fn copy_surface(
+        &mut self,
+        texture: &wgpu::Texture,
+        warp_id: u64,
+        scene_id: Option<u64>,
+    ) -> Result<(), PresentError> {
         if self.frame_readback.is_some() {
             return Err(PresentError::Device {
                 operation: "request a frame copy while one is in flight",
@@ -176,7 +196,8 @@ impl Presenter {
             texture,
             extent,
             FrameReadbackRoute::Surface,
-            self.facts.completed_scene_id,
+            warp_id,
+            scene_id,
         )?;
         self.queue.submit([encoder.finish()]);
         self.frame_readback = Some(copy.map());
@@ -253,6 +274,7 @@ impl Presenter {
                 pending.buffer.unmap();
                 let extent = pending.extent;
                 let route = pending.route;
+                let warp_id = pending.warp_id;
                 let scene_id = pending.scene_id;
                 self.frame_readback = None;
                 if rgba.len() != packed_bytes(extent) {
@@ -264,6 +286,7 @@ impl Presenter {
                     width: extent[0],
                     height: extent[1],
                     route,
+                    warp_id,
                     scene_id,
                     rgba,
                 }))
@@ -287,6 +310,8 @@ impl Presenter {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         extent: [u32; 2],
+        warp_id: u64,
+        scene_id: Option<u64>,
     ) -> Result<EncodedFrameReadback, PresentError> {
         if self.frame_readback.is_some() {
             return Err(PresentError::Device {
@@ -320,7 +345,8 @@ impl Presenter {
             &target.texture,
             extent,
             FrameReadbackRoute::OffscreenRerender,
-            self.facts.completed_scene_id,
+            warp_id,
+            scene_id,
         )
     }
 
@@ -328,6 +354,13 @@ impl Presenter {
     pub(super) fn retain_encoded_readback(&mut self, copy: EncodedFrameReadback) {
         self.frame_readback_armed = false;
         self.frame_readback = Some(copy.map());
+    }
+
+    /// Release any unconsumed renderer-side part of a capture.
+    pub fn cancel_frame_readback(&mut self) {
+        self.disarm_offscreen_frame_readback();
+        self.abandon_frame_readback();
+        self.frame_readback_refusal = None;
     }
 
     /// Clears an arming whose capture could not be encoded, so the next one is not blocked.
@@ -375,6 +408,7 @@ fn encode_copy(
     texture: &wgpu::Texture,
     extent: [u32; 2],
     route: FrameReadbackRoute,
+    warp_id: u64,
     scene_id: Option<u64>,
 ) -> Result<EncodedFrameReadback, PresentError> {
     let order = channel_order(texture.format()).ok_or(PresentError::Device {
@@ -426,6 +460,7 @@ fn encode_copy(
         bytes_per_row,
         order,
         route,
+        warp_id,
         scene_id,
     })
 }

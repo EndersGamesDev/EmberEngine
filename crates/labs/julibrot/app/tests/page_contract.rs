@@ -923,10 +923,7 @@ fn page_facts_carry_every_contract_field_without_fake_aggregate_counts() {
             < arrivals.find("acceptance.finish_reference_submission("),
         "the arrival is processed before its submission is finished"
     );
-    assert!(FRAME.contains(
-        "super::warp_presents_requested_view(
-                            frame_loop.presenter.facts().warp_kind,"
-    ));
+    assert!(FRAME.contains("super::warp_presents_requested_view(entry.warp_kind)"));
     assert!(FACTS.contains("last_draft_skip_reason: loop_facts.last_draft_skip_reason()"));
     assert!(FACTS.contains("relief_redraw_count: present.relief_redraw_count"));
     assert!(FACTS.contains("warp_hold_count: present.warp_hold_count"));
@@ -1297,7 +1294,7 @@ fn the_presented_frame_is_read_back_without_a_context_flag() {
         .find("BrowserRuntime::present_surface_capturing(frame, |texture| {")
         .expect("the copy is offered at present time");
     let present = surface_lowering
-        .find("presenter.record_presented(measurement.id);")
+        .find("presenter.record_presented_observation(")
         .expect("the resolved surface is recorded after presentation");
     assert!(capture < present);
     let present_lowering = FRAME
@@ -1333,7 +1330,7 @@ fn the_presented_frame_is_read_back_without_a_context_flag() {
         .find("encode_shade(&mut encoder, &self.gpu, state.surface_view);")
         .expect("the presentation encodes the shade pass");
     let capture_encode = WARP_SUBMIT
-        .find("self.encode_offscreen_capture(&mut encoder, extent)")
+        .find("self.encode_offscreen_capture(")
         .expect("the capture is encoded in the presentation submission");
     let submit = WARP_SUBMIT
         .find("self.queue.submit([encoder.finish()]);")
@@ -1481,7 +1478,7 @@ fn a_finished_picture_is_finished_at_the_current_view_and_not_merely_at_a_delive
     // The two new readings come from what was PRESENTED, not from what was last submitted: the
     // submitted source says what is being drawn and only the presented one says what is being
     // looked at.
-    assert!(FRAME.contains("self.frame_loop.presented_scene_id = measurement.source_scene_id;"));
+    assert!(FRAME.contains("self.frame_loop.presented_scene_id = entry.scene_id;"));
     assert!(FACTS.contains("presented_scene_is_completed: present.completed_scene_id.is_some()"));
     assert!(FACTS.contains("loop_facts.presented_scene_id() == present.completed_scene_id,"));
     assert!(FACTS.contains("ember_julibrot_present::WarpKind::HoldStale"));

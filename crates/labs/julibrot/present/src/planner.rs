@@ -1625,6 +1625,10 @@ mod tests {
 
     fn frame(pose: &Pose) -> SceneFrame {
         SceneFrame {
+            samples: crate::SceneSamples {
+                main: None,
+                backdrop: None,
+            },
             scene_id: 3,
             pose: *pose,
             iteration_cap: 256,

@@ -2029,8 +2029,94 @@ impl<P: WorkerServicePort> WorkerServiceOwner<P> {
     }
 }
 
+/// One request. A map and a surface return may arrive in either order.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug)]
+struct FrameCapture<S> {
+    route: ember_julibrot_present::FrameReadbackRoute,
+    armed: bool,
+    warp_id: Option<u64>,
+    mapped: Option<ember_julibrot_present::FrameReadback>,
+    presented: Option<(ember_julibrot_present::PresentationLedgerEntry, S)>,
+    refusal: Option<String>,
+    in_flight_since_ms: Option<f64>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<S> FrameCapture<S> {
+    const fn new(route: ember_julibrot_present::FrameReadbackRoute) -> Self {
+        Self {
+            route,
+            armed: false,
+            warp_id: None,
+            mapped: None,
+            presented: None,
+            refusal: None,
+            in_flight_since_ms: None,
+        }
+    }
+
+    fn arm(&mut self) -> bool {
+        if self.armed || self.warp_id.is_some() {
+            return false;
+        }
+        self.refusal = None;
+        self.armed = true;
+        true
+    }
+
+    const fn bind(&mut self, warp_id: u64) {
+        self.armed = false;
+        self.warp_id = Some(warp_id);
+    }
+
+    fn fail(&mut self, cause: String) {
+        *self = Self::new(self.route);
+        self.refusal = Some(cause);
+    }
+
+    fn map(&mut self, frame: ember_julibrot_present::FrameReadback) {
+        self.in_flight_since_ms = None;
+        if Some(frame.warp_id) != self.warp_id || frame.route != self.route {
+            self.fail("frame copy did not match the bound warp and route".into());
+            return;
+        }
+        self.mapped = Some(frame);
+        self.check_source();
+    }
+
+    fn present(&mut self, entry: &ember_julibrot_present::PresentationLedgerEntry, stamp: S) {
+        if self.warp_id == Some(entry.details.warp_id) {
+            self.presented = Some((*entry, stamp));
+            self.check_source();
+        }
+    }
+
+    fn check_source(&mut self) {
+        if let (Some(copy), Some((entry, _))) = (&self.mapped, &self.presented)
+            && (copy.scene_id != entry.scene_id
+                || [copy.width, copy.height] != entry.details.surface_extent)
+        {
+            self.fail("frame copy did not match the presented source and extent".into());
+        }
+    }
+
+    fn ready(&self) -> Option<&ember_julibrot_present::FrameReadback> {
+        self.presented.as_ref()?;
+        self.mapped.as_ref()
+    }
+
+    fn take(&mut self) -> Option<ember_julibrot_present::FrameReadback> {
+        self.ready()?;
+        self.presented = None;
+        self.warp_id = None;
+        self.mapped.take()
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
+    use super::FrameCapture;
     use ember_julibrot_kernels::{
         DispatchFacts, EscapeGrid, GridExtent, JulibrotKernels, KernelError, KernelMode,
         OUTPUT_PAGE_SIDE, PAIRED_KERNEL_UNIFORM_BYTES, ReferenceOrbitInput, RefinementLevel,
@@ -2107,6 +2193,7 @@ mod browser {
 
     #[derive(Debug)]
     struct AcceptedReferenceReceipt {
+        handle: OrbitHandle,
         lease: super::ReferenceLeaseIdentity,
         view_centre: BigCentre,
         verification: ember_julibrot_worker::ReferenceVerification,
@@ -2496,12 +2583,15 @@ mod browser {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct BackdropReady {
+        scene_id: u64,
+        sample: ember_julibrot_present::SceneSample,
         stamp: ViewStamp,
         map: PoseMap,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct BackdropFlight {
+        sample: ember_julibrot_present::SceneSample,
         scene_id: u64,
         stamp: ViewStamp,
         map: PoseMap,
@@ -2540,15 +2630,11 @@ mod browser {
     /// The copy is on request only and never per frame: it costs a full surface-sized transfer,
     /// 2,073,600 bytes at 960 by 540, and a frame loop that paid that every turn would be measuring
     /// its own readback rather than the picture.
-    #[derive(Debug)]
-    struct FrameCapture {
-        armed: bool,
-        route: ember_julibrot_present::FrameReadbackRoute,
-        ready: Option<ember_julibrot_present::FrameReadback>,
-        refusal: Option<String>,
-        /// When the copy in flight was handed to the renderer, so a map that never fires can be
-        /// abandoned with a reason instead of holding its buffer and the loop forever.
-        in_flight_since_ms: Option<f64>,
+    #[derive(Clone, Copy, Debug)]
+    struct SubmittedView {
+        warp_id: u64,
+        stamp: ViewStamp,
+        revision: u64,
     }
 
     /// Browser-only owner of the heap, kernels, worker endpoint, presenter, and frame schedule.
@@ -2591,7 +2677,7 @@ mod browser {
         frame_policy: FramePolicyTracker,
         last_dispatch: Option<DispatchFacts>,
         last_warp_source: Option<u64>,
-        pending_warp_view: Option<(u64, ViewStamp)>,
+        pending_warp_view: Option<SubmittedView>,
         presented_view: Option<ViewStamp>,
         /// The scene the image now on the canvas was warped from.
         ///
@@ -2608,7 +2694,8 @@ mod browser {
         map_condition_number: f64,
         edge_on: bool,
         facts_pose: (PoseMap, [u32; 2]),
-        frame_capture: FrameCapture,
+        frame_capture: FrameCapture<ViewStamp>,
+        stale_since_us: std::cell::Cell<Option<u64>>,
     }
 
     struct BrowserRefreshTurn<'a> {
@@ -2638,8 +2725,8 @@ mod browser {
     /// Browser lowering over the runtime-owned surface and presenter's warp encoder.
     struct BrowserSurfaceResolution<'a> {
         runtime: &'a mut BrowserRuntime,
-        presenter: &'a mut Presenter,
-        frame_capture: &'a mut FrameCapture,
+        owner: &'a mut BrowserFrameLoop,
+        viewer: &'a ViewerController,
     }
 
     impl SurfacePort for BrowserSurfaceResolution<'_> {
@@ -2662,7 +2749,8 @@ mod browser {
             let view = frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            self.presenter
+            self.owner
+                .presenter
                 .frame(
                     FrameState {
                         surface_view: &view,
@@ -2705,19 +2793,54 @@ mod browser {
             else {
                 return;
             };
-            let presenter = &mut *self.presenter;
-            let capture = &mut *self.frame_capture;
+            let id = measurement.id;
+            let pending = self
+                .owner
+                .pending_warp_view
+                .filter(|submitted| submitted.warp_id == id);
+            let current = pending.is_some_and(|submitted| {
+                submitted.revision == self.viewer.requested_revision()
+                    && submitted
+                        .stamp
+                        .render_equivalent(self.owner.view_stamp(self.viewer))
+            });
+            let presenter = &mut self.owner.presenter;
+            let capture = &mut self.owner.frame_capture;
+            let draw = presenter.pending_draw(id);
+            let matched = pending.is_some()
+                && draw.is_some_and(|entry| entry.scene_id == measurement.source_scene_id);
+            let stale = draw.is_some_and(|entry| {
+                entry.scene_id.is_some()
+                    && (!current
+                        || entry.warp_kind == ember_julibrot_present::WarpKind::HoldStale
+                        || entry.details.palette_id != self.viewer.requested().palette as u32)
+            });
             BrowserRuntime::present_surface_capturing(frame, |texture| {
                 if !arming.surface_due() {
                     return;
                 }
-                capture.armed = false;
+                if !matched {
+                    capture.fail("surface did not match the submitted warp".into());
+                    return;
+                }
                 match presenter.request_frame_readback(texture) {
-                    Ok(()) => capture.refusal = None,
-                    Err(error) => capture.refusal = Some(error.to_string()),
+                    Ok(()) => capture.bind(id),
+                    Err(error) => capture.fail(error.to_string()),
                 }
             });
-            presenter.record_presented(measurement.id);
+            let now = reference::monotonic_now_us();
+            let since = if stale {
+                self.owner.stale_since_us.get().or(now)
+            } else {
+                None
+            };
+            self.owner.stale_since_us.set(since);
+            // The surface was presented even if its request or source did not match.
+            // Keep the draw as evidence, but withhold the revision so it cannot settle.
+            let revision = pending
+                .filter(|_| matched)
+                .map(|submitted| submitted.revision);
+            presenter.record_presented_observation(id, revision, now, since);
         }
 
         fn drop_frame(&mut self, _frame: Self::Frame) {}
@@ -2741,11 +2864,17 @@ mod browser {
             if let Err(error) = self.runtime.check_device("Julibrot refresh") {
                 let mut port = BrowserSurfaceResolution {
                     runtime: self.runtime,
-                    presenter: &mut self.frame_loop.presenter,
-                    frame_capture: &mut self.frame_loop.frame_capture,
+                    owner: self.frame_loop,
+                    viewer: self.viewer,
                 };
                 self.surface_resolution
                     .resolve(&mut port, SurfaceResolutionEvent::DeviceFailed)?;
+                if let Some(pending) = self.frame_loop.pending_warp_view {
+                    self.frame_loop.discard_warp(pending.warp_id);
+                }
+                self.frame_loop.stale_since_us.set(None);
+                self.frame_loop.presenter.cancel_frame_readback();
+                self.frame_loop.frame_capture.fail(error.to_string());
                 return Err(error);
             }
             self.frame_loop.refresh_id = self
@@ -2753,6 +2882,7 @@ mod browser {
                 .refresh_id
                 .checked_add(1)
                 .ok_or(AppError::GenerationExhausted)?;
+            self.frame_loop.observe_stale_since(self.viewer);
             self.frame_loop.drain_frame_capture(self.now_ms);
             Ok(())
         }
@@ -3017,8 +3147,8 @@ mod browser {
                 let submission = {
                     let mut port = BrowserSurfaceResolution {
                         runtime,
-                        presenter: &mut frame_loop.presenter,
-                        frame_capture: &mut frame_loop.frame_capture,
+                        owner: frame_loop,
+                        viewer,
                     };
                     self.surface_resolution.submit(&mut port, job)
                 };
@@ -3033,11 +3163,13 @@ mod browser {
                         ) {
                             frame_loop.prepared_level = None;
                         }
-                        if super::warp_presents_requested_view(
-                            frame_loop.presenter.facts().warp_kind,
-                        ) {
-                            frame_loop.pending_warp_view =
-                                Some((receipt.warp_id, frame_loop.view_stamp(viewer)));
+                        frame_loop.pending_warp_view = Some(SubmittedView {
+                            warp_id: receipt.warp_id,
+                            stamp: frame_loop.view_stamp(viewer),
+                            revision: viewer.requested_revision(),
+                        });
+                        if receipt.offscreen_copy {
+                            frame_loop.frame_capture.bind(receipt.warp_id);
                         }
                         frame_loop.loop_state.warp_submitted();
                     }
@@ -3262,13 +3394,8 @@ mod browser {
                 map_condition_number: initial_horizon.condition_number,
                 edge_on: initial_horizon.edge_on,
                 facts_pose: (map, grid_extent),
-                frame_capture: FrameCapture {
-                    armed: false,
-                    route: runtime.facts().frame_copy_route,
-                    ready: None,
-                    refusal: None,
-                    in_flight_since_ms: None,
-                },
+                frame_capture: FrameCapture::new(runtime.facts().frame_copy_route),
+                stale_since_us: std::cell::Cell::new(None),
             };
             Ok(frame_loop)
         }
@@ -3284,16 +3411,36 @@ mod browser {
         /// Arming is not a copy: the surface image exists only between its acquisition and its
         /// presentation, so the request waits for the turn that presents a frame and is taken
         /// there. A second arming while one is already outstanding is the same one request.
-        pub const fn arm_frame_capture(&mut self) {
-            self.frame_capture.armed = true;
+        pub fn arm_frame_capture(&mut self) -> bool {
+            self.frame_capture.arm()
+        }
+
+        /// Release an outstanding driver request, including an unsubmitted copy.
+        pub fn cancel_frame_capture(&mut self) {
+            self.presenter.cancel_frame_readback();
+            self.frame_capture = FrameCapture::new(self.frame_capture.route);
+        }
+
+        fn discard_warp(&mut self, id: u64) {
+            self.presenter.discard_presentation(id);
+            if self
+                .pending_warp_view
+                .is_some_and(|pending| pending.warp_id == id)
+            {
+                self.pending_warp_view = None;
+            }
+            if self.frame_capture.warp_id == Some(id) {
+                self.presenter.cancel_frame_readback();
+                self.frame_capture
+                    .fail("captured warp was dropped before presentation".into());
+            }
         }
 
         /// Reports whether an armed or in-flight frame copy still needs turns of the loop.
         #[must_use]
         pub fn frame_capture_turning(&self) -> bool {
             self.frame_capture.armed
-                || self.presenter.offscreen_frame_readback_armed()
-                || self.presenter.frame_readback_pending()
+                || (self.frame_capture.warp_id.is_some() && self.frame_capture.ready().is_none())
         }
 
         /// Reports which route a copy takes on this device.
@@ -3307,30 +3454,26 @@ mod browser {
         pub fn frame_capture_ready_route(
             &self,
         ) -> Option<ember_julibrot_present::FrameReadbackRoute> {
-            self.frame_capture.ready.as_ref().map(|frame| frame.route)
+            self.frame_capture.ready().map(|frame| frame.route)
         }
 
         /// Reports the completed scene the copy waiting to be taken was drawn from.
         #[must_use]
         pub fn frame_capture_scene_id(&self) -> Option<u64> {
-            self.frame_capture
-                .ready
-                .as_ref()
-                .and_then(|frame| frame.scene_id)
+            self.frame_capture.ready().and_then(|frame| frame.scene_id)
         }
 
         /// Reports whether a copy is armed or in flight and has not yet been taken.
         #[must_use]
         pub fn frame_capture_pending(&self) -> bool {
-            self.frame_capture_turning() && self.frame_capture.ready.is_none()
+            self.frame_capture_turning() && self.frame_capture.ready().is_none()
         }
 
         /// Returns the extent of the copy that is waiting to be taken.
         #[must_use]
         pub fn frame_capture_extent(&self) -> Option<[u32; 2]> {
             self.frame_capture
-                .ready
-                .as_ref()
+                .ready()
                 .map(|frame| [frame.width, frame.height])
         }
 
@@ -3342,7 +3485,7 @@ mod browser {
 
         /// Takes the completed copy, leaving nothing behind for a second caller.
         pub fn take_frame_capture(&mut self) -> Option<ember_julibrot_present::FrameReadback> {
-            self.frame_capture.ready.take()
+            self.frame_capture.take()
         }
 
         /// Collects a completed copy without waiting on one that is still in flight.
@@ -3351,7 +3494,7 @@ mod browser {
         /// here is what stops an armed copy from ending as a silent absence rather than a cause.
         fn drain_frame_capture(&mut self, now_ms: f64) {
             if let Some(refusal) = self.presenter.take_frame_readback_refusal() {
-                self.frame_capture.refusal = Some(refusal.to_string());
+                self.frame_capture.fail(refusal.to_string());
                 self.frame_capture.in_flight_since_ms = None;
             }
             if !self.presenter.frame_readback_pending() {
@@ -3368,20 +3511,18 @@ mod browser {
                         && self.presenter.abandon_frame_readback()
                     {
                         self.frame_capture.in_flight_since_ms = None;
-                        self.frame_capture.refusal = Some(format!(
+                        self.frame_capture.fail(format!(
                             "the frame copy was abandoned: its map did not complete within {:.0} ms",
                             crate::FRAME_CAPTURE_DEADLINE_MS
                         ));
                     }
                 }
                 Ok(Some(frame)) => {
-                    self.frame_capture.refusal = None;
-                    self.frame_capture.in_flight_since_ms = None;
-                    self.frame_capture.ready = Some(frame);
+                    self.frame_capture.map(frame);
                 }
                 Err(error) => {
                     self.frame_capture.in_flight_since_ms = None;
-                    self.frame_capture.refusal = Some(error.to_string());
+                    self.frame_capture.fail(error.to_string());
                 }
             }
         }
@@ -3403,7 +3544,6 @@ mod browser {
                 return;
             }
             self.presenter.arm_offscreen_frame_readback();
-            self.frame_capture.armed = false;
         }
 
         /// # Errors
@@ -3523,6 +3663,8 @@ mod browser {
                 };
                 backdrop.in_flight = None;
                 backdrop.ready = Some(BackdropReady {
+                    scene_id: flight.scene_id,
+                    sample: flight.sample,
                     stamp: flight.stamp,
                     map: flight.map,
                 });
@@ -3595,21 +3737,43 @@ mod browser {
             let effect = {
                 let mut port = BrowserSurfaceResolution {
                     runtime: self.runtime,
-                    presenter: &mut self.frame_loop.presenter,
-                    frame_capture: &mut self.frame_loop.frame_capture,
+                    owner: self.frame_loop,
+                    viewer: self.viewer,
                 };
                 self.surface_resolution.resolve(&mut port, transaction)
             }?;
             let presented = effect.presented;
             if presented {
                 // What is now on the canvas, as opposed to what was last submitted.
-                self.frame_loop.presented_scene_id = measurement.source_scene_id;
-                if let Some((warp_id, stamp)) = self.frame_loop.pending_warp_view
-                    && warp_id == measurement.id
-                {
-                    self.frame_loop.pending_warp_view = None;
-                    self.frame_loop.presented_view = Some(stamp);
+                let entry = self
+                    .frame_loop
+                    .presenter
+                    .facts_ref()
+                    .presentation_ledger
+                    .iter()
+                    .last()
+                    .copied();
+                let pending = self.frame_loop.pending_warp_view.take();
+                if let Some((entry, submitted)) = entry.zip(pending).filter(|(entry, submitted)| {
+                    entry.details.warp_id == measurement.id
+                        && submitted.warp_id == measurement.id
+                        && entry.details.request_revision == Some(submitted.revision)
+                        && measurement.source_scene_id == entry.scene_id
+                }) {
+                    self.frame_loop.presented_scene_id = entry.scene_id;
+                    if super::warp_presents_requested_view(entry.warp_kind) {
+                        self.frame_loop.presented_view = Some(submitted.stamp);
+                    }
+                    self.frame_loop
+                        .frame_capture
+                        .present(&entry, submitted.stamp);
+                } else {
+                    self.frame_loop.presented_scene_id = None;
+                    self.frame_loop.presented_view = None;
+                    self.frame_loop.discard_warp(measurement.id);
                 }
+            } else {
+                self.frame_loop.discard_warp(measurement.id);
             }
             Ok(presented)
         }
@@ -3659,17 +3823,11 @@ mod browser {
                 };
                 let mut port = BrowserSurfaceResolution {
                     runtime: self.runtime,
-                    presenter: &mut self.frame_loop.presenter,
-                    frame_capture: &mut self.frame_loop.frame_capture,
+                    owner: self.frame_loop,
+                    viewer: self.viewer,
                 };
                 self.surface_resolution.resolve(&mut port, transaction)?;
-                if self
-                    .frame_loop
-                    .pending_warp_view
-                    .is_some_and(|pending| pending.0 == id)
-                {
-                    self.frame_loop.pending_warp_view = None;
-                }
+                self.frame_loop.discard_warp(id);
             }
             match outcome.class {
                 RefusalClass::Device => {
