@@ -1,6 +1,6 @@
 # End Game
 
-Version 11.0.0, Weight and Impact, is a single-player dark fantasy castle built on Ember. The player escapes a prison cell, retrieves the greatsword, defeats the warden and opens the far gate. Exploration continues through the lower passage, great hall, garden, battlements and tower. Rules and material physics live in `end-game-core`; this client owns scene construction, input translation, the camera and presentation.
+End Game 12 (Parry and Impact) is a single-player dark fantasy castle escape built on Ember. The player escapes a prison cell, retrieves the greatsword, defeats the warden and opens the far gate. Exploration continues through the lower passage, great hall, garden, battlements and tower. Rules and material physics live in `end-game-core`; this client owns scene construction, input translation, the camera and presentation.
 
 Build the browser game from PowerShell with `& ./tools/end-game/build.ps1` at the repository root, then serve `web/` and open `games/end-game/v12/`. Run the native client with `cargo run -p end-game --bin end-game-app`. Builds run at Idle priority through the helper. Native player launches take focus; unattended captures use `EMBER_CAPTURE_PATH` and disable activation and input capture.
 
