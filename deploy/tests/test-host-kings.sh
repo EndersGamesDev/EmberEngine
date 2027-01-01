@@ -17,6 +17,11 @@
 # a lifecycle that already runs.
 set -euo pipefail
 
+# A hook's GIT_DIR can override git -C and redirect fixture writes to the
+# caller's repository. Clear Git's local settings before touching any repo.
+git_vars="$(git rev-parse --local-env-vars)"
+unset -v ${git_vars:?}
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEPLOY="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$DEPLOY/.." && pwd)"
