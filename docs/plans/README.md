@@ -17,3 +17,4 @@ This table is the complete index of active studies; implementation plans and com
 |[Pointer release](pointer-release.md)|The Escape fullscreen/release/menu ladder, browser limits, free-pointer control policy, and live-versus-archived rollout choices.|
 |[Typed web stages](typed-web-study.md)|Which browser, worker and Node scripts consume Rust declarations, what catches drift and when moving behaviour into Rust could pay.|
 |[Julibrot rendered tiles](../julibrot/tiled-reprojection.md)|When the 2D projection needs depth-bearing views, how they fill coverage and what remains to prove on the browser floor.|
+|[Repository refactor](repository-refactor.md#the-layout-decision)|How to protect running hosts, make path readers tolerate both layouts, move one product at a time and decide whether to classify shared packages by name or by directory.|
