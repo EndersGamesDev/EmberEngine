@@ -10,4 +10,6 @@ The [Julibrot lab guide](julibrot-lab.md) introduces the projection and its [doc
 
 The [repository shader policy](shaders.md) covers Rust inputs, validation, current clients and migration exceptions. [Julibrot's shader note](julibrot/shaders.md) describes the upstream implementation and its remaining ports.
 
+The [typed web design](plans/typed-web-study.md) maps each browser, worker and Node surface to its generated inputs, coverage limits and remaining choices.
+
 The [minimum device requirements](minimum-requirements.md) own the browser substrate invariant; the [WebGL2 conformance design](webgl2-design.md) describes the engine and diagnostic migration, checks and release boundaries.

@@ -1,3 +1,3 @@
 # Generator source
 
-The library collects the six compiler-owned registration feeds, lowers their descriptors to template context, renders schemas and checked behaviour templates, writes the SHA-scoped and fixed compiler trees and maps rendered diagnostics back to tracked template coordinates. The binary selects generation or diagnostic mapping and resolves the source identifier for generation.
+The library collects the [registered feeds](lib.rs) (lines 2056–2107), renders the [compiler inputs](../templates/) and schemas, and writes the source-specific and fixed trees (`lib.rs:1790–1953`). The binary selects generation or diagnostic mapping and resolves the source identity (`main.rs:10–63`). See the [generator guide](../README.md) for the template rules.
