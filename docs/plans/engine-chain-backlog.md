@@ -39,7 +39,7 @@ The engine is a compiler from world descriptions to GPU tables and the render lo
 |Label|Cost|Evidence|
 |---|---|---|
 |EK-01|The raster ceiling of an integrated GPU: a few million small triangles per frame at 60 fps|The competition's 1.8× spread across four architectures; the lattice at about 47,600 edges per millisecond|
-|EK-02|The wgpu bundle weight, about 4.5 MB of wasm, mostly the shader translator|The raw-GL entry at about 200 KB against every wgpu entry near 4 MB|
+|EK-02|The wgpu wasm footprint was estimated at about 4.5 MB. The shader translator's share is unknown.|The comparison recorded in `29369114` on 2026-09-02 puts the raw GL entry near 200 KB and the wgpu entries near 4 MB. It gives no matching build IDs or measurement dates and compares whole programs. The [Arena measurement](../shaders.md#measured-cost) concerns runtime generation separately.|
 |EK-03|Fragment compute is gather-only: no scatter, no atomics, no indirect draw on WebGL2|Dialect v2's forbidden-construct list; draw merging is same-mesh instancing plus binning|
 |EK-04|One format and filter per heap and a fixed small number of heap classes, bounded by the fragment stage's sixteen texture units|`docs/gpu-resource-heap.md` §2|
 
@@ -53,7 +53,7 @@ The engine is a compiler from world descriptions to GPU tables and the render lo
 |EO-04|The engine design document: the AST-to-DAG compiler, the two petgraph DAGs with double drains and swaps, the credit-based channel as the engine's producer API, the hot ring for camera and late-latched objects, the migration of the arena renderer from fixed mesh ids to handles, one tier at a time with a measured reason each — DESIGNED; evidence: `docs/engine-design.md`|EO-03; the Julibrot's evidence|
 |EO-05|The arena as the first engine customer: mesh table in the heap, instance records with handles, the warp pass presenting the arena, the simulation AST in a worker over the transfer channel|EO-04|
 |EO-06|A capability matrix across real low-specification devices, since the whole point is the devices where the surprises live|a device pool|
-|EO-07|Bundle-size work: measure what the translator costs, trim features, decide whether a precompiled shader path is worth its complexity|EK-02|
+|EO-07|Measure translator cost separately from template generation on matched builds and trim unused features. Is a precompiled shader path worth its complexity and a change to the [runtime rendering rule](../shaders.md#upstream-and-mechanism)? The engine's two contexts use only compile-time Rust items today. A build-time render could use those items and ship the same bytes that native tests validate. The browser would no longer run the template renderer itself, and the resulting module could not take runtime inputs such as Heap's descriptor capacity (`crates/ember-engine/src/shader_templates.rs:10–112`, `crates/labs/heap/src/wasm.rs:272–280,685–711`, `crates/labs/heap/src/kernels.rs:26–27` at `3afa557f`).|EK-02|
 |EO-08|Replay from recorded edit batches: every lock-boundary message is already serialized bytes with an epoch, so recording them makes any frame reproducible; build it before the DAGs, not after|EO-04|
 
 ## 5. Where the code lives today
