@@ -1,9 +1,5 @@
 # Julibrot mathematics
 
-`ember-julibrot-math` is the CPU source of truth for Julibrot coordinates, five-dimensional slices, navigation, arbitrary-precision reference orbits, perturbation, projection, morphing, and retained-frame reprojection.
+This crate supplies CPU algebra and numerical references for the [2D slice and its lifted projection](../../../../docs/julibrot/math.md). The app, worker, kernels and presenter use the same coordinate definitions.
 
-The app, worker, kernels, and presenter consume its value types and pure functions so precision selection and coordinate meaning are established once before platform or GPU lowering.
-
-Astro-float is confined here; consumers receive typed exact encodings, split binary32 values, maps, poses, orbit records, and explicit errors rather than depending on a bignum implementation.
-
-The coordinate model, precision ledger, reference policy, and numerical verification duties are defined in [`../../../../docs/julibrot/math.md`](../../../../docs/julibrot/math.md) and [`../../../../docs/julibrot/precision-ledger.md`](../../../../docs/julibrot/precision-ledger.md).
+The [precision ledger](../../../../docs/julibrot/precision-ledger.md) explains when an approximation is meaningful. The [navigation inventory](../../../../docs/julibrot/navigation-calculations.md) distinguishes the stored camera from orbit arithmetic and renderer inputs.
