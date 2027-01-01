@@ -216,7 +216,7 @@ The compiler-owned boundary foundation now describes every Rust protocol, loader
 
 The typed web generation study measures 127 current scripts plus the loader branch snapshot and 37 inline-script pages, establishes Rust-generated declarations as mandatory inputs to pedantic legacy TypeScript templates before selective Rust ownership, and preserves published JavaScript bytes as an explicit historical exception (`6872c75c`).
 
-The engine's scene and presentation shaders now render through the shared template mechanism from Rust-owned layouts, fixed point-light arrays, binding slots and constants. The former native raw-file reload is retired because accepting edited WGSL after startup would bypass declaration provenance and the anti-drift oracle; runtime context rendering is the sole dynamic shader-generation path. Every engine-backed game bundle now carries that shared runtime; the pre-rebase sokol arena measurement was 755,558 bytes (+1.68%), while the `62f5c450` merge candidate awaits its same-host measurement (`bd0e13ee`).
+The engine moved scene and presentation to shared runtime templates with Rust-owned layouts, point-light arrays, bindings and constants. It retired native raw-file reload because edited WGSL could bypass the layout check (`crates/ember-engine/src/renderer.rs:405–431,763–764,983–984,2468` at `bd0e13ee969278ce9cbf62e7a77bcf09cd24fafc`). The earlier size comparison covered Arena alone, before the point-light arrays. Its configurations and limits are in `docs/shaders.md` (measurement record `2560a8957fcccb9546915b125ea0bb42a287fee4`).
 
 The final inline transient-read copies moved onto the shared network predicate, the never-run 9 mm converter was removed, stale lint suppressions disappeared and the workspace gate remained green, closing the planned cleanup slices while leaving the two explicitly ranked follow-ups open (`9918e39c`).
 
@@ -246,6 +246,8 @@ The Linux host tooling now runs League as a fourth managed game rather than leav
 The level editor once again constructs current `Level` values after supplies became part of the shared Arena type, restoring editor builds without changing a game release (`b252e35a`).
 
 ### Documentation and marketing
+
+The repository shader policy now distinguishes current renderers, hosted game contracts and preserved browser publications. It documents the evidence for a port and the remaining dependencies between Heap, Layer and Julibrot. The lab note distinguishes the ported shade pass from the remaining presentation and kernel sources (`9a5ae0127b0c6425fdce92e71a98026bf972fddc`, `ac33e760920a03ca9fdb312ec9cb1c7b651546d8`, `0217fc13dd87172ab56603b9c17df446c0e41741`, `6098aa319be8b1496ad3e68ae465dec3066e9258`, `b9d00dfde4a88c897f04882b969b5e2d3817ebd4`).
 
 The repository now has an authority-to-surface engine design reference tying simulation ownership, rendering, reprojection and presentation contracts together, with Julibrot named as the executable miniature (`4855f249`).
 
