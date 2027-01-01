@@ -230,6 +230,14 @@ fn promote_binding_scene_on(
     scene_id: u64,
     extent: [u32; 2],
 ) -> crate::SceneFrame {
+    begin_binding_scene(ledger, scene_id, extent);
+    match ledger.complete(binding_measurement(scene_id)) {
+        Some(SceneCompletion::Promoted(frame)) => frame,
+        other => panic!("binding scene did not promote: {other:?}"),
+    }
+}
+
+fn begin_binding_scene(ledger: &mut SceneLedger, scene_id: u64, extent: [u32; 2]) -> u32 {
     ledger
         .begin(|texture_index| {
             Ok(PendingScene {
@@ -246,11 +254,7 @@ fn promote_binding_scene_on(
                 drop_reason: None,
             })
         })
-        .expect("binding scene begins");
-    match ledger.complete(binding_measurement(scene_id)) {
-        Some(SceneCompletion::Promoted(frame)) => frame,
-        other => panic!("binding scene did not promote: {other:?}"),
-    }
+        .expect("binding scene begins")
 }
 
 fn binding_main() -> PresentMain {
@@ -478,15 +482,26 @@ fn native_palette_presenter_on(
     presenter.set_main(main);
     let completed = promote_binding_scene_on(&mut presenter.ledger, 37, extent);
     presenter.facts.completed_scene_id = Some(completed.scene_id);
-    let texture_index = usize::try_from(completed.texture_index)
-        .expect("the retained texture index fits this process");
-    ensure_scene_texture(&device, &mut presenter.gpu, texture_index, completed.extent)
+    fill_native_scene(&mut presenter, completed.texture_index, extent, pattern);
+    (presenter, device)
+}
+
+fn fill_native_scene(
+    presenter: &mut Presenter,
+    index: u32,
+    extent: [u32; 2],
+    pattern: NativeValuePattern,
+) {
+    let device = &presenter.device;
+    let texture_index =
+        usize::try_from(index).expect("the retained texture index fits this process");
+    ensure_scene_texture(device, &mut presenter.gpu, texture_index, extent)
         .expect("the retained value texture is allocated");
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("Julibrot native retained-value encoder"),
     });
     let split_pipeline =
-        (pattern == NativeValuePattern::Split).then(|| native_split_value_pipeline(&device));
+        (pattern == NativeValuePattern::Split).then(|| native_split_value_pipeline(device));
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Julibrot native retained-value clear"),
@@ -514,8 +529,7 @@ fn native_palette_presenter_on(
             pass.draw(0..3, 0..1);
         }
     }
-    queue.submit([encoder.finish()]);
-    (presenter, device)
+    presenter.queue.submit([encoder.finish()]);
 }
 
 fn capture_native_palette(
@@ -534,6 +548,27 @@ fn capture_native_palette_on(
     refresh_id: u64,
     extent: [u32; 2],
 ) -> (FrameReceipt, FrameReadback) {
+    let (slot, target) = native_palette_target(presenter, device, palette_id, refresh_id, extent);
+    presenter.arm_offscreen_frame_readback();
+    let receipt = submit_native_warp(presenter, slot, &target, refresh_id);
+    wait_for_native_warp(
+        presenter,
+        device,
+        refresh_ms(refresh_id) + 1.0,
+        receipt.warp_id,
+    );
+    presenter.record_presented(receipt.warp_id);
+    let readback = wait_for_native_frame_readback(presenter, device, "the offscreen palette copy");
+    (receipt, readback)
+}
+
+fn native_palette_target(
+    presenter: &mut Presenter,
+    device: &wgpu::Device,
+    palette_id: PaletteId,
+    refresh_id: u64,
+    extent: [u32; 2],
+) -> (HotSlot, wgpu::Texture) {
     let mut main = presenter.main.clone().expect("the test MAIN is installed");
     main.epoch = refresh_id;
     main.state.palette_id = palette_id as u32;
@@ -559,15 +594,26 @@ fn capture_native_palette_on(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    (slot, target)
+}
+
+fn refresh_ms(refresh_id: u64) -> f64 {
+    f64::from(u32::try_from(refresh_id).expect("the native test refresh fits the exact f64 range"))
+}
+
+fn submit_native_warp(
+    presenter: &mut Presenter,
+    slot: HotSlot,
+    target: &wgpu::Texture,
+    refresh_id: u64,
+) -> FrameReceipt {
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    presenter.arm_offscreen_frame_readback();
-    let now_ms = f64::from(
-        u32::try_from(refresh_id).expect("the native test refresh fits the exact f64 range"),
-    );
-    let receipt = presenter
+    let extent = [target.width(), target.height()];
+    let now_ms = refresh_ms(refresh_id);
+    presenter
         .frame(
             FrameState {
                 surface_view: &view,
@@ -578,11 +624,7 @@ fn capture_native_palette_on(
             },
             slot,
         )
-        .expect("the palette presentation is submitted");
-    wait_for_native_warp(presenter, device, now_ms + 1.0, receipt.warp_id);
-    presenter.record_presented(receipt.warp_id);
-    let readback = wait_for_native_frame_readback(presenter, device, "the offscreen palette copy");
-    (receipt, readback)
+        .expect("the palette presentation is submitted")
 }
 
 fn wait_for_native_warp(
@@ -590,7 +632,7 @@ fn wait_for_native_warp(
     device: &wgpu::Device,
     now_ms: f64,
     warp_id: u64,
-) {
+) -> SubmissionMeasurement {
     for _poll in 0..PresentConfig::V1_MAX_FENCE_POLLS {
         device.poll(wgpu::Maintain::Poll);
         let ready = presenter.warp_fence.as_ref().is_some_and(|pending| {
@@ -598,13 +640,18 @@ fn wait_for_native_warp(
                 || pending.signal.lock().is_ok_and(|signal| signal.is_some())
         });
         if ready {
-            assert!(
-                presenter.poll_fixed(now_ms).into_iter().any(
-                    |event| matches!(event, crate::PresentEvent::WarpCompleted { measurement } if measurement.id == warp_id),
-                ),
-                "native warp {warp_id} map completed without a successful warp event"
-            );
-            return;
+            return presenter
+                .poll_fixed(now_ms)
+                .into_iter()
+                .find_map(|event| match event {
+                    crate::PresentEvent::WarpCompleted { measurement }
+                        if measurement.id == warp_id =>
+                    {
+                        Some(measurement)
+                    }
+                    _ => None,
+                })
+                .expect("native warp map completed without a successful warp event");
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -612,6 +659,110 @@ fn wait_for_native_warp(
         "native warp {warp_id} did not complete within {} polls",
         PresentConfig::V1_MAX_FENCE_POLLS
     );
+}
+
+fn publish_replacement(presenter: &mut Presenter, index: u32) {
+    let Some(SceneCompletion::Promoted(frame)) = presenter
+        .ledger
+        .complete_preserving_accepted_best(binding_measurement(38), true)
+    else {
+        panic!("replacement did not promote")
+    };
+    presenter.publish_promoted_for_test(&frame);
+    assert_eq!(presenter.facts_ref().completed_scene_id, Some(38));
+    assert_eq!(presenter.ledger.retained().unwrap().texture_index, index);
+}
+
+#[test]
+fn copy_label_across_promotion() {
+    let extent = BINDING_EXTENT;
+    for (route, promote_first, expected_label) in [
+        (FrameReadbackRoute::Surface, true, 38),
+        (FrameReadbackRoute::Surface, false, 37),
+        (FrameReadbackRoute::OffscreenRerender, true, 37),
+    ] {
+        let (mut presenter, device) =
+            native_palette_presenter_on(extent, NativeValuePattern::Split);
+        let (_, first) = capture_native_palette(&mut presenter, &device, PaletteId::Classic, 101);
+        let (slot, target) =
+            native_palette_target(&mut presenter, &device, PaletteId::Classic, 102, extent);
+        let index = begin_binding_scene(&mut presenter.ledger, 38, extent);
+        fill_native_scene(&mut presenter, index, extent, NativeValuePattern::Uniform);
+        if route == FrameReadbackRoute::OffscreenRerender {
+            presenter.arm_offscreen_frame_readback();
+        }
+        let receipt = submit_native_warp(&mut presenter, slot, &target, 102);
+        assert_eq!(receipt.source_scene_id, Some(37));
+        if promote_first {
+            publish_replacement(&mut presenter, index);
+        }
+        let warp = wait_for_native_warp(&mut presenter, &device, 103.0, receipt.warp_id);
+        assert_eq!(warp.source_scene_id, Some(37));
+        if route == FrameReadbackRoute::Surface {
+            presenter
+                .request_frame_readback(&target)
+                .expect("direct copy");
+        }
+        presenter.record_presented(receipt.warp_id);
+        if !promote_first {
+            publish_replacement(&mut presenter, index);
+        }
+        let copied = wait_for_native_frame_readback(&mut presenter, &device, "promotion copy");
+        let entry = presenter
+            .facts_ref()
+            .presentation_ledger
+            .iter()
+            .last()
+            .unwrap();
+        assert_eq!(entry.scene_id, Some(37));
+        let (_, second) = capture_native_palette(&mut presenter, &device, PaletteId::Classic, 103);
+        assert_eq!(second.scene_id, Some(38));
+        assert!(first.rgba != second.rgba);
+        assert!(copied.rgba == first.rgba);
+        assert_eq!(copied.route, route);
+        // Direct readback currently samples the completed id at copy time.
+        assert_eq!(copied.scene_id, Some(expected_label));
+    }
+}
+
+#[test]
+fn offscreen_and_ledger_labels_after_relief_falls_back_to_clear() {
+    let (mut presenter, device) = native_palette_presenter();
+    let (slot, target) = native_palette_target(
+        &mut presenter,
+        &device,
+        PaletteId::Classic,
+        101,
+        BINDING_EXTENT,
+    );
+    let source = presenter.ledger.retained().unwrap();
+    let mut plan = clear_warp_plan(false, true);
+    plan.kind = WarpKind::ReliefRedraw;
+    plan.source_scene_id = Some(source.scene_id);
+    plan.source_texture_index = Some(source.texture_index);
+    plan.source_valid = true;
+    plan.destination_pose = Some(source.pose);
+    let i = slot.index() as usize;
+    presenter.hot_warp_source[i].write_hot(&plan, false);
+    presenter.hot_warp_plan[i] = Some(plan);
+    let grid = presenter.ledger.retained_grid().unwrap().clone();
+    presenter.forget_retained_records(&grid);
+    presenter.arm_offscreen_frame_readback();
+    let receipt = submit_native_warp(&mut presenter, slot, &target, 101);
+    assert_eq!(receipt.source_scene_id, None);
+    let warp = wait_for_native_warp(&mut presenter, &device, 102.0, receipt.warp_id);
+    assert_eq!(warp.source_scene_id, None);
+    presenter.record_presented(receipt.warp_id);
+    let copy = wait_for_native_frame_readback(&mut presenter, &device, "fallback clear");
+    let facts = presenter.facts_ref();
+    assert_eq!(facts.completed_scene_id, Some(37));
+    let entry = facts.presentation_ledger.iter().last().unwrap();
+    assert_eq!(entry.warp_kind, WarpKind::ClearOnly);
+    assert_eq!(copy.route, FrameReadbackRoute::OffscreenRerender);
+    // Both labels currently survive removal of the source.
+    assert_eq!(copy.scene_id, Some(37));
+    assert_eq!(entry.scene_id, Some(37));
+    assert_eq!(entry.level, Some(RefinementLevel::Final));
 }
 
 fn wait_for_native_frame_readback(

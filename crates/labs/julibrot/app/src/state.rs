@@ -1811,6 +1811,46 @@ mod tests {
         css_from_anchor_px_up, drag_delta_px_down, is_box_selection, preset_row,
     };
 
+    fn drag_fixture(yaw: f64) -> ViewerController {
+        let mut viewer = ViewerController::new(REFERENCE_GRID).expect("canonical viewer");
+        viewer
+            .set_view_controls(ViewControls {
+                camera_yaw: yaw,
+                ..ViewControls::MANDELBROT_FLAT
+            })
+            .expect("yaw");
+        viewer.set_crosshair([160.0, 0.0]).expect("grab");
+        viewer
+    }
+
+    #[test]
+    fn centre_based_drag_depends_on_event_subdivision_under_yaw() {
+        let yaw = 3.0_f64.atan2(4.0);
+        let drag = |angle, steps: &[f64]| {
+            let mut viewer = drag_fixture(angle);
+            for &step in steps {
+                viewer.pan_px([step, 0.0]).expect("delta pan");
+            }
+            viewer.crosshair_plane_px().expect("project grabbed point")[0]
+        };
+        // At this yaw u = 0.8 x / (1 + x/3200). Inverting each delta at
+        // zero subtracts 640/3 or 6400/31 local pixels instead of 5120/21.
+        let forward = |x: f64| 0.8 * x / (1.0 + x / 3200.0);
+        for steps in [&[160.0][..], &[80.0, 80.0][..]] {
+            assert!((drag(0.0, steps) - 320.0).abs() < 1.0e-6);
+        }
+        let one = drag(yaw, &[160.0]);
+        let two = drag(yaw, &[80.0, 80.0]);
+        assert!(
+            (one - forward(640.0 / 3.0 + 640.0 / 3.0)).abs() < 1.0e-6,
+            "{one}"
+        );
+        assert!(
+            (two - forward(640.0 / 3.0 + 6400.0 / 31.0)).abs() < 1.0e-6,
+            "{two}"
+        );
+    }
+
     /// The reference browser geometry: a 960x540 render grid laid out at this client rectangle.
     const REFERENCE_RECT: [f64; 2] = [1_022.793_762_207_031_2, 575.315_673_828_125];
     const REFERENCE_GRID: [u32; 2] = [960, 540];

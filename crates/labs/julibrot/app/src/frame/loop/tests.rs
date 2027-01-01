@@ -8689,6 +8689,92 @@ fn drive_anchor_zoom_trace(
     harness.frames
 }
 
+#[test]
+fn queued_replacement_promotes_before_flat_warp_of_previous_scene() {
+    let _guard = PAIRED_GPU_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (device, queue) = paired_gpu_test_device();
+    let mut viewer = ViewerController::new(MEASURED_FINAL_EXTENT).expect("viewer");
+    let source = anchor_trace_scene(
+        &mut viewer,
+        1,
+        RefinementLevel::Final,
+        PrecisionMode::PictureFast,
+    );
+    let (grid, resources) = anchor_present_resources(&device);
+    let config = PresentConfig {
+        surface_format: wgpu::TextureFormat::Rgba8Unorm,
+        min_uniform_buffer_offset_alignment: device.limits().min_uniform_buffer_offset_alignment,
+        fence_deadline_ms: PresentConfig::V1_FENCE_DEADLINE_MS,
+        max_fence_polls: PresentConfig::V1_MAX_FENCE_POLLS,
+    };
+    let stride = hot_stride(config.min_uniform_buffer_offset_alignment).unwrap();
+    let mut presenter = Presenter::new(Arc::clone(&device), queue, resources, config).unwrap();
+    presenter.set_main(anchor_present_main(
+        viewer.published_main(),
+        &grid,
+        &source.pose,
+    ));
+    let slot = HotSlot::for_refresh(0, stride, source.pose.epoch).unwrap();
+    presenter.write_hot(slot, anchor_present_hot(&source.pose), false);
+    let a = presenter.submit_scene(slot, 0.0).unwrap();
+    let first = wait_for_anchor_scene(&mut presenter, a);
+    let slot = HotSlot::for_refresh(1, stride, first.pose.epoch).unwrap();
+    presenter.write_hot(slot, anchor_present_hot(&first.pose), false);
+    let b = presenter.submit_scene(slot, 0.0).unwrap();
+    let [width, height] = MEASURED_FINAL_EXTENT;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("flat warp after replacement"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let receipt = presenter
+        .frame(
+            ember_julibrot_present::FrameState {
+                surface_view: &target.create_view(&wgpu::TextureViewDescriptor::default()),
+                canvas_width: width,
+                canvas_height: height,
+                refresh_id: 1,
+                now_ms: 0.0,
+            },
+            slot,
+        )
+        .unwrap();
+    assert_eq!(receipt.source_scene_id, Some(a));
+    let started = Instant::now();
+    let mut promoted = false;
+    while started.elapsed() < GPU_SCENE_WAIT_TIMEOUT {
+        for event in presenter.poll_fixed(started.elapsed().as_secs_f64() * 1000.0) {
+            match event {
+                PresentEvent::SceneCompleted { frame, .. } => {
+                    assert_eq!(frame.scene_id, b);
+                    assert_eq!(presenter.facts_ref().completed_scene_id, Some(b));
+                    promoted = true;
+                }
+                PresentEvent::WarpCompleted { measurement } => {
+                    assert!(promoted);
+                    assert_eq!(measurement.id, receipt.warp_id);
+                    assert_eq!(measurement.source_scene_id, Some(a));
+                    return;
+                }
+                other => panic!("unexpected fence outcome: {other:?}"),
+            }
+        }
+        std::thread::sleep(GPU_SCENE_POLL_INTERVAL);
+    }
+    panic!("missing warp completion");
+}
+
 fn anchor_displacement(first: [f64; 2], second: [f64; 2]) -> f64 {
     (first[0] - second[0]).hypot(first[1] - second[1])
 }

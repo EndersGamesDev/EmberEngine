@@ -164,6 +164,11 @@ impl Presenter {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn publish_promoted_for_test(&mut self, frame: &crate::SceneFrame) {
+        self.publish_promoted(frame, None);
+    }
+
     fn publish_promoted(&mut self, frame: &crate::SceneFrame, glitch_pixel_count: Option<u32>) {
         let fills_current = self
             .hot
