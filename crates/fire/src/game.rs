@@ -362,7 +362,7 @@ impl Chase {
     }
 }
 
-/// Read the keyboard into a car intent. `boost_was_down` is the caller's
+/// Read the keyboard and pad into a car intent. `boost_was_down` is the caller's
 /// rising-edge latch: a held key must spend exactly one charge.
 #[must_use]
 pub fn read_input(
@@ -378,13 +378,13 @@ pub fn read_input(
     } else {
         0.0
     };
-    // `steer` is left-positive, matching `Car::step`.
+    // Positive steer turns towards screen-right in the forward chase view.
     let mut steer = 0.0;
     if held(KeyCode::KeyA, KeyCode::ArrowLeft) {
-        steer += 1.0;
+        steer -= 1.0;
     }
     if held(KeyCode::KeyD, KeyCode::ArrowRight) {
-        steer -= 1.0;
+        steer += 1.0;
     }
     let pad = input.pad();
     if let Some(pad) = pad {
@@ -392,7 +392,7 @@ pub fn read_input(
             throttle = pad.rt - pad.lt;
         }
         if steer == 0.0 {
-            steer = -pad.left[0];
+            steer = pad.left[0];
         }
     }
     let button = |b| pad.is_some_and(|p| p.down(b));
@@ -679,6 +679,102 @@ mod tests {
     use super::*;
 
     #[test]
+    fn steering_moves_the_nose_towards_the_requested_side_of_the_chase_view() {
+        use ember_engine::PadState;
+        use std::f32::consts::FRAC_PI_2;
+
+        type Case = (&'static str, &'static [KeyCode], Option<f32>, f32);
+        let cases: &[Case] = &[
+            ("A", &[KeyCode::KeyA], None, -1.0),
+            ("D", &[KeyCode::KeyD], None, 1.0),
+            ("Left", &[KeyCode::ArrowLeft], None, -1.0),
+            ("Right", &[KeyCode::ArrowRight], None, 1.0),
+            ("stick-L", &[], Some(-1.0), -1.0),
+            ("stick-R", &[], Some(1.0), 1.0),
+            ("idle", &[], None, 0.0),
+            ("A+D", &[KeyCode::KeyA, KeyCode::KeyD], None, 0.0),
+        ];
+        let screen_right = |c: Camera| (c.target - c.eye).cross(Vec3::Y).normalize();
+        let nose = |yaw| {
+            let f = car::forward(yaw);
+            Vec3::new(f.x, 0.0, f.y)
+        };
+        let mut failures = Vec::new();
+        for yaw in [0.0, FRAC_PI_2] {
+            for speed in [15.0_f32, -6.0] {
+                for &(name, keys, stick, side) in cases {
+                    let pad = stick.map(|x| PadState {
+                        left: [x, 0.0],
+                        ..PadState::default()
+                    });
+                    let input = InputState::from_parts(keys, &[], (0.0, 0.0), pad);
+                    let mut car = car::Car::new(Vec2::ZERO, yaw);
+                    car.vel = car::forward(yaw) * speed;
+                    let mut chase = Chase::new(&car);
+                    let mut camera = chase.update(&car, 0.0);
+                    let initial_right = screen_right(camera);
+                    let (mut boost, mut item) = (false, false);
+                    let mut intent = CarInput::default();
+                    for _ in 0..6 {
+                        intent = read_input(&input, &mut boost, &mut item);
+                        car.step(&intent, 1.0, car::DT);
+                        camera = chase.update(&car, car::DT);
+                    }
+                    let projection = camera.view_proj(16.0 / 9.0);
+                    let right = screen_right(camera);
+                    let initial = (nose(car.yaw) - nose(yaw)).dot(initial_right);
+                    let following = nose(car.yaw).dot(right);
+                    let project = |point: Vec3| {
+                        let clip = projection * point.extend(1.0);
+                        assert!(clip.w > 0.0);
+                        clip.x / clip.w
+                    };
+                    let centre = Vec3::new(car.pos.x, 0.65, car.pos.y);
+                    let dx = project(centre + nose(car.yaw) * 2.0) - project(centre);
+                    let expected = side * speed.signum();
+                    if ![initial, following, dx].into_iter().all(|value| {
+                        if expected == 0.0 {
+                            value.abs() <= 0.00001
+                        } else {
+                            value * expected > 0.00001
+                        }
+                    }) {
+                        failures.push(format!(
+                            "{name} yaw={yaw} speed={speed} steer={} delta_yaw={} right={right:?} initial={initial} following={following} dx={dx}",
+                            intent.steer,
+                            car.yaw - yaw
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "wrong nose direction: {failures:#?}");
+    }
+
+    #[test]
+    fn steering_keeps_partial_stick_and_keyboard_priority_in_practice() {
+        let pad = Some(ember_engine::PadState {
+            left: [0.375, 0.0],
+            ..Default::default()
+        });
+        let input = |keys: &[KeyCode]| InputState::from_parts(keys, &[], (0.0, 0.0), pad);
+        let steer = |keys: &[KeyCode]| read_input(&input(keys), &mut false, &mut false).steer;
+        assert_eq!(steer(&[]), 0.375);
+        assert_eq!(steer(&[KeyCode::KeyA, KeyCode::KeyD]), 0.375);
+        assert_eq!(steer(&[KeyCode::ArrowLeft]), -1.0);
+
+        let (_, ids) = build_meshes(&castle::track());
+        let mut game = Game::new(ids);
+        game.started = true;
+        game.race.state = RaceState::Racing;
+        let car = &mut game.race.racers[game.me].car;
+        let yaw = car.yaw;
+        car.vel = car::forward(yaw) * 15.0;
+        game.update(&input(&[KeyCode::KeyA]), car::DT);
+        assert!(game.race.racers[game.me].car.yaw > yaw);
+    }
+
+    #[test]
     fn chase_keeps_a_fast_turning_car_centred_without_translation_lag() {
         let mut car = car::Car::new(Vec2::ZERO, 0.0);
         let mut chase = Chase::new(&car);
@@ -814,10 +910,8 @@ mod tests {
         );
     }
 
-    /// The player's car has to actually be wired to the simulation. The key
-    /// mapping cannot be tested from here — `InputState`'s pressed set is
-    /// private to the engine — so this drives the race directly and checks
-    /// that the seat marked `me` is the one that moves.
+    /// Drive the simulation directly to check the seat marked `me`. The
+    /// chase-view test exercises the key mapping with `InputState::from_parts`.
     #[test]
     fn the_player_car_is_wired_to_the_sim() {
         let track = castle::track();

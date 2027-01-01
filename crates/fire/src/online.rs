@@ -562,12 +562,24 @@ mod tests {
 
     #[test]
     fn steering_and_boost_timer_replay_from_the_authoritative_duration() {
+        // This pins agreement between sent, predicted and replayed steering
+        // for either sign, while the chase-view tests pin the direction.
+        use ember_engine::{InputState, KeyCode};
+
         let mut online = Online::new();
         online.apply(joined(0));
-        let mut authoritative = state_for(0, 0.0, 0.0, 0);
+        online.apply(S2C::Phase {
+            phase: Phase::Racing,
+            countdown: 0.0,
+        });
+        let (pos, tangent) = online.race.track.at(0.0);
+        let mut authoritative = state_for(0, pos.x, pos.y, 0);
         let S2C::State { cars, .. } = &mut authoritative else {
             unreachable!()
         };
+        cars[0].yaw = tangent.x.atan2(tangent.y);
+        cars[0].vx = tangent.x * 15.0;
+        cars[0].vz = tangent.y * 15.0;
         cars[0].boost_left = 1.5;
         cars[0].boosting = true;
         cars[0].steer_angle = 0.2;
@@ -576,13 +588,15 @@ mod tests {
         cars[0].shield_left = 1.0;
         let mut expected = Car::new(Vec2::ZERO, 0.0);
         apply_car_state(&mut expected, &cars[0]);
-        let input = CarInput {
-            throttle: 1.0,
-            steer: -0.5,
-            ..CarInput::default()
-        };
+        online.race.racers[0].car = expected;
+        let keys = InputState::from_parts(&[KeyCode::KeyA, KeyCode::KeyW], &[], (0.0, 0.0), None);
+        let input = crate::game::read_input(&keys, &mut false, &mut false);
         for _ in 0..5 {
-            online.make_input(input);
+            let C2S::Input { steer, .. } = online.make_input(input) else {
+                unreachable!()
+            };
+            assert_eq!(steer, input.steer);
+            online.predict_tick(input);
             let grip = if online.race.track.off_track(expected.pos) {
                 OFFROAD_FACTOR
             } else {
@@ -590,8 +604,10 @@ mod tests {
             };
             expected.step(&input, grip, DT);
         }
+        assert_eq!(online.my_car().unwrap().yaw, expected.yaw);
         online.apply(authoritative);
         let actual = online.my_car().unwrap();
+        assert_eq!(actual.yaw, expected.yaw);
         assert_eq!(actual.pos, expected.pos);
         assert_eq!(actual.steer_angle, expected.steer_angle);
         assert_eq!(actual.boost_left, expected.boost_left);

@@ -120,7 +120,8 @@ pub const VEHICLES: [VehicleProfile; 3] = [
 pub struct CarInput {
     /// -1 (full brake / reverse) .. +1 (full throttle).
     pub throttle: f32,
-    /// -1 (right) .. +1 (left).
+    /// -1 (right) .. +1 (left) in the track plane. Driving forwards,
+    /// positive steer turns the nose right in the chase view.
     pub steer: f32,
     /// Handbrake, held: drops lateral grip and raises yaw authority.
     pub handbrake: bool,
@@ -174,7 +175,8 @@ pub struct Car {
     pub vehicle: u8,
     /// 0 empty, 1 Nitro, 2 Shield, 3 Pulse, 4 Oil, 5 Grip.
     pub item: u8,
-    /// Smoothed steering input, left positive. Shared with prediction.
+    /// Smoothed steering shared with prediction. Positive means track-plane
+    /// left, which appears right in the chase view when driving forwards.
     pub steer_angle: f32,
     pub shield_left: f32,
     pub grip_left: f32,
@@ -193,6 +195,10 @@ pub fn forward(yaw: f32) -> Vec2 {
 }
 
 /// Unit right vector for a heading.
+///
+/// This is track-plane right (+X at zero yaw). The aligned chase camera
+/// looks along +Z there, so screen-right is −X. Moving forwards, positive
+/// steer (left in the simulation plane) turns the nose right on screen.
 #[must_use]
 pub fn right(yaw: f32) -> Vec2 {
     Vec2::new(yaw.cos(), -yaw.sin())
@@ -301,11 +307,9 @@ impl Car {
         // Fade steering out at a standstill instead of letting a parked car
         // pirouette on the spot, and reverse it in reverse as a real car does.
         let authority = (speed / 3.0).min(1.0) * heading_sign;
-        // Subtract, so that +steer really is left. `forward = (sin y, cos y)`
-        // means a rising yaw sweeps the nose clockwise, i.e. to the right; a
-        // `+=` here would make the documented sign of `steer` a lie and send
-        // anything that trusts it — the chase AI, the client's prediction —
-        // the wrong way round every corner.
+        // With X right and Z up in the track plane, forward = (sin y, cos y)
+        // turns clockwise as yaw rises. Subtract so positive steer turns
+        // left in that plane (right in the chase view) in forward motion.
         self.yaw -= self.steer_angle * rate * authority * dt;
 
         // 3. Decompose the (untouched) velocity into the car's NEW frame.

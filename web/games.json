@@ -416,12 +416,12 @@
       "versions": [
         {
           "v": "v2",
-          "version": "1.1.0",
+          "version": "1.1.1",
           "path": "games/fire/v2/",
           "live": true,
           "proto": 2,
           "handover": true,
-          "note": "Fire Racer now uses WebGL2 only, with a clear startup refusal when it is unavailable; the GT Circuit garage and rematches remain."
+          "note": "Steering left with the keys or stick now turns the nose left in the chase view when driving forward. In reverse, the tail follows the steering direction."
         },
         {
           "v": "v1",
