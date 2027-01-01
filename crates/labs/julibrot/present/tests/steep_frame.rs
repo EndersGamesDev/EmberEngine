@@ -34,6 +34,8 @@
 //! from a picture.
 
 use ember_julibrot_kernels::{EscapeParams, escape_shallow_point};
+#[path = "steep_frame/coverage.rs"]
+mod coverage;
 use ember_julibrot_math::{
     BigCentre, Homography, ObjectAngles, Pose, PoseMap, ViewControls, centre_from_reference_px,
     construct_plane, pixel_scale, plane_to_screen, screen_to_plane,
@@ -305,6 +307,10 @@ fn map_plane_offset(pose: &Pose, screen: [f64; 2]) -> Option<[f64; 2]> {
 }
 
 fn sample_pose(pose: &Pose, screen: [f64; 2]) -> [f32; 4] {
+    sample_with_cap(pose, screen, ESCAPE)
+}
+
+fn sample_with_cap(pose: &Pose, screen: [f64; 2], params: EscapeParams) -> [f32; 4] {
     let Some(offset) = map_plane_offset(pose, screen) else {
         return [-1.0, 0.0, 0.0, 2.0];
     };
@@ -324,7 +330,7 @@ fn sample_pose(pose: &Pose, screen: [f64; 2]) -> [f32; 4] {
             pose.plane_origin[axis],
         ) as f32
     });
-    match escape_shallow_point(point, ESCAPE) {
+    match escape_shallow_point(point, params) {
         Ok(sample) => [
             sample.record.smooth_iter,
             sample.record.escaped,
@@ -343,6 +349,7 @@ fn sample_pose(pose: &Pose, screen: [f64; 2]) -> [f32; 4] {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mapping {
     InteriorAtFloor,
+    FloorAtCap(u32),
     InteriorAtPeak,
 }
 
@@ -358,7 +365,7 @@ fn record_height_under(record: [f32; 4], mapping: Mapping) -> f64 {
     if record[1] == 0.0 {
         if record[0] == -1.0 {
             return match mapping {
-                Mapping::InteriorAtFloor => -2.0,
+                Mapping::InteriorAtFloor | Mapping::FloorAtCap(_) => -2.0,
                 Mapping::InteriorAtPeak => 2.0,
             };
         }
@@ -367,7 +374,12 @@ fn record_height_under(record: [f32; 4], mapping: Mapping) -> f64 {
     if !record[0].is_finite() {
         return 0.0;
     }
-    4.0 * f64::from(record[0] / CAP.max(1) as f32).clamp(0.0, 1.0) - 2.0
+    let cap = if let Mapping::FloorAtCap(cap) = mapping {
+        cap
+    } else {
+        CAP
+    };
+    4.0 * f64::from(record[0] / cap.max(1) as f32).clamp(0.0, 1.0) - 2.0
 }
 
 fn record_height(record: [f32; 4]) -> f64 {
@@ -729,6 +741,8 @@ fn cause_of(record: [f32; 4], floor_fraction: f64) -> Cause {
 }
 
 struct Frame {
+    depth: Vec<f64>,
+    triangle: Vec<[u32; 3]>,
     colour: Vec<[u8; 3]>,
     covered: Vec<bool>,
     cause: Vec<Cause>,
@@ -755,13 +769,25 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
             })
         })
         .collect();
+    rasterize(EXTENT, &vertices, records, rule)
+}
+
+// Keep the output fixed when the input lattice changes. Preserve winning primitives
+// and depths so coverage can be checked independently of the final shade.
+fn rasterize(
+    [width, height]: [u32; 2],
+    vertices: &[Vertex],
+    records: &[[f32; 4]],
+    rule: Rule,
+) -> Frame {
     let clear = exterior_zero(CLASSIC_PALETTE);
     let clear_rgb = [
         srgb(f64::from(clear[0])),
         srgb(f64::from(clear[1])),
         srgb(f64::from(clear[2])),
     ];
-    let pixels = (width as usize) * (height as usize);
+    let pixels = (EXTENT[0] * EXTENT[1]) as usize;
+    let mut triangle = vec![[0; 3]; pixels];
     let mut colour = vec![clear_rgb; pixels];
     let mut depth = vec![f64::INFINITY; pixels];
     let mut covered = vec![false; pixels];
@@ -770,8 +796,8 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
     let mut sampled_chart = vec![None; pixels];
     let mut stretch_discarded = vec![false; pixels];
     let mut foreign = 0_u64;
-    let half_w = 0.5 * f64::from(width);
-    let half_h = 0.5 * f64::from(height);
+    let half_w = 0.5 * f64::from(EXTENT[0]);
+    let half_h = 0.5 * f64::from(EXTENT[1]);
     let light_direction = {
         let raw = [0.4_f64, 0.7, 0.6];
         let norm = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
@@ -830,10 +856,13 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
                     continue;
                 }
                 let first_column = ((min_x + half_w - 0.5).floor().max(0.0)) as i64;
-                let last_column =
-                    ((max_x + half_w - 0.5).ceil().min(f64::from(width) - 1.0)) as i64;
+                let last_column = ((max_x + half_w - 0.5)
+                    .ceil()
+                    .min(f64::from(EXTENT[0]) - 1.0)) as i64;
                 let first_row = ((half_h - max_y - 0.5).floor().max(0.0)) as i64;
-                let last_row = ((half_h - min_y - 0.5).ceil().min(f64::from(height) - 1.0)) as i64;
+                let last_row = ((half_h - min_y - 0.5)
+                    .ceil()
+                    .min(f64::from(EXTENT[1]) - 1.0)) as i64;
                 if last_column < first_column || last_row < first_row {
                     continue;
                 }
@@ -860,7 +889,7 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
                             weights.iter().zip(tri).fold(0.0, |sum, (weight, vertex)| {
                                 weight.mul_add(vertex.depth, sum)
                             });
-                        let index = py as usize * width as usize + px as usize;
+                        let index = py as usize * EXTENT[0] as usize + px as usize;
                         if !(fragment_depth <= depth[index]) {
                             continue;
                         }
@@ -917,6 +946,7 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
                         }
                         let linear = shade(record, light);
                         depth[index] = fragment_depth;
+                        triangle[index] = indices.map(|n| n as u32);
                         covered[index] = true;
                         cause[index] = cause_of(record, FLOOR_FRACTION);
                         sampled_record[index] = Some(record);
@@ -928,6 +958,8 @@ fn render_frame(pose: &Pose, records: &[[f32; 4]], rule: Rule, mapping: Mapping)
         }
     }
     Frame {
+        depth,
+        triangle,
         colour,
         covered,
         cause,

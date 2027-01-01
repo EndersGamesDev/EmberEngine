@@ -270,8 +270,16 @@ fn binding_main_on(extent: [u32; 2]) -> PresentMain {
         .expect("the native fixture extent fits the heap side");
     let mut arena = ember_lab_heap::SpanArena::new(side, 1, 64, 4_096, 64)
         .expect("relief fixture arena is valid");
+    // The full-size hold needs 127 small pages for 64 descriptors. Keep
+    // the small fixtures unchanged and use the kernel page size above it.
+    let records = extent[0] * extent[1];
+    let page_side = if records > 64 * 64 * 64 {
+        ember_julibrot_kernels::OUTPUT_PAGE_SIDE
+    } else {
+        64
+    };
     let span = arena
-        .allocate_span(extent[0] * extent[1], 64)
+        .allocate_span(records, page_side)
         .expect("relief fixture grid fits");
     PresentMain {
         epoch: 1,
@@ -321,6 +329,10 @@ fn native_test_device() -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
     (Arc::from(device.clone()), Arc::from(queue.clone()))
 }
 
+#[allow(
+    clippy::print_stderr,
+    reason = "identify the adapter actually used for native measurements"
+)]
 fn request_native_test_device() -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
     let request = |force_fallback_adapter| wgpu::RequestAdapterOptions {
@@ -331,6 +343,7 @@ fn request_native_test_device() -> (wgpu::Device, wgpu::Queue) {
     let adapter = pollster::block_on(instance.request_adapter(&request(true)))
         .or_else(|| pollster::block_on(instance.request_adapter(&request(false))))
         .expect("a native GPU or software adapter is available for the presentation test");
+    eprintln!("native presenter {:?}", adapter.get_info());
     let required = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
     assert!(
         adapter
@@ -718,6 +731,90 @@ fn matching_present_records_once_and_drop_records_nothing() {
     assert_eq!(details.palette_id, PaletteId::Ice as u32);
     assert_eq!(details.request_revision, Some(19));
     assert!(entries.next().is_none());
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "separate the observed native wait from controlled hold selection"
+)]
+fn covered_relief_hold_and_recovery() {
+    let extent = [960, 540];
+    let (mut presenter, device) = native_palette_presenter_on(extent, NativeValuePattern::Split);
+    let (_, source) =
+        capture_native_palette_on(&mut presenter, &device, PaletteId::Classic, 101, extent);
+    // Eligibility is exercised by the controller trace. Here start after
+    // refusal, with a known asymmetric picture, and check the actual draw.
+    let plan = apply_hold_policy(
+        clear_warp_plan(false, true),
+        presenter.ledger.retained(),
+        true,
+        extent,
+    );
+    let start = std::time::Instant::now();
+    for refresh in 102..=105 {
+        let (slot, target) =
+            native_palette_target(&mut presenter, &device, PaletteId::Classic, refresh, extent);
+        let index = slot.index() as usize;
+        presenter.hot_warp_source[index].write_hot(&plan, false);
+        presenter.hot_warp_plan[index] = Some(plan);
+        let capture = refresh == 105;
+        if capture {
+            presenter.arm_offscreen_frame_readback();
+        }
+        let before = start.elapsed();
+        let receipt = submit_native_warp(&mut presenter, slot, &target, refresh);
+        wait_for_native_warp(
+            &mut presenter,
+            &device,
+            refresh_ms(refresh) + 1.,
+            receipt.warp_id,
+        );
+        let observed = start.elapsed();
+        // Match the fixture's synthetic refresh clock on either side of
+        // the holds. Record real elapsed time separately below.
+        let us = (refresh + 1) * 1000;
+        presenter.record_presented_observation(receipt.warp_id, Some(19), Some(us), Some(102_000));
+        let entry = *presenter
+            .facts_ref()
+            .presentation_ledger
+            .iter()
+            .last()
+            .unwrap();
+        assert_eq!(entry.warp_kind, WarpKind::HoldStale);
+        assert_eq!(entry.scene_id, source.scene_id);
+        assert_eq!(entry.details.stale_since_us, Some(102_000));
+        assert_eq!(entry.details.present_us, Some(us));
+        assert_eq!(entry.details.request_revision, Some(19));
+        assert_eq!(entry.details.source_extent, Some(extent));
+        assert!(entry.details.lattice.is_some());
+        eprintln!(
+            "hold {refresh} capture={capture} submit to observation={:?} elapsed={observed:?}",
+            observed.checked_sub(before).unwrap()
+        );
+        if capture {
+            let copy = wait_for_native_frame_readback(&mut presenter, &device, "unmoved hold");
+            assert_eq!(copy.warp_id, entry.details.warp_id);
+            assert_eq!(copy.scene_id, entry.scene_id);
+            assert!(copy.rgba == source.rgba);
+        }
+    }
+    let index = begin_binding_scene(&mut presenter.ledger, 38, extent);
+    fill_native_scene(&mut presenter, index, extent, NativeValuePattern::Uniform);
+    publish_replacement(&mut presenter, index);
+    let (_, next) =
+        capture_native_palette_on(&mut presenter, &device, PaletteId::Classic, 106, extent);
+    let last = presenter
+        .facts_ref()
+        .presentation_ledger
+        .iter()
+        .last()
+        .unwrap();
+    assert_eq!(last.scene_id, Some(38));
+    assert_eq!(last.details.warp_id, next.warp_id);
+    assert_eq!(last.details.stale_since_us, None);
+    assert_ne!(last.warp_kind, WarpKind::HoldStale);
+    assert!(source.rgba != next.rgba);
 }
 
 #[test]
