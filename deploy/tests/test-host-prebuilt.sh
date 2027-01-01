@@ -72,6 +72,18 @@ STAMP
 }
 write_prebuilt "$FULL"
 
+# Keep the caller outside the source checkout. A misplaced depth-one fetch
+# can add an origin or leave a full repository with a shallow boundary.
+(
+    git_vars="$(git rev-parse --local-env-vars)" || exit 1
+    unset -v ${git_vars:?} || exit 1
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    git init -q "$TMP/caller" || exit 1
+    git -C "$TMP/caller" -c user.name=Caller -c user.email=caller@example.invalid \
+        commit -qm initial --allow-empty
+    cp -R "$TMP/caller" "$TMP/before"
+)
+
 export PATH="$TMP/bin:$PATH"
 export SHIM_LOG="$TMP/wiring.log"
 export EMBER_CONF_DIR="$TMP/conf"
@@ -157,6 +169,23 @@ echo "== status reads the stamp, not a checkout =="
 bash "$DEPLOY/host.sh" status > "$TMP/status.log" 2>&1 || bad "status failed"
 contains "$(cat "$TMP/status.log")" "prebuilt:  $TMP/prebuilt -> $SHORT (r1490)" "status names the prebuilt directory and its stamp"
 contains "$(cat "$TMP/status.log")" "arena server: running" "status still reports the servers"
+
+echo "== status when the published book has no scratch directory =="
+: > "$TMP/file"
+: > "$TMP/book.calls"
+(
+    cd "$TMP/caller" || exit 1
+    TMPDIR="$TMP/file" EMBER_PUBLISH="$TMP/book.git#book" SHIM_LOG="$TMP/book.calls" \
+        bash "$DEPLOY/host.sh" status
+) > "$TMP/book.log" 2>&1 || bad "status failed without scratch space"
+contains "$(cat "$TMP/book.log")" "published: the book is not reachable from here" "status reports the unreachable book"
+contains "$(cat "$TMP/book.calls")" "remote add origin $TMP/book.git" "status attempts to add a remote after allocation failure"
+contains "$(cat "$TMP/book.calls")" "fetch -q --depth 1 origin book" "status attempts a shallow fetch after allocation failure"
+if diff -qr "$TMP/before" "$TMP/caller"; then
+    ok "the caller matches its snapshot under the Git shim"
+else
+    bad "status changed the caller's repository"
+fi
 
 echo "== an unchanged stamp is not a redeploy =="
 BEFORE="$(pidof_file "$EMBER_HOME/run/server-kings.pid")"

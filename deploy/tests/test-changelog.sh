@@ -6,6 +6,9 @@
 #   bash deploy/tests/test-changelog.sh --tag arena-31.0.0
 #   bash deploy/tests/test-changelog.sh --self-test
 #
+# Normal and --tag runs also test allocation failure in the changelog,
+# README and shader fixtures, each in a disposable repository.
+#
 # The changelog is a claim about history, and a claim about history rots
 # silently: a version added to web/games.json with no entry here, an entry
 # naming a commit that a rebase left unreachable, a tag moved to a different
@@ -1337,6 +1340,55 @@ else:
     return 1
 }
 
+# These three fixtures all start with Git before writing any files. Stop
+# the child shell at that first call, even if it would ignore Git's exit
+# status. An empty directory name would send later writes to the root.
+check_failed_allocation() (
+    set -e
+    local suite="$1" git_vars rc=0
+    scratch="$(mktemp -d -t ember-allocation-XXXXXX)" || return 1
+    cd "${scratch:?}" || return 1
+    readonly scratch="$PWD"
+    trap 'rm -rf -- "${scratch:?}"' EXIT
+    git_vars="$(git rev-parse --local-env-vars)" || return 1
+    unset -v ${git_vars:?} || return 1
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+    git init -q caller || return 1
+    cd caller || return 1
+    git config user.name Caller
+    git config user.email caller@example.invalid
+    git commit -qm initial --allow-empty
+    git tag arena-3.0.0
+    git tag arena-20.0.0
+    git config commit.gpgsign true
+    git config tag.gpgsign true
+    echo staged > tracked
+    git add tracked
+    echo untracked > sentinel
+
+    # Compare the whole worktree, including the index, refs, config,
+    # shallow boundary and fetch state. Keep all test output outside it.
+    cp -R . ../before
+    : > ../file
+    cat > ../stop-git <<'SHIM'
+git() {
+    {
+        printf 'git'
+        printf ' [%s]' "$@"
+        printf '\n'
+    } >> "$GIT_CALLS"
+    exit 97
+}
+SHIM
+    TMPDIR="$PWD/../file" BASH_ENV="$PWD/../stop-git" GIT_CALLS="$PWD/../calls" \
+        bash "$HERE/test-$suite.sh" --self-test > ../out 2> ../err || rc=$?
+    if [ "$rc" -ne 97 ] || ! grep -Fq 'git [-C] [] [init]' ../calls; then
+        cat ../err >&2
+        return 1
+    fi
+    diff -qr ../before .
+)
+
 if [ "${1:-}" = "--self-test" ]; then
     [ "$#" -eq 1 ] || { echo "usage: bash deploy/tests/test-changelog.sh [--self-test | --tag TAG]" >&2; exit 2; }
     self_test
@@ -1357,6 +1409,15 @@ else
 fi
 
 self_test || exit $?
+
+for suite in changelog readmes shaders; do
+    check_failed_allocation "$suite"
+    if [ "$?" -ne 0 ]; then
+        bad "$suite allocation failure did not reach the expected Git call"
+        exit 1
+    fi
+    ok "$suite attempts Git initialization with an empty directory on allocation failure"
+done
 
 CHANGELOG="$REPO/CHANGELOG.md"
 GAMES="$REPO/web/games.json"
