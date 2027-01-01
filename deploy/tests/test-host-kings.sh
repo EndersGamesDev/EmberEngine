@@ -138,9 +138,8 @@ advance_main() {
     git --git-dir="$EMBER_REPO" update-ref refs/heads/main "$NEXT" "$parent"
 }
 
-# Simulate partial build output on disk. The launchers report their own
-# labels so we can distinguish old Fire from the three new products. The
-# logging probes accept every build and cannot verify a compiled identity.
+# Simulate partial output with old Fire and three new products. Any launch
+# would log a label. The stand-in probes cannot verify a compiled identity.
 seed_mixed_target() {
     local game revision
     for game in arena fire kings league; do
@@ -149,6 +148,20 @@ seed_mixed_target() {
         printf '#!/usr/bin/env bash\necho "%s build %s" >> "$SHIM_LOG"\n. "$EMBER_FAKE_SERVER"\n' \
             "$game" "$revision" > "$RELEASE/$game-server"
     done
+}
+
+check_surviving_server() {
+    local game="$1" pid stamp
+    read -r pid stamp < "$TMP/before/server-$game.pid"
+    if ! cmp -s "$TMP/before/server-$game.pid" "$RUN/server-$game.pid"; then
+        bad "$game changed its PID record"
+    elif ! kill -0 "$pid" 2>/dev/null; then
+        bad "$game lost the original process"
+    elif [ -r "/proc/$$/stat" ]; then
+        is "$(awk '$3 != "Z" {print $22}' "/proc/$pid/stat")" "$stamp" "$game kept its live PID and start time"
+    else
+        ok "$game kept its live PID (no /proc to verify start time)"
+    fi
 }
 
 for fault in first all mixed copy; do
@@ -182,39 +195,42 @@ for fault in first all mixed copy; do
     is "$(head -n 1 "$SHIM_LOG")" "cargo [build] [--release] [-p] [arena-server] [-p] [fire-server] [-p] [kings-server] [-p] [league-server]" "the first build selected all four servers"
     if [ "$fault" = copy ]; then
         contains "$output" "fire-probe" "the intermediate copy failed at Fire"
+        contains "$(cat "$SHIM_LOG")" "[-p] [fire-server] [--example] [probe]" "the Fire probe was built"
+        is "$(grep -c '^cargo ' "$SHIM_LOG")" 3 "no build followed the failed copy"
         rm "$EXAMPLES/fire-probe"
     else
         contains "$output" "cargo shim: refused build for ${refuse%% *}" "Cargo refused the selected package"
+        is "$(grep -c '^cargo ' "$SHIM_LOG")" 1 "no build followed the first failure"
     fi
 
-    # Characterize the fault: the successful final copy hides each failure.
-    # Real Kings rejects a stale commit. The stand-in accepts it, so here
-    # even a completely stale target reaches publication.
-    if [ "$fault" = all ]; then
-        is "$(grep -c 'cargo shim: refused build' "$TMP/build.log")" 5 "all five builds failed"
-    fi
-    is "$(grep -c '^cargo ' "$SHIM_LOG")" 5 "the build continued through League"
-    contains "$output" "stopping the servers" "shutdown was reached after a build failure"
+    is "$rc" 1 "$action failed"
+    contains "$output" "host.sh: build failed" "$action identified the build failure"
+    is "$(grep -vc '^cargo ' "$SHIM_LOG")" 0 "the failed $action launched no server or probe"
+    case "$output" in
+        *"stopping the servers"*|*"publishing"*) bad "the failed $action reached shutdown or publication" ;;
+        *) ok "$action stopped before shutdown and publication" ;;
+    esac
     for game in arena fire kings league; do
-        if cmp -s "$TMP/before/server-$game.pid" "$RUN/server-$game.pid"; then
-            bad "$game was not restarted"
-        else
-            ok "$game was restarted"
-        fi
-        if [ "$fault" = mixed ]; then
-            expected="$NEXT"
-            if [ "$game" = fire ]; then expected="$(cat "$TMP/before/deployed")"; fi
-            contains "$(cat "$SHIM_LOG")" "$game build $expected" "$game started from its seeded product"
-        fi
+        check_surviving_server "$game"
     done
-    is "$rc" 0 "the stand-in probes let $action report success"
-    is "$(cat "$RUN/deployed")" "$NEXT" "the failed revision was recorded"
-    if [ "$(git --git-dir="$PAGES" rev-parse refs/heads/host-book)" = "$book_before" ]; then
-        bad "the book did not move"
+    if cmp -s "$TMP/before/deployed" "$RUN/deployed" && cmp -s "$TMP/before/host.json" "$LOCAL"; then
+        ok "the deployed record and local entry are byte-identical"
     else
-        ok "the failed revision reached the fixture book"
+        bad "the failed $action changed the deployed record or local entry"
     fi
+    is "$(git --git-dir="$PAGES" rev-parse refs/heads/host-book)" "$book_before" "the published book did not move"
 done
+
+echo "== retry the last revision with the fault cleared =="
+if bash "$DEPLOY/host.sh" update > "$TMP/retry.log" 2>&1; then
+    ok "retry succeeded"
+else
+    bad "retry failed"
+    tail -60 "$TMP/retry.log" >&2
+fi
+is "$(cat "$RUN/deployed")" "$NEXT" "retry recorded the requested revision"
+git --git-dir="$PAGES" show refs/heads/host-book:host.json > "$TMP/published.json"
+is "$(jget "$TMP/published.json" 'd["commit"]')" "$(git -C "$EMBER_HOME/src" rev-parse --short "$NEXT")" "retry published the requested commit"
 
 echo "== a missing remote main never falls back to stale local main =="
 DEPLOYED_BEFORE="$(cat "$EMBER_HOME/run/deployed")"

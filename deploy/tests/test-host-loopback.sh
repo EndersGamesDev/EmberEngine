@@ -2,7 +2,8 @@
 # The whole of host.sh, end to end, on loopback: clone, build, start all four
 # servers, prove each one with the repo's own probes, mint an address from a
 # stub tunnel, publish the entry into a local bare repository, then update,
-# status and down.
+# status and down. On the suite's own main branch, also fail a real server
+# compile and deploy its correction using the same checkout and target.
 #
 #   bash deploy/tests/test-host-loopback.sh
 #
@@ -18,6 +19,11 @@
 # branch because deployed hosts track branches.
 # EMBER_TEST_REF  — the ref to deploy; defaults to the source's default branch.
 set -euo pipefail
+
+# A hook's GIT_DIR can override git -C and redirect fixture writes to the
+# caller's repository. Clear Git's local settings before touching any repo.
+git_vars="$(git rev-parse --local-env-vars)"
+unset -v ${git_vars:?}
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEPLOY="$(cd "$HERE/.." && pwd)"
@@ -199,6 +205,61 @@ bash "$DEPLOY/host.sh" update > "$TMP/update.log" 2>&1 || bad "update exited non
 contains "$(cat "$TMP/update.log")" "up to date" "update said the ref had not moved"
 is "$(pidof_file "$EMBER_HOME/run/server-arena.pid")" "$PID_BEFORE" "and did not restart the arena server"
 echo "    update took $(( $(date +%s) - T1 ))s"
+
+# Only the bare origin created above belongs to this test. Never write to
+# EMBER_TEST_REPO or move a caller's selected ref.
+if [ -n "$FIXTURE_COMMIT" ] && [ "$REF" = main ]; then
+    echo "== a real compilation failure leaves the running deployment alone =="
+    RUN="$EMBER_HOME/run"
+    mkdir "$TMP/before"
+    cp "$RUN"/server-*.pid "$RUN/deployed" "$TMP/before/"
+    is "$(cat "$RUN/deployed")" "$FIXTURE_COMMIT" "the first deploy recorded the fixture revision"
+
+    # Build two children with Git's index in the disposable bare repository.
+    # The second restores the original tree under a new commit so the host
+    # cannot take the unchanged-update path.
+    git -C "$SRC_REPO" config user.name Fixture
+    git -C "$SRC_REPO" config user.email fixture@example.invalid
+    git -C "$SRC_REPO" read-tree "$FIXTURE_COMMIT"
+    blob="$(printf '%s\n' 'fn main() { compile_error!("intentional loopback build failure"); }' |
+        git -C "$SRC_REPO" hash-object -w --stdin)"
+    git -C "$SRC_REPO" update-index --cacheinfo "100644,$blob,crates/arena-server/src/main.rs"
+    tree="$(git -C "$SRC_REPO" write-tree)"
+    broken="$(git -C "$SRC_REPO" commit-tree "$tree" -p "$FIXTURE_COMMIT" -m 'Break the Arena server build')"
+    git -C "$SRC_REPO" update-ref refs/heads/main "$broken" "$FIXTURE_COMMIT"
+    if bash "$DEPLOY/host.sh" update > "$TMP/broken.log" 2>&1; then
+        bad "update accepted the broken server build"
+    else
+        is "$?" 1 "update rejected the broken revision"
+    fi
+    is "$(git -C "$EMBER_HOME/src" rev-parse HEAD)" "$broken" "the host checked out the broken revision"
+    contains "$(cat "$TMP/broken.log")" "intentional loopback build failure" "the compiler reached the deliberate error"
+    contains "$(cat "$TMP/broken.log")" "host.sh: build failed" "the host reported the build failure"
+    if cmp -s "$TMP/before/deployed" "$RUN/deployed"; then
+        ok "the deployed record is byte-identical"
+    else
+        bad "the failed compile changed the deployed record"
+    fi
+    bash "$DEPLOY/host.sh" status > "$TMP/survivors.log" 2>&1 || bad "status exited non-zero"
+    for id in arena fire kings league; do
+        before="$TMP/before/server-$id.pid"
+        if ! cmp -s "$before" "$RUN/server-$id.pid"; then bad "$id changed its PID record"; fi
+        contains "$(cat "$TMP/survivors.log")" "$id server: running, pid $(pidof_file "$before")," "$id is still running with its original PID"
+    done
+
+    echo "== deploy the corrected revision =="
+    fixed="$(git -C "$SRC_REPO" commit-tree "$FIXTURE_COMMIT^{tree}" -p "$broken" -m 'Restore the Arena server build')"
+    git -C "$SRC_REPO" update-ref refs/heads/main "$fixed" "$broken"
+    if bash "$DEPLOY/host.sh" update > "$TMP/fixed.log" 2>&1; then
+        ok "the corrected update passed the real server probes"
+    else
+        bad "the corrected update failed"
+        tail -40 "$TMP/fixed.log" >&2
+    fi
+    is "$(cat "$RUN/deployed")" "$fixed" "the host recorded the corrected revision"
+else
+    echo "SKIP: the failed build case needs the suite's own main branch"
+fi
 
 echo "== down leaves nothing running =="
 ARENA_PID="$(pidof_file "$EMBER_HOME/run/server-arena.pid")"
