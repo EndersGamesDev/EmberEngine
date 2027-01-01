@@ -56,8 +56,8 @@ pub fn chase(track: &Track, car: &Car, skill: f32) -> CarInput {
     let lane = (f32::from(car.vehicle.min(2)) - 1.0) * 1.4;
     let target = centre + glam::Vec2::new(-tangent.y, tangent.x) * lane;
 
-    // Signed bearing from the nose to the target. Positive means the target
-    // is to the left, and `steer` is left-positive, so no sign flip here.
+    // Both bearing and steer are positive to the left in the track plane
+    // (right in the aligned chase view), so the AI needs no sign flip.
     let to = target - car.pos;
     let f = forward(car.yaw);
     let bearing = (f.x * to.y - f.y * to.x).atan2(f.dot(to));
