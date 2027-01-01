@@ -45,6 +45,6 @@ The game servers run on many independent machines at once. They share no state a
 
 ## Rendering and assets
 
-`ember-engine` renders scene geometry into offscreen color and depth targets, then presents the scene texture through the fullscreen presenter pass. This keeps surface acquisition and swapchain presentation below game code and permits presentation transforms without changing simulation.
+`ember-engine` renders scene geometry into offscreen color and depth targets, then presents the scene texture through the fullscreen presenter pass. This keeps surface acquisition and swapchain presentation below game code and permits presentation transforms without changing simulation. Both passes use `ember-shader` to render their WGSL from the engine's Rust interface (`crates/ember-engine/Cargo.toml:11`, `crates/ember-engine/src/shader_templates.rs:95–112`, `crates/ember-engine/src/renderer.rs:1081–1090,1318–1328,1750–1857,1906–1909` at `3afa557f`). The [shader policy](shaders.md) explains the layout checks and which clients use these passes.
 
 Client shells submit cameras, instances, meshes, and texture data through engine-owned types. GLB loading and procedural geometry remain client-side presentation concerns; hosted server versions receive no renderer, GPU, window, or asset-loader implementation objects.

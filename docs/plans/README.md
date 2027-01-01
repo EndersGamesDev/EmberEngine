@@ -6,6 +6,8 @@ Workers and reviewers depend on these pages to recover intended behavior and kno
 
 Use [`backlog.md`](backlog.md) for concise follow-ups, keep deeper rationale in the relevant plan, and follow the coordination and verification rules in [`../worker-protocol.md`](../worker-protocol.md) and [`../../CLAUDE.md`](../../CLAUDE.md).
 
+For shader work, start with the [migration backlog](backlog.md#shader-migration) and [engine follow-ups](backlog.md#engine-renderer). The [shader policy](../shaders.md) owns the source inventory, acceptance criteria and dependencies.
+
 ## Active studies
 
 This table is the complete index of active studies; implementation plans and completed records remain organized by their existing filenames and changelog entries.

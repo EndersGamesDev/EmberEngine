@@ -1,11 +1,7 @@
 # Shared shader source
 
-`lib.rs` exports `type_meta.rs`, whose scalar descriptions, explicitly aligned vector wrappers, and struct macro derive WGSL names and layouts from bytemuck-safe Rust types, and `enum_meta.rs`, whose enum macro derives shader constants from Rust discriminants.
+`lib.rs` exports the metadata, renderer and `production_template_test!` macro used by the engine. `impl_wgsl_struct!` in `type_meta.rs` derives field layouts and `impl_wgsl_enum!` in `enum_meta.rs` derives signed and unsigned constants.
 
-`runtime.rs` owns the embedded Minijinja environment and resolves declaration, enum, binding, and constant filters exclusively from a `ShaderContext` supplied by the pipeline owner. It returns the exact source and a stable hash without caching either value globally.
+In `runtime.rs`, `render` expands a pipeline's `ShaderContext` with a fresh emission record and returns a `RenderedShader` with the source and stable hash. Native rendering also runs Naga and `audit_context`. In `oracle.rs`, `oracle_context` supplies the padded layout and discriminants, and `unregistered_type_failure_names_the_missing_type` checks the diagnostic.
 
-Native renders parse and validate WGSL with naga, compare parsed layouts and values with every context registration, and accept CPU-visible declarations only when their exact rendered bytes came through the matching filter. Wasm leaves validation to wgpu at shader-module creation.
-
-`oracle.rs` tests every type and enum in its real `ShaderContext` registry, including padded three-lane vectors, signed and unsigned discriminants, and the named failure for an unregistered type.
-
-The mechanism follows `crates/labs/julibrot/shader`; repository-wide policy lives in [`../../../docs/shaders.md`](../../../docs/shaders.md).
+See the [repository shader policy](../../../docs/shaders.md) for the common design and browser checks.

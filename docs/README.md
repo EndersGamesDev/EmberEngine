@@ -8,4 +8,6 @@ Repository-wide working rules live in [`CLAUDE.md`](../CLAUDE.md), the GitHub co
 
 The [`julibrot/`](julibrot/) directory documents that lab's implementation, while [`plans/`](plans/) holds active designs and the shared backlog rather than finished-work summaries.
 
+The [repository shader policy](shaders.md) covers Rust inputs, validation, current clients and migration exceptions. [Julibrot's shader note](julibrot/shaders.md) describes the upstream implementation and its remaining ports.
+
 The [minimum device requirements](minimum-requirements.md) own the browser substrate invariant; the [WebGL2 conformance design](webgl2-design.md) describes the engine and diagnostic migration, checks and release boundaries.

@@ -163,13 +163,13 @@ Independently landable: `renderer.rs:798-799`'s single `submit` of two command b
 
 ### Steps that are not part of the extraction
 
-The scene-Hz throttle (`renderer.rs:196-199`, `538-548`, `608-612`) still needs re-homing and remains the subject of §8 rather than a mechanical move. The raw-file shader reload was retired by the runtime-template port, so the split no longer needs a reload clock or retained pipeline layouts.
+The scene-Hz throttle (`renderer.rs:196-199`, `538-548`, `608-612`) still needs re-homing and remains the subject of §8 rather than a mechanical move.
 
 ## 8. Where the archived design does not map cleanly onto v7
 
 Five things changed upstream that the extraction did not have to handle. The first has since been resolved; the other four remain coordination items rather than blockers.
 
-**8.1 — Runtime template rendering removed the reload coordination item.** The engine now renders its embedded scene and presentation templates from Rust-owned layouts, binding slots and constants before wgpu creates either pipeline. The former native raw-file path was retired because accepting edited WGSL after startup would bypass declaration provenance and the anti-drift oracle; runtime `ShaderContext` rendering is the sole dynamic generation path. The presenter split therefore inherits neither a reload clock nor retained pipeline layouts, and no reload helper needs re-homing.
+**8.1 — The presenter split has no reload helper to move.** The engine retired native raw-file reload in `bd0e13ee`. It creates both pipelines from [runtime templates](shaders.md#upstream-and-mechanism) and retains the rendered modules' source (`crates/ember-engine/src/renderer.rs:523–531,684–685,1081–1090,1318–1328` at `3afa557f`). The split therefore needs neither a reload clock nor pipeline layouts kept for reload. [Native template reload](plans/backlog.md#engine-renderer) remains a separate possibility.
 
 **8.2 — The scene-rate throttle lives in the wrong stage.** `scene_hz_cap` and `last_scene_at` are renderer fields (`renderer.rs:195-199`), `set_scene_hz_cap` and `scene_age_ms` are renderer methods (`renderer.rs:538-548`), and the decision to skip the scene pass is taken inside `render_impl` (`renderer.rs:608-612`) — which means the renderer decides whether the renderer runs. Conceptually this is a scene clock owned above both stages: `app.rs` asks the clock whether the scene is due, calls `render_scene` or not, and calls `present` unconditionally. The archived extraction had no throttle at all, so there is no precedent to copy. Additionally, `scene_age_ms` is a wall-clock measure taken from the renderer (`renderer.rs:546-548`) while the `SceneFrame` contract wants `sim_time` on the frame; the overlay consumes the wall-clock version (`app.rs:288`, `overlay.rs:62-68`). Both can coexist, but somebody should decide which one the rig's readout means.
 
