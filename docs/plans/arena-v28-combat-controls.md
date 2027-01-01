@@ -106,7 +106,7 @@ The full publisher initially overwrote a separately published Fire V2 release fr
 2. Fetch origin/main and check for concurrent changes; merge normally if needed.
    Barza `http://127.0.0.1:8901/api/messages?since=72` was empty at last check;
    seq72 announced v28 ownership. No Fable acknowledgement was received.
-3. Build release arena-server for private browser QA. Build all five WASM bundles:
+3. The historical build below produced the server and five bundles. It omits declarations and cannot supply the [current typed tool inputs](../../tools/README.md#running-the-typed-tools). Keep the historical runtime under test separate from the current compiler inputs.
 
    ```text
    cargo build --release -p arena-server
@@ -118,12 +118,8 @@ The full publisher initially overwrote a separately published Fire V2 release fr
    wasm-bindgen --target web --no-typescript --out-dir web/labs/julibrot/pkg target/wasm32-unknown-unknown/release/ember_lab_julibrot.wasm
    ```
 
-4. Follow `tools/v28/README.md` to render and compile from the intended prebuilt bundle, then run `target/web-generated/node-js/tools/v28/browser-controls.cjs` against the actual v28 page/WASM/private protocol21 server. The historical harness was syntax-checked but **UNEXECUTED** at this checkpoint; fix any failures, do not treat its existence as proof. It owns/refuses occupied ports 7788/8088, instruments actual packets, uses only synthetic DOM events, stubs OS-facing pointer lock/focus/fullscreen/gamepad and blocks external URLs. Checks pre/in-match menu, W→I remap, middle-button fire, 10px mouse delta at 1×/2×, paused neutral packets/edges, continuing snapshots/render, safe Resume, persistence/reset and 390px/1600px layout. Set `EMBER_QA_PLAYWRIGHT` to `C:/Users/end/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright`. Edge channel is the default. `web/version.json` is generated/ignored; `bash deploy/stamp-version.sh` creates it if missing.
-5. Render and compile from the repository root with `EMBER_TYPED_WEB_REQUIRED=1 bash deploy/tests/test-typescript.sh`, then run real rendering smoke with emitted `target/web-generated/node-js/tools/v25/browser-harbor.cjs` (updated to
-   protocol21/HP5) and `target/web-generated/node-js/tools/v22/browser-environment-smoke.cjs` for old maps.
-   Optional close body proof: emitted `target/web-generated/node-js/tools/v23/browser-grips.cjs` with one weapon and
-   front/crouch views; its fixture mirrors client protocol (old fixture HP3 is
-   cosmetic). Inspect screenshots to verify removed pips and no graphics regression.
+4. Follow `tools/v28/README.md` to render and compile from the intended prebuilt bundle, then run `target/web-generated/node-js/tools/v28/browser-controls.cjs` against the actual v28 page/WASM/private protocol21 server. The historical harness was syntax-checked but **UNEXECUTED** at this checkpoint; fix any failures, do not treat its existence as proof. It owns/refuses occupied ports 7788/8088, instruments actual packets, uses only synthetic DOM events, stubs OS-facing pointer lock/focus/fullscreen/gamepad and blocks external URLs. Checks pre/in-match menu, W→I remap, middle-button fire, 10px mouse delta at 1×/2×, paused neutral packets/edges, continuing snapshots/render, safe Resume, persistence/reset and 390px/1600px layout. Use `EMBER_QA_PLAYWRIGHT` to select the package if needed. The default browser channel is Edge. The driver prefers the v28 package, falling back to `web/pkg` (`tools/v28/browser-controls.cts.j2:46–52,91–92,540`). `web/version.json` is generated/ignored; `bash deploy/stamp-version.sh` creates it if missing.
+5. Use the same prebuilt staging for the emitted browser tools to avoid rebuilding over the selected Arena package. Exercise Harbor with `target/web-generated/node-js/tools/v25/browser-harbor.cjs` (protocol 21, HP5, `tools/v25/browser-harbor.cts.j2:46,146–151`) and old maps with `target/web-generated/node-js/tools/v22/browser-environment-smoke.cjs`. Optionally inspect close views with `target/web-generated/node-js/tools/v23/browser-grips.cjs`, one weapon and front and crouch views. Its older HP3 fixture (`tools/v23/browser-grips.cts.j2:118–126`) is cosmetic. Inspect screenshots for removed pips and graphics regressions.
 6. Record final checks, commit/push branch and normal fast-forward main only
    after passing gates. No force pushes and no unrelated dirty-work inclusion.
 7. Re-check live occupancy before restart. Last read-only public Welcome was
