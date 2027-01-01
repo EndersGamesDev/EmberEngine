@@ -1,9 +1,9 @@
 # Julibrot presenter device module
 
-`device.rs` defines the concrete `Presenter` and partitions its implementation into resource creation, submission, polling, readback, census, shading, redraw, and warp modules below this directory.
+`device.rs:296–362` collects the GPU resources and presenter state used by the app.
 
-It owns scene and depth targets, index buffers, value textures, bind layouts, HOT rings, completion fences, exposure state, and the fixed-capacity facts returned to the application.
+Follow a scene from [submission](device/scene/README.md) to `device/poll.rs:11–90` or a warp through `device/warp.rs:278–478`.
 
-The public `FrameReadback` route is re-exported through `gpu.rs`; no other presentation module reaches around this device owner to issue wgpu work.
+The diagnostic copy path lives in `device/readback.rs:156–327`. Its bytes depend on which route the surface supports.
 
 The single-owner and fixed-event-order requirements are documented in [`../../../../../../docs/julibrot/present.md`](../../../../../../docs/julibrot/present.md).

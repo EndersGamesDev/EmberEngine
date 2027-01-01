@@ -1,9 +1,9 @@
 # Julibrot device responsibilities
 
-This directory divides the presenter's GPU implementation by pass and evidence type: `shade` creates escape-value shading, `scene` builds relief targets, `warp` reprojects retained textures, and `redraw` fills exposed relief from retained records.
+The presenter uses `scene.rs:235–303` for a new scene, `redraw.rs:16–122` for retained records and `warp.rs:311–417` for placement and shading.
 
-`uniforms` owns immutable layouts and aligned payloads, `poll` converts bounded fence observations into typed events, `readback` routes requested frame copies, and `census` measures glitch counts and candidate references.
+`poll.rs:11–166` observes completion. `readback.rs:156–327` handles requested captures.
 
-`ledger` applies retention, hold, lattice, and source-selection policy, while `tests.rs` exercises the device-level seams with the same private state used by `Presenter`.
+`ledger.rs:9–33,273–398` connects visible landmarks to holds and the two sampling extents.
 
-Pass ordering, resource lifetimes, fence deadlines, and visible facts are specified in [`../../../../../../../docs/julibrot/present.md`](../../../../../../../docs/julibrot/present.md).
+See [presentation](../../../../../../../docs/julibrot/present.md) for resource lifetimes and [the app](../../../../../../../docs/julibrot/app.md#one-refresh) for deadlines.

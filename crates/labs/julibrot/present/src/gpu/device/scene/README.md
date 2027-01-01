@@ -1,9 +1,9 @@
 # Julibrot scene submission
 
-`submit.rs` contains the encoding half of the relief scene pass, separated from `scene.rs` resource construction so draw submission can be reviewed against an already validated grid and target set.
+`submit.rs:16–140` prepares the sampled pose, resources and pending scene for the presenter.
 
-It binds heap records, scene uniforms, indices, optional coarse backdrop, and main-grid ownership in the required order before producing the offscreen scene texture later consumed by warp or direct presentation.
+The completion path depends on the census and fence encoded with the scene (`submit.rs:142–194`).
 
-The parent module retains texture, depth, pipeline, extent, grid, and draw-order validation; this leaf does not allocate a competing scene owner or define another presentation policy.
+For the ordering of the backdrop and main mesh see `../scene.rs:235–303`.
 
 The scene-pass and retained-frame contract lives in [`../../../../../../../../docs/julibrot/present.md`](../../../../../../../../docs/julibrot/present.md).
