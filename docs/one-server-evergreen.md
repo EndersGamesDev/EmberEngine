@@ -1,6 +1,6 @@
 # One server, many games, evergreen versions
 
-**Decision:** one server binary hosts every supported game and every supported version behind one deploy, one endpoint, and one outer protocol. Every hosted version compiles against the current workspace. Its wire protocol and gameplay semantics remain frozen while its plumbing to the engine and server remains free to move.
+**Decision:** one server binary hosts every supported game and every supported version behind one deploy, one endpoint, and one outer protocol. Every hosted version compiles against the current workspace. Its wire protocol and gameplay semantics remain frozen while its plumbing to the engine and server remains free to move. The decision includes [Four Kings and UltimateLegue](#12-four-kings-and-ultimatelegue).
 
 ## 1. The duplication is architectural, not incidental
 
@@ -202,9 +202,9 @@ Gates: manifest/dependency/registry equality; unique keys and latest flags; work
 
 ### Stage 4 — Cut the first evergreen old version
 
-Copy `games/arena/v012` to `v013` before changing wire or rules, register both, move the latest Arena client to outer version 1 plus Arena 13, and retain Arena 12 through its manifest-declared legacy selector. Any first post-consolidation gameplay change lands only in v13; if none is ready, the outer transition itself is sufficient reason for the cut because its client wire changes.
+Choose the first new Arena key above every previously allocated Arena key and every protocol number a retained or cached Arena client can send in its greeting. The legacy adapter takes the key directly from `proto` (`games/arena/v012/src/adapter.rs:649–694`). Assigning current rules to 13 would let pages v13–17 select them. At `28d2a926` the [catalog](../web/games.json) reaches protocol 24, so 25 is a candidate subject to checking release and greeting history at the cut. Follow §4.1 to copy `games/arena/v012` under the verified new key, register both and move the latest client to outer version 1 with the new key. Keep 12 on its declared legacy selector. The wire transition alone warrants the cut.
 
-Gates: unchanged v12 golden frames and deterministic trace; v12 frozen page/bundle hello, list, join, and play through `legacy_game=arena`; v13 canonical hello, tuple list, exact join, and new fixtures; simultaneous v12/v13 lobbies with the same name; refusal listing both hosted versions; and an `ember-legacy` test mutation adapted across both versions without fixture movement. Old public servers still serve deployed clients, while the new path is exercised only by staging clients.
+Keep the v12 golden frames and deterministic trace unchanged. On a private host run its frozen page and bundle through hello, list, join and play with `legacy_game=arena`. Exercise a retained v13 page there too. Its greeting must reach its own contract or the named legacy refusal, never the new rules. Check the new client's canonical hello, tuple list, exact join and new fixtures, same-name lobbies on distinct keys, refusal listing the hosted set and an `ember-legacy` change across versions without moving expectations. Existing servers continue to serve deployed clients.
 
 ### Stage 5 — Retire per-game server binaries
 
@@ -229,3 +229,13 @@ Open product and rollout questions remain, but none changes those boundaries:
 - What measured CPU, memory, outbound-byte, connection, lobby, and step-time budgets belong in the first Arena and Fire `VersionLimits` profiles? The architecture requires hard caps, while their numeric values need estate measurements.
 - What stable public domain and certificate/tunnel arrangement replaces quick-hostname publication, and how long must the legacy `server.json` keys remain cached? The design requires one stable origin and same-listener selectors; operations must choose the concrete provider configuration.
 - Which retained client artifacts are distribution commitments in addition to server source, and how are their hashes recorded beside `hosted-contract` fixtures? The server can preserve behavior only if players can still obtain or already possess the matching client.
+
+## 12. Four Kings and UltimateLegue
+
+Four Kings and UltimateLegue will move from `kings-server` and `league-server` into `ember-server`. Each game's online rules and wire contract will live in versioned packages under `games/`, with exact registration in [the hosted manifest](../games/hosted.toml). The shared host will take over admission and session ownership. Retire each dedicated server only after its probes and operational duties have moved, its sessions have drained and each affected version either has a working route for cached clients or has been delisted under §4.2. Local hotseat and practice remain client modes. This extends the historical disposition in §7. At `28d2a926` neither game has a registered key.
+
+Three questions remain open.
+
+- **Liveness.** How will an idle or eliminated player keep a seat, including in a hidden tab? The [Kings admission design](plans/kings-better.md#moving-admission-to-the-shared-server) records the missing canonical keepalive and the host's default 120-second joined timeout. Prove continued admission and detection of a lost peer separately.
+- **Cached pages.** How will a browser holding the dedicated handshake reach service during and after the move? Section 3.3 reserves legacy selectors for Arena and Fire. Neither a shared protocol number nor a matching lobby name supplies the missing handshake. Account for [retained page observations](versioning.md) as well as cached live pages.
+- **Deployment.** In what order should contracts, clients, discovery, probes and routing change across games and machines? Establish the supported combinations, rollback and evidence of drain before switching traffic. The [directory move order](plans/repository-refactor.md#how-the-server-design-changes-the-cost) sets no deployment order.

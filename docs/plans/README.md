@@ -34,3 +34,4 @@ This table is the complete index of active studies; implementation plans and com
 |[Typed web stages](typed-web-study.md)|Which browser, worker and Node scripts consume Rust declarations, what catches drift and when moving behaviour into Rust could pay.|
 |[Julibrot rendered tiles](../julibrot/tiled-reprojection.md)|When the 2D projection needs depth-bearing views, how they fill coverage and what the [covered relief evidence](julibrot-covered-relief.md) leaves to prove on the browser floor.|
 |[Repository refactor](repository-refactor.md#the-layout-decision)|How to protect running hosts, make path readers tolerate both layouts, move one product at a time and decide whether to classify shared packages by name or by directory.|
+|[One engine and one server API](engine-and-server-api.md)|Which frame, loading and connection behavior to share, how to test each game's switch, how far to include the labs and what service to offer retained clients.|

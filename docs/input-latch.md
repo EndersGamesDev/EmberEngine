@@ -113,6 +113,8 @@ What the warp reads is never seen by the sim, never sent to the server, and neve
 
 The one place to be careful is a game that derives its network intent from the view camera rather than the sim camera. The shooter does not — it gates sending on a fixed 20 Hz cadence (`crates/arena/src/online.rs:695-696`) and builds the `C2S::Input` payload from its own sim-side movement and aim state (`crates/arena/src/online.rs:715-726`) — but the rule should be written down before someone wires it the other way: **the value returned by the frame-relative view read must not reach anything that is sent, stored, or ticked.**
 
+**Fire button presses.** Practice and online play carry separate boost and item presses across updates (`crates/fire/src/game.rs:516–519,548–553` and `crates/fire/src/online_game.rs:227–249`). This [input follow-up](plans/engine-and-server-api.md#before-switching-traffic) closes when both use one press-delivery implementation that holds through zero steps, acts once during catch-up and clears obsolete presses on restart or leaving active play.
+
 ## 6. Migration from the current API
 
 The migration is small because the current API is already the sim consumer's view of the new one, wearing a different name.
