@@ -218,6 +218,8 @@ The first bounded cross-client waits removed scheduler races from Fire's online 
 
 ### Four Kings engineering
 
+Four Kings 1.1.1 groups the board, turn clock and directions for the active seat. Selection, legal actions and the last move have distinct marks. A refused or cancelled entry returns to the tables with a lasting explanation. The list warns when it moves to another server and returns to the requested server when it answers again. Connection loss disables seat controls and preserves a confirmed result. Protocol 1 is unchanged. Ember 1.3.2 embeds the updated page templates. A staged Chromium check of the same Kings sources showed seven marked Hero swaps, a persistent wrong-password message, a successful retry and canvas focus in both tabs after Start. The guest played a turn with synthetic key events. Cancellation, connection loss and switching servers still need browser checks (`9e1530782af1e760db208ecb709495af4cddc380`).
+
 Kings now uses the shared protocol sanitizer without changing its fallback or wire bytes, and its online creator waits for the two-seat waiting board before reading it, closing the observed roster/state race (`9501ec2b`).
 
 Kings client and server integration tests now synchronize readiness and disconnect reads against the exact state transition instead of a fixed delay (`49b6518f`).
