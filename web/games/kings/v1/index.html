@@ -74,6 +74,11 @@
     .lobby .meta { font-size: 0.8rem; opacity: 0.6; margin-left: auto; }
     .note { font-size: 0.85rem; opacity: 0.7; }
     .note.bad { color: #ff9c8f; opacity: 1; }
+    #online-note, #server-note, #entry-text, .lobby .nm, .lobby .meta { overflow-wrap: anywhere; }
+    #server-note { font-size: 0.9rem; }
+    #server-note.changed { color: #ffd87a; }
+    #online-note:not(:empty) { margin: 0 0 14px; font-size: 1rem; }
+    #entry-text { flex: 1 1 16rem; }
     .hidden { display: none !important; }
 
     /* Keep the timed actions together even when the view has to wrap. */
@@ -252,18 +257,20 @@
   </header>
   <div id="start">
     <div class="panel-box">
-      <div class="modes">
+      <div class="modes" id="modes">
         <button id="btn-practice" class="primary">Hotseat (4 seats, one keyboard)</button>
         <button id="btn-online">Play online</button>
       </div>
       <div class="note" id="engine-note"></div>
 
       <div id="online-panel" class="hidden">
+        <div class="note bad" id="online-note" tabindex="-1"></div>
         <div class="row">
           <label for="handle">NAME</label>
           <input id="handle" maxlength="20" placeholder="player" style="flex:1 1 180px">
           <button id="btn-refresh">Refresh</button>
         </div>
+        <div id="server-note" role="status"></div>
         <div id="lobby-rows"><span class="note" id="list-note">looking for a server…</span></div>
         <div class="row">
           <label for="newlobby">NEW</label>
@@ -271,12 +278,18 @@
           <input id="newpass" maxlength="40" placeholder="password (optional)" type="password" style="flex:1 1 140px">
           <button id="btn-create">Create</button>
         </div>
-        <div class="note" id="online-note"></div>
+        <button id="btn-modes" class="hidden">Reload to choose a mode</button>
       </div>
     </div>
   </div>
 
   <div id="stage" class="hidden">
+    <div class="row panel-box hidden" id="entry">
+      <div id="entry-text" role="status"></div>
+      <button id="btn-cancel" class="hidden">Cancel</button>
+      <button id="btn-browse" class="primary hidden">Browse tables</button>
+      <button id="btn-reload" class="hidden">Reload to play again</button>
+    </div>
     <div id="top">
       <div id="side">
         <div id="turn-info">

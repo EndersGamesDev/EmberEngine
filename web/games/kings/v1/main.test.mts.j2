@@ -77,6 +77,7 @@ class FakeElement {
     this.listeners.set(name, listeners);
   }
 
+  scrollIntoView(): void {}
   focus(options?: { preventScroll: boolean }): void {
     this.focusCount += 1;
     this.preventScroll = options?.preventScroll ?? false;
@@ -96,7 +97,41 @@ class FakeInputElement extends FakeElement {}
 class FakeTextAreaElement extends FakeElement {}
 class FakeCanvasElement extends FakeElement {}
 
+const firstHost = { bookName: 'West', url: 'wss://kings.test/ws', proto: 7 };
+const secondHost = { bookName: 'East', url: 'wss://another.test/ws', proto: 7 };
+
+class OnlineDriver {
+  readonly starts: UnknownRecord[] = [];
+  readonly retries: UnknownRecord[] = [];
+  readonly discoveries: number[] = [];
+  readonly frames: Array<() => void> = [];
+  readonly sockets: FakeWebSocket[] = [];
+  candidates = [firstHost];
+  onEvent: Listener | null = null;
+  incompatible = false;
+  accept = true;
+  legacy = false;
+  releaseRenderer: (() => void) | null = null;
+  readiness: Promise<void> = Promise.resolve();
+  ready = 0;
+  cancels = 0;
+  startGame = 0;
+  now = 0;
+  hud: UnknownRecord = {};
+  password: string | null = null;
+
+  frame(hud: UnknownRecord): void {
+    this.hud = hud;
+    assert.equal(this.frames.length, 1);
+    this.frames.shift()!();
+    assert.equal(this.frames.length, 1);
+  }
+}
+
+const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
 class FakeDocument {
+  readonly online = new OnlineDriver();
   readonly elements = new Map<string, FakeElement>();
   readonly body = new FakeElement();
   activeElement = this.body;
@@ -150,6 +185,7 @@ class FakeWebSocket {
   onmessage: Listener | null = null;
 
   constructor(readonly url: string) {
+    (Reflect.get(globalThis, '__kingsOnline') as OnlineDriver).sockets.push(this);
     queueMicrotask(() => this.onopen?.({}));
   }
 
@@ -174,10 +210,10 @@ class FakeWebSocket {
 function installBrowser(): { document: FakeDocument; restore(): void } {
   const document = new FakeDocument();
   const ids = [
-    'turn-info', 'board-cap', 'legend', 'action-help',
+    'modes', 'side', 'entry', 'entry-text', 'turn-info', 'board-cap', 'legend', 'action-help',
     'loading', 'board', 'seats', 'banner', 'whose', 'bar', 'notice', 'lastact',
     'quiet', 'waiting', 'creator-line', 'seating', 'timer', 'start', 'stage',
-    'engine-note', 'release-version', 'proto', 'online-panel', 'online-note',
+    'engine-note', 'release-version', 'proto', 'online-panel', 'online-note', 'server-note',
     'lobby-rows', 'newlobby', 'newpass', 'handle',
   ];
   ids.forEach((id) => {
@@ -186,7 +222,7 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
     element.id = id;
     document.elements.set(id, element);
   });
-  ['btn-start', 'btn-practice', 'btn-create', 'btn-online', 'btn-refresh'].forEach((id) => {
+  ['btn-cancel', 'btn-browse', 'btn-reload', 'btn-modes', 'btn-start', 'btn-practice', 'btn-create', 'btn-online', 'btn-refresh'].forEach((id) => {
     const button = new FakeButtonElement();
     button.id = id;
     document.elements.set(id, button);
@@ -215,8 +251,12 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
   assign('__kingsRejectReady', false);
   assign('localStorage', new FakeStorage());
   assign('sessionStorage', new FakeStorage());
-  assign('prompt', () => null);
-  assign('requestAnimationFrame', () => 1);
+  const online = document.online;
+  assign('__kingsOnline', online);
+  assign('performance', { now: () => online.now });
+  assign('prompt', () => online.password);
+  assign('requestAnimationFrame', (callback: () => void) => online.frames.push(callback));
+  assign('clearTimeout', () => undefined);
   assign('addEventListener', () => undefined);
   assign('setTimeout', () => 1);
 
@@ -320,7 +360,8 @@ function checkBoard(document: FakeDocument): void {
 }
 
 async function bootKings(refusal: boolean | 'error' | 'start-error' = false,
-  exercise?: (document: FakeDocument) => Promise<void>): Promise<void> {
+  exercise?: (document: FakeDocument) => Promise<void>,
+  options: { pending?: UnknownRecord; legacy?: boolean; delayReady?: boolean; noHost?: boolean } = {}): Promise<void> {
   const witness: ProtocolWitness = { sent: 'list_lobbies', received: 'lobbies' };
   assert.deepEqual(witness, { sent: 'list_lobbies', received: 'lobbies' });
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
@@ -334,21 +375,41 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false,
   await writeFile(loader, [
     'export async function emberLoad(options) {',
     "  options.onEvent({ phase: 'ready', status: 'done', text: 'ready' });",
+    '  const run = globalThis.__kingsOnline;',
+    '  run.onEvent = options.onEvent;',
     '  return {',
     "    version: '1.0.4+smoke', proto: 7, book: { kings_proto: 7 },",
-    "    host: { name: 'host', url: 'wss://kings.test/ws', proto: 7 },",
-    '    candidates: [], wrongProto: [], hostSettled: Promise.resolve({}), stamp: \'1\', degraded: false,',
+    '    host: run.candidates[0] ?? null, candidates: run.candidates, wrongProto: [],',
+    '    hostSettled: Promise.resolve({}), stamp: \'1\', degraded: false,',
     '    exports: {',
-    "      clear_selection() {}, click_tile(x,y) { globalThis.__kingsClicks.push([x,y]); }, start_game() {}, start_local() { if (globalThis.__kingsRejectReady === 'start-error') throw new Error('unreachable'); }, start_online() {},",
-    "      ember_renderer_ready() { return globalThis.__kingsRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__kingsRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); },",
-    "      package_version() { return '1.0.4+smoke'; }, proto_version() { return 7; }, state_json() { return '{}'; },",
+    "      clear_selection() {}, click_tile(x,y) { globalThis.__kingsClicks.push([x,y]); }, start_game() { run.startGame++; }, start_local() { if (globalThis.__kingsRejectReady === 'start-error') throw new Error('unreachable'); }, start_online(raw) { run.starts.push(JSON.parse(raw)); },",
+    '      ...run.legacy ? {} : {',
+    '        cancel_online() { run.cancels++; },',
+    '        retry_online(raw) { run.retries.push(JSON.parse(raw)); return run.accept; },',
+    '      },',
+    "      ember_renderer_ready() { run.ready++; return globalThis.__kingsRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__kingsRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : run.readiness; },",
+    "      package_version() { return '1.0.4+smoke'; }, proto_version() { return 7; }, state_json() { return JSON.stringify(run.hud); },",
     '    },',
     '  };',
     '}',
     '',
   ].join('\n'));
 
+  await writeFile(join(copied, 'hosts.js'), [
+    'export async function chooseHost(root, options) {',
+    '  const run = globalThis.__kingsOnline;',
+    '  run.discoveries.push(options.proto);',
+    '  return { chosen: run.candidates[0] ?? null, candidates: run.candidates, wrongProto: run.incompatible ? [{}] : [] };',
+    '}',
+  ].join('\n'));
   const browser = installBrowser();
+  if (options.noHost) browser.document.online.candidates = [];
+  if (options.pending) sessionStorage.setItem('ember-pending', JSON.stringify(options.pending));
+  browser.document.online.legacy = !!options.legacy;
+  if (options.delayReady) {
+    const run = browser.document.online;
+    run.readiness = new Promise<void>(resolve => { run.releaseRenderer = resolve; });
+  }
   try {
     const main = join(copied, 'games/kings/v1/main.js');
     await import(`${pathToFileURL(main).href}?smoke=${Date.now()}`);
@@ -377,15 +438,13 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false,
       return;
     }
     browser.document.elements.get('btn-online')?.onclick?.();
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await settle();
     assert.deepEqual(sent.map((message) => message.t), ['hello', 'list_lobbies']);
     assert.equal(browser.document.elements.get('lobby-rows')?.children.length, 1);
     assert.equal(closedSockets, 1);
     lobbyReply = { t: 'rejected', reason: 'unavailable' };
     browser.document.elements.get('btn-refresh')?.onclick?.();
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await settle();
     assert.equal(browser.document.elements.get('lobby-rows')?.children[0]?.textContent, 'server refused: unavailable');
     assert.equal(closedSockets, 2);
   } finally {
@@ -404,6 +463,307 @@ test('the grid keeps absolute clicks and explains all six actions across rotatio
     await new Promise<void>(resolve => setImmediate(resolve));
     checkBoard(document);
   }));
+
+const browsing = { mode: 'online', screen: 'browsing', connected: false };
+const playing = { mode: 'online', screen: 'lobby', phase: 'playing', connected: true,
+  me: 2, seat: 2, my_turn: true, seats: [{}, {}, { alive: true }, {}] };
+const locked = { name: 'court', host: 'creator', players: 1, cap: 4, has_password: true };
+const refused = { ...browsing, notice: 'Couldn’t join ‘court’: wrong password.' };
+
+test('a refusal survives frames, refresh and a cancelled prompt, then retries once on the same loop', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    const join = (): FakeElement => get('lobby-rows').children[0]!.children[2]!;
+    lobbyReply = { t: 'lobbies', lobbies: [locked] };
+    get('btn-online').onclick!();
+    await settle();
+    run.password = 'wrong';
+    const old = join();
+    old.onclick!();
+    old.onclick!();
+    assert.equal(run.starts.length, 1);
+    assert.ok(get('side').classList.contains('hidden'));
+    await settle();
+    run.frame({});
+    assert.equal(get('entry-text').textContent, 'Connecting…');
+    run.frame({ ...browsing, connected: true });
+    assert.equal(get('entry-text').textContent, 'Joining…');
+    const { notice } = refused;
+    run.frame(refused);
+    await settle();
+    assert.ok(get('stage').classList.contains('hidden'));
+    assert.ok(get('modes').classList.contains('hidden'));
+    assert.equal(run.sockets.length, 2);
+    run.now += 5000;
+    run.frame(refused);
+    get('btn-refresh').onclick!();
+    await settle();
+    run.password = null;
+    join().onclick!();
+    assert.equal(get('online-note').textContent, notice);
+    assert.equal(get('online-note').focusCount, 1);
+    assert.equal(run.retries.length, 0);
+    run.password = 'wrong';
+    get('handle').value = 'guest';
+    const submit = join();
+    submit.onclick!();
+    submit.onclick!();
+    assert.equal(get('online-note').textContent, '');
+    assert.equal(run.retries.length, 1);
+    run.frame(browsing);
+    run.frame(refused);
+    await settle();
+    assert.equal(get('online-note').focusCount, 2);
+    assert.equal(get('online-note').textContent, notice);
+    run.password = 'correct';
+    const retryButton = join();
+    retryButton.onclick!();
+    assert.deepEqual(run.retries[1], { ws: firstHost.url, handle: 'guest', lobby: 'court', password: 'correct', create: false });
+    run.frame({ mode: 'online', screen: 'lobby' });
+    assert.match(get('entry-text').textContent, /Joined/);
+    assert.ok(get('btn-cancel').classList.contains('hidden'));
+    assert.ok(!get('btn-reload').classList.contains('hidden'));
+    assert.match(get('btn-reload').textContent, /Reload/);
+    assert.ok(get('side').classList.contains('hidden'));
+    assert.equal(get('canvas').focusCount, 0);
+    retryButton.displayed = false;
+    document.activeElement = retryButton;
+    run.frame(playing);
+    assert.equal(get('canvas').focusCount, 1);
+    assert.ok(get('canvas').preventScroll);
+    assert.ok(get('entry').classList.contains('hidden'));
+    assert.ok(!get('side').classList.contains('hidden'));
+    assert.ok(!get('stage').classList.contains('hidden'));
+    assert.equal(run.ready, 1);
+    assert.equal(run.starts.length, 1);
+    assert.deepEqual(run.discoveries, [7, 7, 7]);
+  }));
+
+test('startup and unanswered creation can be cancelled, including a retry before its first update', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    assert.equal(sessionStorage.getItem('ember-pending'), null);
+    assert.equal(run.starts.length, 1);
+    assert.equal(get('newlobby').value, 'court');
+    const cancel = get('btn-cancel');
+    cancel.onclick!();
+    cancel.onclick!();
+    assert.equal(run.cancels, 1);
+    assert.ok(cancel.disabled);
+    assert.equal(run.frames.length, 0);
+    run.releaseRenderer!();
+    await settle();
+    const notice = 'Entry was not confirmed. Check the tables before trying again.';
+    run.frame({ ...browsing, notice });
+    await settle();
+    run.accept = false;
+    get('newpass').value = 'temporary';
+    get('btn-create').onclick!();
+    assert.equal(get('newpass').value, '');
+    assert.equal(get('online-note').textContent, notice);
+    assert.ok(get('stage').classList.contains('hidden'));
+    run.accept = true;
+    get('btn-create').onclick!();
+    cancel.onclick!();
+    assert.equal(run.cancels, 2);
+    run.frame({ ...browsing, notice });
+    await settle();
+    get('btn-create').onclick!();
+    run.frame({ ...browsing, connected: true });
+    assert.equal(get('entry-text').textContent, 'Creating…');
+    cancel.onclick!();
+    run.frame({ ...browsing, notice: notice + ' Your table may already be listed.' });
+    await settle();
+    assert.match(get('online-note').textContent, /already be listed/);
+    assert.equal(run.starts.length, 1);
+    assert.equal(run.cancels, 3);
+    assert.equal(run.retries.length, 3);
+    assert.equal(run.ready, 1);
+  }, { delayReady: true, pending: { action: 'create', lobby: 'court' } }));
+
+test('a late host enables Create and supplies the open table list and Join without a refresh', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    get('btn-online').onclick!();
+    assert.ok(get('btn-create').disabled);
+    assert.equal(run.sockets.length, 0);
+
+    run.onEvent!({ phase: 'host', status: 'done', host: secondHost, candidates: [secondHost], proto: 7 });
+    await settle();
+    assert.ok(!get('btn-create').disabled);
+    assert.equal(get('server-note').textContent, 'Server · East');
+    assert.equal(run.sockets[0]?.url, secondHost.url);
+    get('lobby-rows').children[0]!.children[2]!.onclick!();
+    assert.equal(run.starts[0]?.['ws'], secondHost.url);
+    assert.equal(run.discoveries.length, 0);
+  }, { noHost: true }));
+
+test('refresh returns to the last requested server after a temporary fallback', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    const join = (): FakeElement => get('lobby-rows').children[0]!.children[2]!;
+    lobbyReply = { t: 'lobbies', lobbies: [locked] };
+    get('btn-online').onclick!();
+    await settle();
+    run.candidates = [secondHost, { ...firstHost }];
+    run.onEvent!({ phase: 'host', status: 'done', host: secondHost, candidates: run.candidates, proto: 7 });
+    await settle();
+    run.password = 'wrong';
+    join().onclick!();
+    assert.equal(run.starts[0]?.['ws'], firstHost.url);
+    await settle();
+    run.frame(refused);
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, firstHost.url);
+    get('btn-refresh').onclick!();
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, firstHost.url);
+    assert.equal(get('server-note').textContent, 'Server · West');
+    run.password = 'second try';
+    join().onclick!();
+    assert.equal(run.retries[0]?.['ws'], firstHost.url);
+
+    run.candidates = [secondHost];
+    run.frame(refused);
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, secondHost.url);
+    assert.match(get('server-note').textContent, /another server.*East/);
+    assert.equal(get('online-note').textContent, refused.notice);
+    assert.equal(run.retries.length, 1);
+    const staleEast = join();
+    get('newpass').value = 'east draft';
+    run.candidates = [secondHost, { ...firstHost }];
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, firstHost.url);
+    assert.equal(get('server-note').textContent, 'Server · West');
+    assert.ok(!get('server-note').classList.contains('changed'));
+    assert.equal(get('online-note').textContent, refused.notice);
+    assert.equal(get('newpass').value, '');
+    staleEast.onclick!();
+    assert.equal(run.retries.length, 1);
+
+    run.candidates = [secondHost];
+    get('btn-refresh').onclick!();
+    await settle();
+    run.password = 'different';
+    join().onclick!();
+    assert.equal(run.retries[1]?.['ws'], secondHost.url);
+    assert.equal(run.retries[1]?.['password'], 'different');
+    run.candidates = [firstHost, secondHost];
+    run.frame(refused);
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, secondHost.url);
+    assert.equal(get('server-note').textContent, 'Server · East');
+  }));
+
+test('a named server can change address without redirecting an old Join or a draft password', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    const join = (): FakeElement => get('lobby-rows').children[0]!.children[2]!;
+    lobbyReply = { t: 'lobbies', lobbies: [locked] };
+    get('btn-online').onclick!();
+    await settle();
+    const old = join();
+    get('newpass').value = 'draft';
+    const moved = { ...firstHost, url: 'wss://moved.test/ws' };
+    run.candidates = [secondHost, moved];
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.equal(run.sockets.at(-1)?.url, moved.url);
+    assert.equal(get('server-note').textContent, 'Server · West');
+    assert.equal(get('newpass').value, '');
+    run.password = 'guest';
+    old.onclick!();
+    assert.equal(run.starts.length, 0);
+    join().onclick!();
+    assert.equal(run.starts[0]?.['ws'], moved.url);
+  }));
+
+test('stale rows, old replies and incompatible hosts cannot redirect a join', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    lobbyReply = { t: 'lobbies', lobbies: [locked, { ...locked, players: 4 }, { ...locked, playing: true }] };
+    get('btn-online').onclick!();
+    await settle();
+    const rows = get('lobby-rows');
+    const old = rows.children[0]!.children[2]!; // Keep a detached button across the host change.
+    assert.ok(rows.children[1]!.children[2]!.disabled && rows.children[2]!.children[2]!.disabled);
+    run.password = 'guest';
+    // Retire one socket before it even opens. Its delayed callbacks
+    // must not send a request or overwrite a later response.
+    get('btn-refresh').onclick!();
+    await Promise.resolve();
+    const delayed = run.sockets.at(-1)!;
+    run.candidates = [];
+    run.incompatible = true;
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.match(rows.children[0]!.textContent, /No compatible server/);
+    run.incompatible = false;
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.ok(get('btn-create').disabled);
+    assert.match(rows.children[0]!.textContent, /No server available/);
+    get('newpass').value = 'for the old server';
+    run.candidates = [secondHost];
+    get('btn-refresh').onclick!();
+    await settle();
+    assert.equal(get('newpass').value, '');
+    assert.match(get('server-note').textContent, /another server.*East/);
+    delayed.onmessage!({ data: JSON.stringify({ t: 'lobbies', lobbies: [] }) });
+    assert.equal(sent.filter(message => message.t === 'list_lobbies').length, 2);
+    old.onclick!();
+    assert.equal(run.starts.length, 0);
+    rows.children[0]!.children[2]!.onclick!();
+    assert.equal(run.starts[0]?.['ws'], secondHost.url);
+  }));
+
+test('a seated rejection keeps play, loss retires it, Browse stays open and a confirmed result survives', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    const get = (id: string): FakeElement => document.elements.get(id)!;
+    run.frame({ ...playing, notice: 'Illegal move' });
+    assert.equal(get('notice').textContent, 'Illegal move');
+    assert.ok(!get('timer').classList.contains('hidden'));
+    run.frame({ ...playing, pending: true });
+    const lost = { ...playing, connected: false, notice: 'Server stopped responding. This seat cannot be resumed.' };
+    run.frame(lost);
+    assert.match(get('entry-text').textContent, /cannot be resumed.*Last received position/);
+    assert.ok(get('timer').classList.contains('hidden'));
+    assert.equal(get('quiet').textContent, '');
+    assert.ok(get('board').children.every(cell => cell.disabled));
+    get('btn-start').onclick!();
+    assert.equal(run.startGame, 0);
+    assert.equal(run.sockets.length, 0);
+    get('btn-browse').onclick!();
+    run.frame(lost);
+    await settle();
+    assert.equal(get('online-note').textContent, lost.notice);
+    assert.equal(run.sockets.length, 1);
+    assert.ok(get('stage').classList.contains('hidden'));
+    get('newlobby').value = 'fresh';
+    get('btn-create').onclick!();
+    run.frame({ ...lost, phase: 'finished', end: 'last_king', winner: 2, notice: 'Connection ended after the game.' });
+    assert.match(get('entry-text').textContent, /wins: last king standing/);
+  }, { pending: { lobby: 'court' } }));
+
+test('an older bundle offers reload and keeps its open-socket refusal visible', () =>
+  bootKings(false, async document => {
+    const run = document.online;
+    run.frame({ ...browsing, connected: true, notice: 'Wrong password' });
+    run.now += 5000;
+    run.frame(browsing);
+    assert.equal(document.elements.get('entry-text')?.textContent, 'Wrong password');
+    assert.equal(document.elements.get('btn-reload')?.classList.contains('hidden'), false);
+  }, { legacy: true, pending: { lobby: 'court' } }));
 
 test('the emitted Kings page boots and lists a lobby', () => bootKings());
 test('the emitted Kings page shows a terminal renderer refusal', () => bootKings(true));
