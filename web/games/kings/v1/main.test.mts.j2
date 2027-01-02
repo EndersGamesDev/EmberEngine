@@ -47,6 +47,10 @@ class FakeElement {
   className = '';
   textContent = '';
   title = '';
+  ariaLabel = '';
+  focusCount = 0;
+  preventScroll = false;
+  displayed = true;
   disabled = false;
   value = '';
   type = '';
@@ -73,7 +77,18 @@ class FakeElement {
     this.listeners.set(name, listeners);
   }
 
-  focus(): void {}
+  focus(options?: { preventScroll: boolean }): void {
+    this.focusCount += 1;
+    this.preventScroll = options?.preventScroll ?? false;
+  }
+
+  getBoundingClientRect(): { top: number; bottom: number } {
+    return { top: 0, bottom: 460 };
+  }
+
+  getClientRects(): Array<{ top: number; bottom: number }> {
+    return this.displayed ? [this.getBoundingClientRect()] : [];
+  }
 }
 
 class FakeButtonElement extends FakeElement {}
@@ -83,7 +98,8 @@ class FakeCanvasElement extends FakeElement {}
 
 class FakeDocument {
   readonly elements = new Map<string, FakeElement>();
-  readonly listeners = new Map<string, Listener[]>();
+  readonly body = new FakeElement();
+  activeElement = this.body;
   title = '';
 
   getElementById(id: string): FakeElement | null {
@@ -99,16 +115,6 @@ class FakeDocument {
     if (selector === '#ember-root canvas') return this.elements.get('canvas') ?? null;
     if (selector === '#timer .n') return this.elements.get('timer-number') ?? null;
     return null;
-  }
-
-  addEventListener(name: string, listener: Listener): void {
-    const listeners = this.listeners.get(name) ?? [];
-    listeners.push(listener);
-    this.listeners.set(name, listeners);
-  }
-
-  dispatch(name: string, event: UnknownRecord): void {
-    this.listeners.get(name)?.forEach((listener) => listener(event));
   }
 }
 
@@ -128,6 +134,7 @@ class FakeStorage {
   }
 }
 
+const clicks: number[][] = [];
 const sent: C2SOutput[] = [];
 const lobbyListing: S2CInput = {
   t: 'lobbies',
@@ -167,6 +174,7 @@ class FakeWebSocket {
 function installBrowser(): { document: FakeDocument; restore(): void } {
   const document = new FakeDocument();
   const ids = [
+    'turn-info', 'board-cap', 'legend', 'action-help',
     'loading', 'board', 'seats', 'banner', 'whose', 'bar', 'notice', 'lastact',
     'quiet', 'waiting', 'creator-line', 'seating', 'timer', 'start', 'stage',
     'engine-note', 'release-version', 'proto', 'online-panel', 'online-note',
@@ -194,6 +202,8 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   };
   assign('window', globalThis);
+  assign('__kingsRender', undefined);
+  assign('__kingsClicks', clicks);
   assign('document', document);
   assign('location', { href: 'https://example.test/games/kings/v1/index.html' });
   assign('HTMLElement', FakeElement);
@@ -221,7 +231,96 @@ function installBrowser(): { document: FakeDocument; restore(): void } {
   };
 }
 
-async function bootKings(refusal: boolean | 'error' | 'start-error' = false): Promise<void> {
+function checkBoard(document: FakeDocument): void {
+  const render = Reflect.get(globalThis, '__kingsRender') as (value: UnknownRecord) => void;
+  const get = (id: string): FakeElement => document.elements.get(id)!;
+  const at = (x: number, y: number): FakeElement => get('board').children[y * 10 + x]!;
+  const playing = { phase: 'playing', seats: [{}, {}, {}, {}] };
+  const hero = { owner: 1, kind: 'hero', x: 8, y: 0 };
+  const pawns = [[6, 0], [6, 1], [6, 2], [6, 3], [7, 3], [8, 3], [9, 3]]
+    .map(([x, y]) => ({ owner: 1, kind: 'pawn', x, y }));
+  render({ ...playing, seat: 1, pieces: [hero, ...pawns], sel: [8, 0],
+    targets: pawns.map(p => ({ ...p, k: 'swap' })), cursor: [6, 0],
+    last: { kind: 'move', fx: 3, fy: 3, tx: 6, ty: 0 } });
+  assert.match(at(8, 0).ariaLabel, /crimson hero .*selected/);
+  assert.ok(at(8, 0).classList.contains('sel'));
+  assert.equal(get('board').children.filter(cell => cell.classList.contains('t-swap')).length, 7);
+  assert.match(get('action-help').textContent, /7 swaps.*Spend.*Turn ends/);
+  assert.match(at(6, 0).ariaLabel, /swap, cursor/);
+  assert.ok(get('legend').children.some(item => item.className === 'last-move' && item.textContent === 'last move'));
+  assert.ok(at(3, 3).classList.contains('last-from'));
+  assert.match(at(3, 3).ariaLabel, /last move from/);
+  assert.match(at(6, 0).ariaLabel, /last move to/);
+  assert.ok(at(6, 0).classList.contains('last-to'));
+  assert.equal(at(6, 0).children[2]?.textContent, 'S');
+  render({ ...playing, seat: 1, pieces: [hero], sel: [8, 0], cursor: [8, 0],
+    targets: [{ x: 8, y: 0, k: 'wake' }] });
+  assert.match(at(8, 0).ariaLabel, /wake here, selected, cursor/);
+  assert.equal(at(8, 0).children[2]?.textContent, 'W');
+  assert.equal(at(6, 0).children[2]?.textContent, '');
+  assert.equal(at(6, 0).ariaLabel, '(6,0)');
+  assert.ok(!at(6, 0).classList.contains('last-to'));
+  assert.ok(!at(3, 3).classList.contains('last-from'));
+
+  const joker = { x: 1, y: 1, owner: 0, kind: 'joker' };
+  render({ ...playing, sel: [1, 1], pieces: [joker], joker_fl: [[2, 2]] });
+  assert.match(get('action-help').textContent, /Joker · no targets/);
+  assert.ok(at(2, 2).classList.contains('jfl0'));
+  assert.ok(!at(2, 2).classList.contains('target'));
+  render({ ...playing, sel: [1, 1], pieces: [joker, { ...hero, x: 2, y: 2 }],
+    targets: [{ x: 2, y: 2, k: 'capture' }, { x: 2, y: 1, k: 'move' },
+      { x: 8, y: 1, k: 'teleport' }, { x: 5, y: 1, k: 'place' }] });
+  assert.deepEqual([at(2, 2), at(2, 1), at(8, 1), at(5, 1)].map(c => c.children[2]?.textContent),
+    ['×', '●', '◇', 'P']);
+  assert.match(get('action-help').textContent, /Only × captures/);
+  render({ ...playing, targets: [{ x: 2, y: 2, k: 'future' }] });
+  assert.ok(!at(2, 2).classList.contains('target'));
+  assert.match(get('action-help').textContent, /Unknown action/);
+  for (const [seat, arrows] of ['→ ↑ · Joker ↗', '↑ ← · Joker ↖', '← ↓ · Joker ↙', '↓ → · Joker ↘'].entries()) {
+    render({ ...playing, seat });
+    assert.ok(get('board-cap').textContent.endsWith(arrows));
+  }
+  const guest = { ...playing, mode: 'online', me: 2, seat: 2, my_turn: true, seats: [{}, {}, { alive: true }, {}] };
+  render(guest);
+  assert.equal(get('board-cap').textContent, 'azure · bottom left · pawns → ↑ · Joker ↗');
+  const corner = at(9, 9);
+  assert.deepEqual([corner.style['gridColumn'], corner.style['gridRow']], ['1', '10']);
+  assert.equal(get('canvas').focusCount, 1);
+  assert.ok(get('canvas').preventScroll);
+  corner.listeners.get('click')?.forEach(fn => fn({ detail: 1, stopPropagation() {} }));
+  assert.deepEqual(clicks, [[9, 9]]);
+  assert.equal(get('canvas').focusCount, 2);
+  render({ ...guest, my_turn: false, seat: 0, pieces: [{ ...hero, owner: 2 }], sel: [8, 0] });
+  assert.match(get('action-help').textContent, /Preview · azure hero/);
+  render({ ...guest, my_turn: false, seat: 0, seats: [{}, {}, { alive: false }, {}] });
+  assert.match(get('action-help').textContent, /seat has been eliminated/);
+  render({ ...guest, pending: true });
+  assert.equal(get('action-help').textContent, 'Sending…');
+  render({ ...guest, phase: 'waiting' });
+  assert.match(get('action-help').textContent, /Bishops/);
+  assert.equal(get('board-cap').textContent, '');
+  document.activeElement = get('btn-start');
+  render(guest);
+  assert.equal(get('canvas').focusCount, 3);
+  assert.ok(get('canvas').preventScroll);
+  render({ ...guest, phase: 'waiting' });
+  document.activeElement = corner;
+  render(guest);
+  assert.equal(get('canvas').focusCount, 3);
+  render({ ...guest, phase: 'waiting' });
+  const hiddenJoin = new FakeButtonElement();
+  hiddenJoin.textContent = 'Join';
+  hiddenJoin.displayed = false;
+  document.activeElement = hiddenJoin;
+  render(guest);
+  assert.equal(get('canvas').focusCount, 4);
+  assert.ok(get('canvas').preventScroll);
+  render(guest);
+  assert.equal(get('canvas').focusCount, 4);
+}
+
+async function bootKings(refusal: boolean | 'error' | 'start-error' = false,
+  exercise?: (document: FakeDocument) => Promise<void>): Promise<void> {
   const witness: ProtocolWitness = { sent: 'list_lobbies', received: 'lobbies' };
   assert.deepEqual(witness, { sent: 'list_lobbies', received: 'lobbies' });
   const generated = dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))));
@@ -240,7 +339,7 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false): Pr
     "    host: { name: 'host', url: 'wss://kings.test/ws', proto: 7 },",
     '    candidates: [], wrongProto: [], hostSettled: Promise.resolve({}), stamp: \'1\', degraded: false,',
     '    exports: {',
-    "      clear_selection() {}, click_tile() {}, start_game() {}, start_local() { if (globalThis.__kingsRejectReady === 'start-error') throw new Error('unreachable'); }, start_online() {},",
+    "      clear_selection() {}, click_tile(x,y) { globalThis.__kingsClicks.push([x,y]); }, start_game() {}, start_local() { if (globalThis.__kingsRejectReady === 'start-error') throw new Error('unreachable'); }, start_online() {},",
     "      ember_renderer_ready() { return globalThis.__kingsRejectReady === 'error' ? Promise.reject(new Error('unreachable')) : globalThis.__kingsRejectReady ? Promise.reject({ code: 'graphics-floor', message: 'This device cannot provide the graphics capability this game needs.', capability: 'scene colour target' }) : Promise.resolve(); },",
     "      package_version() { return '1.0.4+smoke'; }, proto_version() { return 7; }, state_json() { return '{}'; },",
     '    },',
@@ -256,6 +355,10 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false): Pr
     assert.equal(browser.document.elements.get('board')?.children.length, 100);
     assert.equal(browser.document.elements.get('release-version')?.textContent, 'Version 1');
     assert.equal(browser.document.elements.get('proto')?.textContent, 'protocol v7 · server publishes v7');
+    if (exercise) {
+      await exercise(browser.document);
+      return;
+    }
     if (refusal) {
       Reflect.set(globalThis, '__kingsRejectReady', refusal);
       browser.document.elements.get('btn-practice')?.onclick?.();
@@ -279,8 +382,6 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false): Pr
     assert.deepEqual(sent.map((message) => message.t), ['hello', 'list_lobbies']);
     assert.equal(browser.document.elements.get('lobby-rows')?.children.length, 1);
     assert.equal(closedSockets, 1);
-    browser.document.elements.delete('canvas');
-    browser.document.dispatch('pointerdown', { target: browser.document.elements.get('board')! });
     lobbyReply = { t: 'rejected', reason: 'unavailable' };
     browser.document.elements.get('btn-refresh')?.onclick?.();
     await new Promise<void>((resolve) => queueMicrotask(resolve));
@@ -290,11 +391,19 @@ async function bootKings(refusal: boolean | 'error' | 'start-error' = false): Pr
   } finally {
     browser.restore();
     await rm(scratch, { recursive: true, force: true });
+    clicks.length = 0;
     sent.length = 0;
     lobbyReply = lobbyListing;
     closedSockets = 0;
   }
 }
+
+test('the grid keeps absolute clicks and explains all six actions across rotations', () =>
+  bootKings(false, async document => {
+    document.elements.get('btn-practice')?.onclick?.();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    checkBoard(document);
+  }));
 
 test('the emitted Kings page boots and lists a lobby', () => bootKings());
 test('the emitted Kings page shows a terminal renderer refusal', () => bootKings(true));

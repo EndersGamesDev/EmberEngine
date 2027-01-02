@@ -20,7 +20,7 @@
     }
     body {
       margin: 0; min-height: 100vh;
-      display: flex; flex-direction: column; align-items: center; gap: 14px;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
       background: #0b0a12; color: #cfc9dc;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
       padding-bottom: 24px;
@@ -28,7 +28,7 @@
     header {
       width: min(1280px, 96vw);
       display: flex; align-items: baseline; justify-content: space-between;
-      margin-top: 16px; flex-wrap: wrap; gap: 8px;
+      margin-top: 12px; flex-wrap: wrap; gap: 8px;
     }
     h1 { margin: 0; font-size: 1.3rem; letter-spacing: 0.16em; font-weight: 600; }
     h1 span { color: #d4a13a; }
@@ -55,6 +55,7 @@
       border-radius: 8px; padding: 8px 16px; cursor: pointer;
     }
     button:hover:not(:disabled) { background: #2f2650; border-color: #574a86; }
+    button:focus-visible { outline: 3px solid white; outline-offset: 2px; }
     button:disabled { opacity: 0.45; cursor: default; }
     button.primary { background: #4a3a1c; border-color: #7d6327; color: #ffdf9e; }
     button.primary:hover:not(:disabled) { background: #5c4823; }
@@ -75,16 +76,29 @@
     .note.bad { color: #ff9c8f; opacity: 1; }
     .hidden { display: none !important; }
 
-    /* ---- stage: 3D view left, clickable board right, HUD around ---- */
-    #stage { width: min(1280px, 96vw); display: flex; flex-direction: column; gap: 12px; }
-    #top { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
-    #view { flex: 1 1 520px; min-width: 0; position: relative; }
+    /* Keep the timed actions together even when the view has to wrap. */
+    #stage {
+      --height: 100vh;
+      --safe: calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px));
+      --size: clamp(266px, var(--height) - var(--safe) - 240px, 460px);
+      width: min(1280px, 96vw, 100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+      display: flex; flex-direction: column; gap: 12px;
+      scroll-margin-top: env(safe-area-inset-top, 0px);
+    }
+    @supports (height: 100svh) { #stage { --height: 100svh; } }
+    #top { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); align-items: start; gap: 14px; }
+    #view { min-width: 0; position: relative; }
     #ember-root canvas {
       width: 100% !important; aspect-ratio: 16 / 9; height: auto !important;
       border-radius: 10px; display: block; background: #05040a; outline: none;
     }
     #loading { font-size: 0.9rem; opacity: 0.8; padding: 40px; display: block; }
-    #side { flex: 0 1 460px; min-width: 300px; display: flex; flex-direction: column; gap: 8px; }
+    #side { display: grid; gap: 6px; min-width: 0; align-items: start; }
+    #turn-info { display: grid; gap: 4px; min-width: 0; }
+    #turn-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+    #action-help { font-size: 0.9rem; line-height: 1.3; min-height: 2.6em; color: #ece6ff; }
+    #board-cap { font-size: 0.92rem; color: #ffd87a; }
+    #seats, #lastact, #waiting, #banner { overflow-wrap: anywhere; }
     #banner {
       font-size: 1.05rem; font-weight: 700; letter-spacing: 0.08em; color: #f5ead4;
       min-height: 1.4em;
@@ -92,7 +106,7 @@
     #banner.win { color: #ffd87a; font-size: 1.3rem; }
     #whose { font-size: 0.95rem; min-height: 1.3em; }
     #whose.mine { color: #ffdf9e; font-weight: 600; }
-    #timer { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+    #timer { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 3; background: #0b0a12; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
     #timer .n { font-size: 1.5rem; font-weight: 700; color: #f0e6ff; min-width: 3.2em; text-align: right; }
     #bar { flex: 1; height: 8px; background: #1c1830; border-radius: 4px; overflow: hidden; }
     #bar div { height: 100%; width: 100%; background: linear-gradient(90deg, #e08a1e, #ffd06a); }
@@ -102,6 +116,8 @@
       opacity: 0; transition: opacity 0.6s ease;
     }
     #notice.show { opacity: 1; transition: none; }
+    #notice { overflow-wrap: anywhere; }
+    #loading:empty { display: none; }
     #lastact { font-size: 0.88rem; opacity: 0.85; min-height: 1.3em; }
     #quiet { font-size: 0.78rem; opacity: 0.55; }
     #waiting { display: flex; flex-direction: column; gap: 6px; font-size: 0.88rem; }
@@ -109,31 +125,32 @@
     #seating .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
 
     /* the board */
-    #board-wrap { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+    #board-wrap { display: grid; justify-items: center; gap: 8px; min-width: 0; }
     #board {
       display: grid;
-      grid-template-columns: repeat(10, 1fr);
-      grid-template-rows: repeat(10, 1fr);
-      gap: 2px; width: min(460px, 96vw, 60vh); aspect-ratio: 1;
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+      grid-template-rows: repeat(10, minmax(0, 1fr));
+      gap: 2px; width: min(100%, var(--size)); min-width: 266px; aspect-ratio: 1;
+      container-type: inline-size;
       background: #1a1628; padding: 4px; border-radius: 8px; box-sizing: border-box;
       user-select: none;
     }
-    #board button.cell {
+    #board .cell {
       position: relative; padding: 0; margin: 0; border-radius: 3px;
       border: 2px solid transparent; background: #2a2540; color: #cfc9dc;
-      font-size: clamp(12px, 2.6vw, 24px); line-height: 1; cursor: pointer;
+      min-width: 0; min-height: 0; font-size: 16px; font-size: clamp(14px, 5.8cqi, 25px); line-height: 1; cursor: pointer;
       display: flex; align-items: center; justify-content: center;
       transition: background 0.12s ease;
     }
-    .cell.dark { background: #221d35; }
-    .cell.block0 { background: color-mix(in srgb, #2a2540 82%, var(--seat0)); }
-    .cell.block0.dark { background: color-mix(in srgb, #221d35 82%, var(--seat0)); }
-    .cell.block1 { background: color-mix(in srgb, #2a2540 82%, var(--seat1)); }
-    .cell.block1.dark { background: color-mix(in srgb, #221d35 82%, var(--seat1)); }
-    .cell.block2 { background: color-mix(in srgb, #2a2540 82%, var(--seat2)); }
-    .cell.block2.dark { background: color-mix(in srgb, #221d35 82%, var(--seat2)); }
-    .cell.block3 { background: color-mix(in srgb, #2a2540 82%, var(--seat3)); }
-    .cell.block3.dark { background: color-mix(in srgb, #221d35 82%, var(--seat3)); }
+    #board .cell.dark { background-color: #1d1930; }
+    #board .cell.block0 { --corner: var(--seat0); }
+    #board .cell.block1 { --corner: var(--seat1); }
+    #board .cell.block2 { --corner: var(--seat2); }
+    #board .cell.block3 { --corner: var(--seat3); }
+    #board .cell[class*="block"] { background-color: color-mix(in srgb, #302a49 78%, var(--corner)); }
+    #board .cell.dark[class*="block"] { background-color: color-mix(in srgb, #171429 84%, var(--corner)); }
+    #board .cell:disabled { opacity: 1; cursor: default; }
+    #board .cell:focus-visible { outline-offset: 0; z-index: 2; }
     .cell .g { font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,0.8); pointer-events: none; }
     .cell.own0 .g { color: var(--seat0); }
     .cell.own1 .g { color: var(--seat1); }
@@ -151,27 +168,54 @@
     .cell.jfl1 .d { display: block; background: var(--seat1); }
     .cell.jfl2 .d { display: block; background: var(--seat2); }
     .cell.jfl3 .d { display: block; background: var(--seat3); }
-    .cell.cursor { box-shadow: inset 0 0 0 2px rgba(207, 201, 220, 0.28); }
-    .cell.last-from { box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.07); }
-    .cell.last-to { box-shadow: inset 0 0 0 100px rgba(255, 255, 255, 0.14); }
-    .cell.sel { border-color: #f5ead4; }
-    .cell.t-move { border-color: var(--tgt-move); }
-    .cell.t-capture { border-color: var(--tgt-capture); }
-    .cell.t-teleport { border-color: var(--tgt-teleport); }
-    .cell.t-place { border-color: var(--tgt-place); }
-    .cell.t-swap, .cell.t-wake { border-color: var(--tgt-swap); }
-    .cell.t-move:not(.has)::after, .cell.t-teleport:not(.has)::after, .cell.t-place:not(.has)::after,
-    .cell.t-wake:not(.has)::after {
-      content: ""; width: 28%; height: 28%; border-radius: 50%; background: currentColor; opacity: 0.55;
-      position: absolute; pointer-events: none;
+    /* Each layer survives overlap with any other, including wake on the selected tile. */
+    #board .cell.last-from { background-image: linear-gradient(#ffffff12, #ffffff12); }
+    #board .cell.last-to { background-image: linear-gradient(#ffffff25, #ffffff25); }
+    /* The button's own pseudo-elements draw the cursor. Anchor the
+       dashed line to the same button through its unpositioned glyph. */
+    #board .cell:is(.last-from, .last-to) .g::before, #legend .last-move::before {
+      content: ""; border: 1px dashed #f3edff; border-radius: 2px; pointer-events: none;
     }
-    .cell.t-move::after { color: var(--tgt-move); }
-    .cell.t-teleport::after { color: var(--tgt-teleport); }
-    .cell.t-place::after { color: var(--tgt-place); }
-    .cell.t-wake::after { color: var(--tgt-swap); }
-    #board-cap { font-size: 0.75rem; opacity: 0.5; letter-spacing: 0.1em; }
-    #legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 0.75rem; opacity: 0.7; justify-content: center; }
-    #legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; border: 2px solid; }
+    #board .cell:is(.last-from, .last-to) .g::before { position: absolute; inset: 1px; }
+    #board .cell.sel .g::before { inset: 3px; }
+    #legend .last-move::before {
+      display: inline-block; width: 0.85em; height: 0.85em; margin-right: 4px; vertical-align: middle;
+    }
+    #board .cell.sel { box-shadow: inset 0 0 0 2px #fff4bd, inset 0 0 0 3px #211328; }
+    #board .cell.cursor::before, #board .cell.cursor::after {
+      content: ""; position: absolute; width: 28%; height: 28%; pointer-events: none;
+      border: solid white; filter: drop-shadow(0 0 1px black) drop-shadow(0 0 1px black); z-index: 1;
+    }
+    #board .cell.cursor::before { top: 0; left: 0; border-width: 3px 0 0 3px; }
+    #board .cell.cursor::after { bottom: 0; right: 0; border-width: 0 3px 3px 0; }
+    .t-move { --mark: var(--tgt-move); }
+    .t-capture { --mark: var(--tgt-capture); }
+    .t-teleport { --mark: var(--tgt-teleport); }
+    .t-place { --mark: var(--tgt-place); }
+    .t-swap, .t-wake { --mark: var(--tgt-swap); }
+    #board .cell.target { border-color: var(--mark); }
+    .mark { color: var(--mark); font-weight: 800; pointer-events: none; }
+    .cell .mark { position: absolute; font-size: 0.82em; }
+    .cell.has.target .mark {
+      bottom: 0; left: 0; font-size: max(10px, 0.55em); background: #080713;
+      line-height: 1.1; min-width: 1.1em; border-radius: 2px;
+    }
+    #legend { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 0.8rem; justify-content: center; }
+    #legend span { white-space: nowrap; }
+    #legend .mark { display: inline-block; margin-right: 4px; }
+    @media (max-width: 806px) {
+      #top { grid-template-columns: minmax(0, 1fr); }
+      #side { width: min(100%, 460px); justify-self: center; }
+    }
+    @media (max-height: 535px) and (min-width: 600px) {
+      #stage { --size: clamp(266px, var(--height) - var(--safe) - 84px, 460px); }
+      #top { grid-template-columns: minmax(0, 1fr); }
+      #side { width: 100%; grid-template-columns: minmax(0, 1fr) var(--size); gap: 12px; }
+      #board-wrap { grid-row: 1; grid-column: 2; }
+    }
+    @media (max-height: 505px) and (max-width: 599px) {
+      #turn-info { position: sticky; top: 0; z-index: 4; background: #0b0a12; }
+    }
 
     /* seat panels */
     #seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
@@ -206,13 +250,6 @@
     <h1><a href="../../../">⬅ games</a> &nbsp; ember <span>four kings</span> <small id="release-version" style="opacity:.5" title="full version unavailable">Version …</small></h1>
     <div id="proto">protocol …</div>
   </header>
-  <div class="controls">
-    <div><b>Select</b> click a piece, then a highlighted tile</div>
-    <div><b>Cursor</b> <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> in the 3D view, <kbd>Enter</kbd> clicks</div>
-    <div><b>Clear</b> <kbd>Esc</kbd></div>
-    <div>2 to 4 players, 15 s per turn, last king standing wins</div>
-  </div>
-
   <div id="start">
     <div class="panel-box">
       <div class="modes">
@@ -241,37 +278,38 @@
 
   <div id="stage" class="hidden">
     <div id="top">
-      <div id="view">
-        <div id="ember-root"><span id="loading">loading engine…</span></div>
-      </div>
       <div id="side">
-        <div id="banner"></div>
-        <div id="whose"></div>
-        <div id="timer"><span class="n">15.0</span><div id="bar"><div></div></div></div>
-        <div id="notice"></div>
-        <div id="lastact"></div>
-        <div id="quiet"></div>
-        <div id="waiting" class="hidden">
-          <div id="creator-line"></div>
-          <button id="btn-start" class="primary hidden" disabled>Start the game</button>
-          <div class="note">Before the start you may swap cards within a class: click one of your legends (king, queen, hero, joker) or epics (rooks, bishops, knight), then another of the same class. The two bishops must end on opposite colours.</div>
-          <div id="seating"></div>
-        </div>
-        <div id="board-wrap">
-          <div id="board" aria-label="board"></div>
-          <div id="board-cap">your corner is bottom-left · forward is right, left is up</div>
-          <div id="legend">
-            <span><i style="border-color:var(--tgt-move)"></i>move</span>
-            <span><i style="border-color:var(--tgt-capture)"></i>capture</span>
-            <span><i style="border-color:var(--tgt-teleport)"></i>teleport</span>
-            <span><i style="border-color:var(--tgt-place)"></i>place</span>
-            <span><i style="border-color:var(--tgt-swap)"></i>swap / wake</span>
-            <span>· dot = a joker's capture tile</span>
+        <div id="turn-info">
+          <div id="turn-row"><div id="banner"></div><div id="whose"></div></div>
+          <div id="timer"><span class="n">15.0</span><div id="bar"><div></div></div></div>
+          <div id="board-cap"></div>
+          <div id="action-help" role="status" aria-atomic="true"></div>
+          <div id="notice"></div>
+          <div id="waiting" class="hidden">
+            <div id="creator-line"></div>
+            <button id="btn-start" class="primary hidden" disabled>Start the game</button>
+            <div id="seating"></div>
           </div>
         </div>
+        <div id="board-wrap">
+          <div id="board" role="group" aria-label="Four Kings board"></div>
+          <div id="legend"></div>
+        </div>
+      </div>
+      <div id="view">
+        <div id="ember-root"><span id="loading">loading engine…</span></div>
+        <div id="lastact"></div>
+        <div id="quiet"></div>
       </div>
     </div>
     <div id="seats"></div>
+  </div>
+
+  <div class="controls">
+    <div><b>Select</b> click a piece, then a marked tile</div>
+    <div>Arrows move the grid cursor. <kbd>Enter</kbd> clicks.</div>
+    <div><b>Clear</b> <kbd>Esc</kbd></div>
+    <div>2 to 4 players, 15 s per turn, last king standing wins</div>
   </div>
 
   <details>
@@ -280,7 +318,7 @@
       <li><b>The board.</b> 10x10, four corners, one 4x4 block each: the corner 2x2 holds the legends (king, queen, hero, joker), the next ring the epics (two rooks, two bishops, a knight), the outer ring seven pawns. Seats move counter-clockwise; one action per 15 s turn; every action is a move of one piece.</li>
       <li><b>King.</b> One step in any direction. There is no check: a king may step into danger, and losing it eliminates you and removes all your pieces.</li>
       <li><b>Queen, rook, bishop, knight.</b> As in chess. Sliders stop at the first piece and capture it if it is not yours.</li>
-      <li><b>Pawn.</b> Moves one tile forward or one tile left (the two outward directions from your corner: right and up on this board). Captures one tile diagonally on the three diagonals that are not backward. No double step, no en passant. A pawn reaching either far edge becomes a queen at once.</li>
+      <li><b>Pawn.</b> Moves one tile forward or one tile left (the two outward directions shown above the grid for the seat to move). Captures one tile diagonally on the three diagonals that are not backward. No double step, no en passant. A pawn reaching either far edge becomes a queen at once.</li>
       <li><b>Joker.</b> Steps one tile onto an empty tile, or teleports to any of its three mirror tiles (across the row, across the column, across the centre) if that tile is empty. On your own turns 5, 10, 15, ... it may instead be placed on any empty tile. It captures only the tile front-left of it in your seat's frame, wherever it stands and whichever way the board is turned; the small dot marks that tile. A joker on a far edge has no capture until it moves.</li>
       <li><b>Hero.</b> Starts dormant: it cannot move or capture, only be captured. Its one move is to swap with any of your pawns anywhere on the board: the pawn leaves the game, the hero takes its tile, and that is your whole turn. From then on it moves and captures like a rook and a knight combined. With no pawns left it may awaken where it stands instead.</li>
       <li><b>Clock and elimination.</b> A turn that runs out is a pass; three in a row eliminates you. A seat with no legal move passes instantly at no cost. Leaving the game eliminates you. Corners nobody sits in are garrisons: full formations that never move and that anyone may capture.</li>

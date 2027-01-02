@@ -38,10 +38,24 @@ interface PageEvent extends EventOutput {
   proto?: number | null;
 }
 
+const ACTIONS = {
+  move: { mark: '●', label: 'move' },
+  capture: { mark: '×', label: 'capture' },
+  teleport: { mark: '◇', label: 'teleport' },
+  place: { mark: 'P', label: 'place' },
+  swap: { mark: 'S', label: 'swap' },
+  wake: { mark: 'W', label: 'wake here' },
+} as const;
+type TargetKind = keyof typeof ACTIONS;
+
+function targetKind(value: string): TargetKind | null {
+  return Object.hasOwn(ACTIONS, value) ? value as TargetKind : null;
+}
+
 interface HudTarget {
   x: number;
   y: number;
-  k: string;
+  k: TargetKind | null;
 }
 
 interface HudState extends UnknownRecord {
@@ -202,7 +216,7 @@ function hudFrom(value: unknown): HudState {
     if (!isRecord(candidate) || typeof candidate['k'] !== 'string') {
       throw new Error('a Kings HUD target is invalid');
     }
-    return { x: number(candidate['x']), y: number(candidate['y']), k: candidate['k'] };
+    return { x: number(candidate['x']), y: number(candidate['y']), k: targetKind(candidate['k']) };
   };
   const phase = (candidate: unknown): Phase => {
     switch (candidate) {
@@ -346,27 +360,22 @@ window.addEventListener('error', (event) => fail(event.message));
 window.addEventListener('unhandledrejection', (event) => fail(event.reason));
 
 // ---- keyboard hygiene --------------------------------------------------
-// Arrows and space drive the cursor in the wasm; keep them off the page.
-// Esc clears the selection. Typing in the lobby inputs is left alone.
+// Only the canvas consumes game keys. Buttons keep native keyboard activation.
 let wasm: KingsWasm | null = null;
 let launched = false;
 let rendererRefused = false;
-const typing = (event: globalThis.Event): boolean => (
-  event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
-);
+let boardActive = false;
 addEventListener('keydown', (event) => {
-  if (typing(event)) return;
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
-    event.preventDefault();
-  }
-  if (event.key === 'Escape' && launched && wasm) {
-    try { wasm.clear_selection(); } catch {}
+  if (!launched || !boardActive || !wasm) return;
+  if (event.target instanceof HTMLCanvasElement) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
+      event.preventDefault();
+    }
+  } else if (event.key === 'Escape' && event.target instanceof HTMLButtonElement
+      && boardEl.contains(event.target)) {
+    wasm.clear_selection();
   }
 }, { passive: false });
-document.addEventListener('pointerdown', (event) => {
-  if (typing(event)) return;
-  document.querySelector<HTMLCanvasElement>('#ember-root canvas')?.focus();
-});
 
 // ---- constants shared with the rules of record -------------------------
 const SEAT_NAME = ['gold', 'crimson', 'azure', 'emerald'];
@@ -409,6 +418,25 @@ const blockOf = (x: number, y: number): number => {
 // ---- the board: 100 buttons, created once, restyled in place ------------
 const boardEl = element('board');
 const cells: HTMLButtonElement[] = [];
+const marks: HTMLSpanElement[] = [];
+const legend = element('legend');
+for (const [kind, { mark, label }] of Object.entries(ACTIONS)) {
+  const item = document.createElement('span');
+  item.className = 't-' + kind;
+  const symbol = document.createElement('b');
+  symbol.className = 'mark';
+  symbol.textContent = mark;
+  item.append(symbol, label);
+  legend.append(item);
+}
+const lastMoveKey = document.createElement('span');
+lastMoveKey.className = 'last-move';
+lastMoveKey.textContent = 'last move';
+legend.append(lastMoveKey, 'Corner dot = Joker facing');
+
+function focusCanvas(): void {
+  document.querySelector<HTMLCanvasElement>('#ember-root canvas')?.focus({ preventScroll: true });
+}
 for (let y = 0; y < 10; y += 1) {
   for (let x = 0; x < 10; x += 1) {
     const cell = document.createElement('button');
@@ -422,10 +450,14 @@ for (let y = 0; y < 10; y += 1) {
     glyph.className = 'g';
     const dot = document.createElement('span');
     dot.className = 'd';
-    cell.append(glyph, dot);
+    const mark = document.createElement('span');
+    mark.className = 'mark';
+    marks.push(mark);
+    cell.append(glyph, dot, mark);
     cell.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (launched && wasm) {
+      if (launched && boardActive && wasm) {
+        if (event.detail > 0) focusCanvas();
         try { wasm.click_tile(x, y); } catch (error) { console.error(error); }
       }
     });
@@ -434,8 +466,9 @@ for (let y = 0; y < 10; y += 1) {
   }
 }
 // A click on the board's gaps (not a tile) clears the selection.
-boardEl.addEventListener('click', () => {
-  if (launched && wasm) {
+boardEl.addEventListener('click', (event) => {
+  if (launched && boardActive && wasm) {
+    if (event.detail > 0) focusCanvas();
     try { wasm.clear_selection(); } catch {}
   }
 });
@@ -491,7 +524,7 @@ const seatingEl = element('seating');
 const timerEl = element('timer');
 const CELL_DYN = [
   'own0', 'own1', 'own2', 'own3', 'garrison', 'awake', 'has', 'sel', 'cursor',
-  'last-from', 'last-to', 't-move', 't-capture', 't-teleport', 't-place',
+  'last-from', 'last-to', 'target', 't-move', 't-capture', 't-teleport', 't-place',
   't-swap', 't-wake', 'jfl0', 'jfl1', 'jfl2', 'jfl3',
 ];
 let noticeText: string | null = null;
@@ -550,8 +583,49 @@ const nextPlacement = (
   return `joker placement on own turn ${next}`;
 };
 
+const directions = [
+  'bottom left · pawns → ↑ · Joker ↗',
+  'bottom right · pawns ↑ ← · Joker ↖',
+  'top right · pawns ← ↓ · Joker ↙',
+  'top left · pawns ↓ → · Joker ↘',
+];
+
+function guidance(hud: HudState, piece: PieceState | null, targets: Map<number, TargetKind>): string {
+  if (hud.phase === 'finished') return '';
+  if (hud.pending) return 'Sending…';
+  if (!boardActive) return '';
+  if (hud.targets.some(target => target.k === null)) {
+    return 'Unknown action from this game build. Reload to update the board.';
+  }
+  if (hud.phase === 'waiting') {
+    return 'Swap two legends or two epics in your corner. Bishops must stay on opposite colours.';
+  }
+  if (hud.mode === 'online' && hud.me !== null && hud.seats[hud.me]?.alive === false) {
+    return 'Your seat has been eliminated. You can watch the remaining turns.';
+  }
+  const preview = hud.mode === 'online' && !hud.my_turn;
+  if (!piece) return preview ? 'Select your piece to preview its actions.' : 'Select a piece to see its actions.';
+  const name = kindName(piece.kind);
+  const title = preview
+    ? 'Preview · ' + SEAT_NAME[piece.owner] + ' ' + name
+    : name.charAt(0).toUpperCase() + name.slice(1);
+  if (!targets.size) return title + ' · no targets. Choose another piece.';
+  const counts = new Map<TargetKind, number>();
+  for (const kind of targets.values()) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  if (counts.has('swap')) {
+    const n = counts.get('swap');
+    return title + ' · ' + n + (n === 1 ? ' swap.' : ' swaps.') + ' Spend a marked pawn to wake on its square. Turn ends.';
+  }
+  if (counts.has('wake')) return title + ' · Select again to wake here. Turn ends.';
+  const choices = Array.from(counts, ([kind, count]) => ACTIONS[kind].mark + ' ' + count);
+  return title + ' · ' + choices.join('   ') + (counts.has('place') ? ' · Place on empty P. Only × captures.' : '');
+}
+
+let inPlay = false;
 function render(hud: HudState): void {
-  const me = hud.me === null ? 0 : hud.me;
+  const me = hud.mode === 'local' ? 0 : hud.me ?? 0;
+  boardActive = hud.phase !== 'finished' && (hud.mode === 'local'
+    || (hud.connected && hud.screen === 'lobby' && hud.me !== null && hud.seats.length > 0));
   placeCells(me);
 
   const byTile: Array<PieceState | null> = new Array<PieceState | null>(100).fill(null);
@@ -560,9 +634,18 @@ function render(hud: HudState): void {
     byTile[piece.y * 10 + piece.x] = piece;
     if (piece.kind === 'joker') jokerOf[piece.owner] = true;
   }
-  const targets = new Map<number, string>();
-  for (const target of hud.targets) targets.set(target.y * 10 + target.x, target.k);
+  const targets = new Map<number, TargetKind>();
+  for (const target of hud.targets) {
+    if (target.k !== null) targets.set(target.y * 10 + target.x, target.k);
+  }
   const selected = hud.sel ? hud.sel[1] * 10 + hud.sel[0] : -1;
+  const help = element('action-help');
+  const message = guidance(hud, byTile[selected] ?? null, targets);
+  if (help.textContent !== message) help.textContent = message;
+  const cap = element('board-cap');
+  const playing = hud.phase === 'playing' && boardActive;
+  const caption = playing ? SEAT_NAME[hud.seat] + ' · ' + directions[(hud.seat + 4 - me) % 4] : '';
+  if (cap.textContent !== caption) cap.textContent = caption;
   const cursor = hud.cursor ? hud.cursor[1] * 10 + hud.cursor[0] : -1;
   const last = hud.last;
   const lastMoves = !!last && last.kind !== 'pass' && last.kind !== 'timeout';
@@ -589,7 +672,15 @@ function render(hud: HudState): void {
       cell.title = tile(index % 10, (index / 10) | 0);
     }
     const target = targets.get(index);
-    if (target) cell.classList.add(`t-${target}`);
+    if (target) cell.classList.add('target', 't-' + target);
+    const mark = marks[index]!;
+    const symbol = target ? ACTIONS[target].mark : '';
+    if (mark.textContent !== symbol) mark.textContent = symbol;
+    const label = [cell.title, target && ACTIONS[target].label,
+      index === selected && 'selected', index === cursor && 'cursor',
+      index === from && 'last move from', index === to && 'last move to'].filter(Boolean).join(', ');
+    if (cell.ariaLabel !== label) cell.ariaLabel = label;
+    if (cell.disabled === boardActive) cell.disabled = !boardActive;
     if (index === selected) cell.classList.add('sel');
     if (index === cursor) cell.classList.add('cursor');
     if (index === from) cell.classList.add('last-from');
@@ -616,7 +707,7 @@ function render(hud: HudState): void {
         whoseEl.textContent = 'your turn';
         whoseEl.classList.add('mine');
       } else {
-        whoseEl.textContent = `${seatLabel(hud, hud.seat)} (seat ${hud.seat}) to move`;
+        whoseEl.textContent = SEAT_NAME[hud.seat] + ' to move';
         whoseEl.classList.remove('mine');
       }
       break;
@@ -633,7 +724,6 @@ function render(hud: HudState): void {
     whoseEl.textContent = 'connection lost';
   }
 
-  const playing = hud.phase === 'playing';
   timerEl.classList.toggle('hidden', !playing);
   if (playing) {
     const milliseconds = Math.max(0, Math.min(TURN_MS, hud.left_ms | 0));
@@ -709,8 +799,20 @@ function render(hud: HudState): void {
       ? `captured: ${state.captured.map(kindName).join(', ')}`
       : '';
   }
+  if (playing && !inPlay) {
+    // A browser may still report a button in the now hidden lobby form.
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused === startBtn || !focused.getClientRects().length) {
+      focusCanvas();
+    }
+    const top = element('turn-info').getBoundingClientRect().top;
+    if (top < 0 || boardEl.getBoundingClientRect().bottom > window.innerHeight) {
+      element('stage').scrollIntoView({ block: 'start' });
+    }
+  }
+  inPlay = playing;
 }
-Reflect.set(window, '__kingsRender', render);
+Reflect.set(window, '__kingsRender', (value: unknown) => render(hudFrom(value)));
 
 // ---- the bundle and the server -----------------------------------------
 const ROOT = new URL('../../../', location.href);
