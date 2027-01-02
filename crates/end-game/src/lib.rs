@@ -180,6 +180,37 @@ mod tests {
         assert_eq!(g.sim.position, paused_position);
     }
 
+    fn hud() -> serde_json::Value {
+        HUD.with(|hud| serde_json::from_str(&hud.borrow()).unwrap())
+    }
+
+    #[test]
+    fn deflected_cut_reaches_the_shell_without_a_wound_or_surface() {
+        use end_game_core::enemies::{Enemy, EnemyKind};
+
+        let mut g = combat_game();
+        g.sim.stage = 5;
+        g.sim.exit_open = 1.;
+        g.sim.position = glam::Vec3::new(0., 0., -30.);
+        let mut soldier = Enemy::new(0, EnemyKind::SwordSoldier, glam::Vec3::new(0., 0., -31.4));
+        soldier.alerted = true;
+        soldier.start_attack(g.sim.position);
+        g.sim.enemies = vec![soldier];
+        UI.with(|u| u.borrow_mut().attacks = 1);
+        for _ in 0..4 {
+            g.update(&InputState::default(), STEP * 6.);
+        }
+
+        let state = hud();
+        let combat = &state["combat"];
+        assert_eq!(combat["impactKind"], "EnemyParry");
+        assert_eq!(combat.get("impactZone"), Some(&serde_json::Value::Null));
+        assert_eq!(combat.get("impactSurface"), Some(&serde_json::Value::Null));
+        assert_eq!(state["enemy"]["health"], state["enemy"]["maxHealth"]);
+        let events = state["castleEvents"].as_array().unwrap();
+        assert_eq!(events.last().unwrap()["kind"], "enemy_parry");
+    }
+
     #[test]
     fn castle_boss_contact_journal_and_ending_reach_the_shell() {
         use end_game_core::enemies::{Enemy, EnemyAttack, EnemyKind};

@@ -549,8 +549,8 @@ impl Dungeon {
         if e.can_parry() {
             e.parry_player();
             let deflected = e.position + Vec3::Y * 1.2;
-            self.combat.hitstop_left = 4. * STEP;
-            self.combat.impact(strike, ImpactKind::Enemy, deflected);
+            self.combat
+                .impact(strike, ImpactKind::EnemyParry, deflected);
             self.castle_events
                 .emit(CastleEventKind::EnemyParry, self.time, deflected);
             self.say("Your cut is turned aside. Break the guard or strike between swings.");
@@ -568,6 +568,7 @@ impl Dungeon {
             e.phase_two = true;
         }
         self.combat.impact(strike, ImpactKind::Enemy, point);
+        self.combat.impact_zone = Some(reaction.zone);
         self.castle_events.emit(
             if dead {
                 if boss {

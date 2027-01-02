@@ -706,6 +706,62 @@ fn a_spear_soldier_and_a_hollow_knight_never_parry() {
 }
 
 #[test]
+fn deflected_cut_through_the_full_sweep_has_no_wound() {
+    fn cut_to_contact(s: &mut Dungeon) {
+        s.tick(Controls {
+            attack: true,
+            ..Controls::default()
+        });
+        for _ in 1..(StrikeKind::Cut.duration() / STEP).ceil() as usize {
+            if s.combat.impact_event != 0 {
+                break;
+            }
+            s.tick(Controls::default());
+        }
+        assert_eq!(s.combat.impact_event, 1, "Cut must reach the soldier");
+    }
+
+    let mut s = with_enemy(EnemyKind::SwordSoldier, EnemyAttack::Slash);
+    let health = s.enemies[0].health;
+    let hits = s.enemies[0].hit_event;
+    cut_to_contact(&mut s);
+    assert_eq!(s.enemies[0].health, health);
+    assert_eq!(s.enemies[0].hit_event, hits);
+    assert!(s.enemies[0].reaction.is_none());
+    assert!(s.combat.impact_surface.is_none());
+    assert_eq!(
+        s.castle_events
+            .events()
+            .filter(|e| e.kind == CastleEventKind::EnemyParry)
+            .count(),
+        1
+    );
+    assert!(
+        !s.castle_events
+            .events()
+            .any(|e| e.kind == CastleEventKind::EnemyHit)
+    );
+    assert_eq!(s.combat.impact_zone, None);
+    assert_eq!(s.combat.impact_kind, Some(ImpactKind::EnemyParry));
+    assert!(s.combat.impact_frame.is_some());
+    assert_eq!(s.combat.hitstop_left, 0.06);
+    assert_eq!(s.combat.impact_left, 0.22);
+    ticks(&mut s, 60, Controls::default());
+    assert!(s.combat.finished());
+    assert_eq!(s.combat.impact_event, 1);
+    assert_eq!(s.enemies[0].health, health);
+
+    let mut s = with_enemy(EnemyKind::SwordSoldier, EnemyAttack::Slash);
+    s.enemies[0].parry_cooldown = enemies::ENEMY_PARRY_COOLDOWN;
+    cut_to_contact(&mut s);
+    assert_eq!(s.combat.impact_kind, Some(ImpactKind::Enemy));
+    let wound = s.enemies[0].reaction.unwrap();
+    assert_eq!(s.combat.impact_zone, Some(wound.zone));
+    assert_eq!(s.enemies[0].health, health - 28.);
+    assert_eq!(s.enemies[0].hit_event, hits + 1);
+}
+
+#[test]
 fn a_cut_into_a_sword_soldiers_windup_is_deflected_without_a_wound() {
     let mut s = with_enemy(EnemyKind::SwordSoldier, EnemyAttack::Slash);
     let health = s.enemies[0].health;

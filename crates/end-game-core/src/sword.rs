@@ -564,13 +564,13 @@ impl Dungeon {
                     }
                     self.combat
                         .impact(strike.kind, ImpactKind::Warden, hit.point);
+                    self.combat.impact_zone = Some(zone);
                     self.say(if self.warden_health == 0. {
                         "The warden falls."
                     } else {
                         "Your blade finds its mark."
                     });
                 }
-                self.combat.impact_zone = Some(zone);
             }
             Victim::Chain => {
                 if let Some(active) = &mut self.combat.active {

@@ -432,12 +432,15 @@ function bladeFeedback(state: GameState, combat: CombatState | undefined) {
   const surface = combat?.impactKind === 'Chain' ? 'Iron' : combat?.impactSurface;
   $('aim-zone').hidden = !visible || !aimed;
   $('aim-zone').textContent = aimed ? `Aim · ${zoneLabels[aimed] || readable(aimed)}` : '';
-  const confirmed = visible && (combat?.impactLeft ?? 0) > 0 && (zone || surface);
+  const deflected = combat?.impactKind === 'EnemyParry';
+  const confirmed = visible && (combat?.impactLeft ?? 0) > 0 && (deflected || zone || surface);
   $('impact-feedback').hidden = !confirmed;
   const target = zone ? zoneLabels[zone] || readable(zone) : surface === 'Timber' ? 'Wood' : surface;
-  const label = confirmed ? combat?.impactKind === 'Chain' ? 'Chain struck' : zone ? `Hit · ${target}` : `${target} impact` : '';
+  const label = !confirmed ? '' : deflected ? 'Cut turned aside'
+    : combat?.impactKind === 'Chain' ? 'Chain struck'
+    : zone ? `Hit · ${target}` : `${target} impact`;
   if ($('impact-feedback').textContent !== label) $('impact-feedback').textContent = label;
-  $('impact-feedback').dataset['surface'] = zone ? 'Body' : surface || '';
+  $('impact-feedback').dataset['surface'] = deflected ? '' : zone ? 'Body' : surface || '';
 }
 function guardSound(broken = false) {
   if (!audioContext || !volume || paused) return;
@@ -1044,7 +1047,14 @@ function loop(now: number) {
   if(combat) {
     if(combat.swingEvent===0) lastWhoosh=0;
     if(combat.active && !combat.active.landingWait && !combat.landingWait && combat.active.elapsed>=combat.active.windup && combat.swingEvent!==lastWhoosh) {lastWhoosh=combat.swingEvent;swordSound(false);}
-    if(combat.impactEvent!==lastImpact) {lastImpact=combat.impactEvent;if(lastImpact) swordSound(true,combat.impactStrength,combat.impactKind==='Chain'?'Iron':combat.impactZone?'Body':combat.impactSurface||'Body');}
+    if (combat.impactEvent !== lastImpact) {
+      lastImpact = combat.impactEvent;
+      // The castle event already owns the steel sound. Its ID is independent of this impact.
+      if (lastImpact && combat.impactKind !== 'EnemyParry') {
+        const material = combat.impactKind === 'Chain' ? 'Iron' : combat.impactZone ? 'Body' : combat.impactSurface || 'Body';
+        swordSound(true, combat.impactStrength, material);
+      }
+    }
   }
   if (now - lastHudAt < 80) return;
   lastHudAt = now;

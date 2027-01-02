@@ -1109,6 +1109,59 @@ test('five aim zones remain intent; only confirmed timed contact shows a hit lab
   assert.equal(f.get('aim-zone').hidden,true);assert.equal(f.get('impact-feedback').hidden,true);
 });
 
+test('a turned cut rings once and leaves the next wound audible',()=>{
+  const f=fixture();
+  f.run('parrySound=(low=false)=>__calls.push(["parry",low]);swordSound=(...args)=>__calls.push(["sword",...args]);');
+  const sounds=()=>f.calls.filter(c=>c[0]==='parry'||c[0]==='sword').map(c=>Array.from(c));
+  const castleEvents=[{id:12,kind:'enemy_parry',time:2}];
+  const cut={aimedZone:'Head',impactKind:'EnemyParry',impactEvent:3,impactLeft:.22,impactZone:null,impactSurface:null};
+  const deflection={...shellState(cut),castleEvents};
+  frame(f,deflection);
+  frame(f,deflection,110);
+  const feedback=f.get('impact-feedback');
+  assert.equal(f.get('aim-zone').textContent,'Aim · Head');
+  assert.equal(feedback.hidden,false);
+  assert.equal(feedback.textContent,'Cut turned aside');
+  assert.equal(feedback.dataset['surface'],'');
+  assert.equal(f.run('lastImpact'),3);
+  assert.deepEqual(sounds(),[['parry',true]]);
+  frame(f,{...shellState({...cut,aimProjection:{x:4,y:0}}),castleEvents},120);
+  assert.equal(feedback.hidden,true);
+  frame(f,{...shellState({...cut,impactLeft:0}),castleEvents},330);
+  assert.equal(feedback.hidden,true);
+  assert.equal(feedback.textContent,'');
+
+  const wound={...shellState({impactKind:'Enemy',impactEvent:4,impactZone:'Head',impactLeft:.22}),castleEvents};
+  frame(f,wound,450);
+  frame(f,wound,460);
+  assert.equal(feedback.textContent,'Hit · Head');
+  assert.equal(feedback.dataset['surface'],'Body');
+  assert.deepEqual(sounds(),[['parry',true],['sword',true,.7,'Body']]);
+  frame(f,{...wound,guard:{parryEvent:1}},470);
+  assert.deepEqual(sounds().at(-1),['parry',false]);
+});
+
+test('silent or expired deflections never replay after the next frame',()=>{
+  for (const reason of ['muted','paused','expired']) {
+    const f=fixture();
+    f.run('audioContext=__audioGraph');
+    if (reason==='muted') f.run('volume=0');
+    if (reason==='paused') f.run('paused=true');
+    const state={
+      ...shellState({impactKind:'EnemyParry',impactEvent:5,impactLeft:.22}),
+      castleEvents:[{id:9,kind:'enemy_parry',time:reason==='expired'?1.5:2}],
+    };
+    frame(f,state);
+    if (reason==='paused') assert.equal(f.get('impact-feedback').hidden,true);
+    assert.equal(f.audio.length,0,reason);
+    f.run('paused=false;volume=.55');
+    frame(f,state,120);
+    assert.equal(f.audio.length,0,reason);
+    frame(f,{...state,castleEvents:[{id:10,kind:'enemy_parry',time:2}]},140);
+    assert.ok(f.audio.some(node=>node.kind==='tone'));
+  }
+});
+
 test('airborne heavy cuts whoosh before the later landing hold and contact events play once',()=>{
   const f=fixture();f.run('swordSound=(...args)=>__calls.push(["sword",...args]);');
   const attack={kind:'Jumping heavy',elapsed:.27,windup:.28,landingWait:false};

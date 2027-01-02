@@ -158,6 +158,7 @@ pub enum ImpactKind {
     Warden,
     Chain,
     Enemy,
+    EnemyParry,
     Surface,
 }
 
