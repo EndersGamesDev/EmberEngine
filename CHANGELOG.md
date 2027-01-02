@@ -234,6 +234,8 @@ The diagnostic crate's client-network dependency is now wasm-only, matching its 
 
 ### Engine and workspace debt cleanup
 
+Ember 1.3.3 adds native tests for the shared client's handling of an orderly close. The tests drain the inbox before or after closure and distinguish a refusal, an admission and a disconnect without a reply. The caller still receives a queued reply even when the progress snapshot shows only `Closed`. Connection behaviour is unchanged (`90cb6706a044cca9873c7defd84e95800bb2d553`).
+
 The Heap and Layer lab browser builds resolve wgpu without WebGPU; their GL selection and backend check are unchanged, and browser execution was not exercised (`38828c23`, `0c16d67a`).
 
 The engine moved scene and presentation to shared runtime templates with Rust-owned layouts, point-light arrays, bindings and constants. It retired native raw-file reload because edited WGSL could bypass the layout check (`crates/ember-engine/src/renderer.rs:405–431,763–764,983–984,2468` at `bd0e13ee969278ce9cbf62e7a77bcf09cd24fafc`). The earlier size comparison covered Arena alone, before the point-light arrays. Its configurations and limits are in `docs/shaders.md` (measurement record `2560a8957fcccb9546915b125ea0bb42a287fee4`).
