@@ -440,11 +440,11 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.1.0",
+          "version": "1.1.1",
           "path": "games/kings/v1/",
           "live": true,
           "proto": 1,
-          "note": "Four Kings now uses WebGL2 only, with a clear startup refusal when it is unavailable; the four-corner board and turns remain."
+          "note": "Select a piece to see its moves, captures and special actions on the board beside the turn clock. If a table refuses entry, the reason stays above the list while you try again."
         }
       ]
     },
