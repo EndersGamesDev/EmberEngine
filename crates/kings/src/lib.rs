@@ -86,6 +86,10 @@ mod wasm_api {
     /// `ember_engine::run` installs the panic hook itself, so there is
     /// nothing to do here that would not be done twice.
     #[wasm_bindgen(start)]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exports"
+    )]
     pub fn wasm_init() {}
 
     /// Hotseat: four seats, one keyboard, default formation, 15 s turns,
@@ -101,12 +105,35 @@ mod wasm_api {
     pub fn start_online(config_json: &str) -> Result<(), JsValue> {
         let cfg = super::online_game::Config::from_json(config_json)
             .map_err(|e| JsValue::from_str(&e))?;
-        super::run_online(cfg).map_err(|e| JsValue::from_str(&e))
+        super::run_online(cfg).map_err(|e| JsValue::from_str(&e))?;
+        // The socket exists before the renderer is ready to run the first update.
+        super::online_game::publish_connecting();
+        Ok(())
+    }
+
+    /// Request cancellation before the next admission send, even during startup.
+    #[wasm_bindgen]
+    pub fn cancel_online() {
+        super::online_game::queue_cancel();
+    }
+
+    /// Queue a new connection, returning false if the previous one is still active.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the new connection configuration is invalid.
+    #[wasm_bindgen]
+    pub fn retry_online(config_json: &str) -> Result<bool, JsValue> {
+        super::online_game::queue_retry(config_json).map_err(|e| JsValue::from_str(&e))
     }
 
     /// The protocol this bundle speaks; the page shows it beside the
     /// server's so a mismatch names both numbers instead of just failing.
     #[wasm_bindgen]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exports"
+    )]
     pub fn proto_version() -> u16 {
         kings_core::proto::PROTO_VERSION
     }

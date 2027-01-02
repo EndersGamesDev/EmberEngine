@@ -14,7 +14,8 @@
 //! `requestAnimationFrame`, and a hidden tab gets no frames, so a client that
 //! greeted and pinged from `update` fell silent the moment the player looked
 //! away and was dropped after `CLIENT_TIMEOUT_SECS`. A JS interval keeps
-//! running when frames stop; natively the reader thread does the same.
+//! running when frames stop unless the browser suspends it. Natively the
+//! reader thread does the same.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -64,6 +65,64 @@ fn sendable(msg: &C2S) -> bool {
 
 // ---- web ------------------------------------------------------------------
 
+// Keep receipt and expiry independent of the frame loop. Native tests can
+// exercise the callback transitions with supplied monotonic instants.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
+
+#[cfg(any(test, target_arch = "wasm32"))]
+struct Shared {
+    inbox: VecDeque<S2C>,
+    status: Status,
+    last_received: Option<Instant>,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl Shared {
+    const fn new() -> Self {
+        Self {
+            inbox: VecDeque::new(),
+            status: Status::Connecting,
+            last_received: None,
+        }
+    }
+
+    fn open(&mut self, now: Instant) {
+        if self.status == Status::Connecting {
+            self.status = Status::Open;
+            self.last_received = Some(now);
+        }
+    }
+
+    fn receive(&mut self, message: S2C, now: Instant) {
+        if self.status == Status::Open {
+            self.last_received = Some(now);
+            self.inbox.push_back(message);
+        }
+    }
+
+    fn close(&mut self, why: String) {
+        if !matches!(self.status, Status::Closed(_)) {
+            self.status = Status::Closed(why);
+        }
+    }
+
+    fn expire(&mut self, now: Instant) -> bool {
+        let limit = Duration::from_secs(kings_core::proto::CLIENT_TIMEOUT_SECS);
+        if self.status == Status::Open
+            && self
+                .last_received
+                .is_some_and(|last| now.duration_since(last) > limit)
+        {
+            self.close("Server stopped responding.".into());
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod imp {
     use std::cell::{Cell, RefCell};
@@ -74,11 +133,14 @@ mod imp {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
 
-    use super::{Status, hello_text, ping_period, ping_text, sendable};
+    use super::{Instant, Shared, Status, hello_text, ping_period, ping_text, sendable};
 
-    struct Shared {
-        inbox: VecDeque<S2C>,
-        status: Status,
+    fn check_status(shared: &RefCell<Shared>, ws: &web_sys::WebSocket) -> Status {
+        let expired = shared.borrow_mut().expire(Instant::now());
+        if expired {
+            drop(ws.close());
+        }
+        shared.borrow().status.clone()
     }
 
     pub struct Net {
@@ -105,10 +167,7 @@ mod imp {
         /// Returns an error if the URL is not one a `WebSocket` accepts.
         pub fn connect(url: &str, handle: &str) -> Result<Self, String> {
             let ws = web_sys::WebSocket::new(url).map_err(|_| format!("bad url: {url}"))?;
-            let shared = Rc::new(RefCell::new(Shared {
-                inbox: VecDeque::new(),
-                status: Status::Connecting,
-            }));
+            let shared = Rc::new(RefCell::new(Shared::new()));
 
             let s = Rc::clone(&shared);
             let on_msg = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
@@ -117,7 +176,7 @@ mod imp {
                         // A frame this build cannot parse is the server being
                         // newer, not a reason to tear the connection down.
                         if let Ok(m) = serde_json::from_str::<S2C>(&txt) {
-                            s.borrow_mut().inbox.push_back(m);
+                            s.borrow_mut().receive(m, Instant::now());
                         }
                     }
                 },
@@ -131,7 +190,10 @@ mod imp {
             let hello = hello_text(handle);
             let ws_open = ws.clone();
             let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-                s.borrow_mut().status = Status::Open;
+                if s.borrow().status != Status::Connecting {
+                    return;
+                }
+                s.borrow_mut().open(Instant::now());
                 if ws_open.send_with_str(&hello).is_err() {
                     tracing::warn!("kings net: Hello failed to send on open");
                 }
@@ -141,12 +203,8 @@ mod imp {
             let s = Rc::clone(&shared);
             let on_close =
                 Closure::<dyn FnMut(web_sys::CloseEvent)>::new(move |e: web_sys::CloseEvent| {
-                    let why = e.reason();
-                    s.borrow_mut().status = Status::Closed(if why.is_empty() {
-                        format!("connection closed ({})", e.code())
-                    } else {
-                        why
-                    });
+                    tracing::debug!(code = e.code(), "kings socket closed");
+                    s.borrow_mut().close(String::new());
                 });
             ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
 
@@ -154,7 +212,7 @@ mod imp {
             let on_err = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
                 let mut b = s.borrow_mut();
                 if b.status != Status::Open {
-                    b.status = Status::Closed("could not reach the server".into());
+                    b.close("Could not reach the server.".into());
                 }
             });
             ws.set_onerror(Some(on_err.as_ref().unchecked_ref()));
@@ -167,9 +225,12 @@ mod imp {
             let mut keepalive_id = None;
             if let Some(win) = web_sys::window() {
                 let ws_ping = ws.clone();
+                let s = Rc::clone(&shared);
                 let nonce = Cell::new(0u32);
                 let cb = Closure::<dyn FnMut()>::new(move || {
-                    if ws_ping.ready_state() != web_sys::WebSocket::OPEN {
+                    if check_status(&s, &ws_ping) != Status::Open
+                        || ws_ping.ready_state() != web_sys::WebSocket::OPEN
+                    {
                         return;
                     }
                     let n = nonce.get().wrapping_add(1);
@@ -185,7 +246,7 @@ mod imp {
                 ) {
                     Ok(id) => keepalive_id = Some(id),
                     Err(_) => {
-                        tracing::warn!("kings net: no keepalive timer; the seat will time out")
+                        tracing::warn!("kings net: no keepalive timer; the seat will time out");
                     }
                 }
                 keepalive = Some(cb);
@@ -225,8 +286,9 @@ mod imp {
             }
         }
 
+        #[must_use]
         pub fn status(&self) -> Status {
-            self.shared.borrow().status.clone()
+            check_status(&self.shared, &self.ws)
         }
     }
 
@@ -435,6 +497,28 @@ mod tests {
     fn the_ping_period_is_the_protocols() {
         assert_eq!(ping_period(), Duration::from_secs(CLIENT_PING_SECS));
         assert_eq!(ping_period().as_secs(), 5);
+    }
+
+    #[test]
+    fn silence_uses_receipt_time_even_when_the_game_has_no_frames() {
+        let mut socket = Shared::new();
+        let start = Instant::now();
+        let limit = Duration::from_secs(kings_core::proto::CLIENT_TIMEOUT_SECS);
+        let receipt = start + ping_period();
+        socket.open(start);
+        socket.receive(S2C::Pong { nonce: 1 }, receipt);
+        assert!(!socket.expire(receipt + limit));
+        assert!(socket.expire(receipt + limit + Duration::from_millis(1)));
+        socket.close("later close".into());
+        socket.receive(S2C::Pong { nonce: 2 }, receipt + limit + ping_period());
+        assert_eq!(socket.inbox.pop_front(), Some(S2C::Pong { nonce: 1 }));
+        assert!(socket.inbox.is_empty());
+        assert_eq!(socket.last_received, Some(receipt));
+        assert_eq!(
+            socket.status,
+            Status::Closed("Server stopped responding.".into())
+        );
+        assert!(!socket.expire(receipt + limit + ping_period()));
     }
 
     #[test]

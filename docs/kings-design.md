@@ -250,7 +250,11 @@ Structure is fire-server's: a thread per connection owning its socket (5 ms read
 
 `ui.rs` is a pure `Selection` machine over `rules::targets`: Idle, click an own piece (or, while Waiting, an own Legend or Epic piece) to Selected, click a target to emit `Move { turn, from, to }` (or, while Waiting, a second own piece of the same class to emit `SetFormation` with the two tiles swapped), anything else clears; `pending` is set until the next `State` or `Rejected`. Keyboard: arrows and WASD move the cursor in the local seat's frame (Right is `+u`, forward, and Up is `+v`, left: the pure rotation that puts the local corner bottom-left on screen, which is also how the page draws its 2D board), rising-edge latched like fire's boost; Enter or Space clicks, Esc clears.
 
-`online.rs` is pure client state (`welcomed, screen, my_seat, creator, phase, winner, end, state: Option<State>, roster, lobbies, notice, pending, can_start`) with `apply(S2C)` and `tick(dt)` for the countdown; `online_game.rs` wires `Net`, drains `UiCmd`s, publishes the HUD, and calls `scene()`; `Net` itself sends `Hello` on open and `Ping` every `CLIENT_PING_SECS` off the frame loop (a JS interval on the web, the reader thread natively), so a hidden tab keeps its seat.
+`Online::apply` tracks the connection's replies and `Online::tick` counts down between clock messages. In `online_game.rs`, `OnlineGame` samples the transport before draining replies so that a final refusal or admission can take effect before a close. It sends a single request after Welcome. Only Joined establishes membership. A queued Joined or refusal takes precedence over Cancel. Start and board input wait for a seat and board and cannot carry over from browsing. A refusal at the table clears the selection and pending action without ending membership.
+
+`Net` sends Hello on open and Ping every five seconds off the frame loop. The server watches client traffic. In the other direction the browser starts a monotonic timer on open and resets it on receipt of each decoded message, including Pong, even between frames. The ping interval and each status sample check for more than 30 seconds of silence. Expiry closes the socket and stops pings. A suspended browser can delay detection until it runs again. The server's turn deadlines continue.
+
+On refusal before admission, cancellation or loss, the web game drops the socket and its callbacks, clears pending input and stops the displayed clock. Its disconnected HUD carries a lasting notice and the last screen. A fresh choice replaces the online state and connection at the next update, retaining the meshes and renderer. Closing cannot undo a Create already processed. The name may remain taken until the host removes the last member.
 
 ### 4.5 Wire protocol (`kings-core/src/proto.rs`)
 
@@ -553,6 +557,14 @@ pub enum S2C {
 #[wasm_bindgen] pub fn start_online(config_json: &str) -> Result<(), JsValue>
     // {"ws":"wss://…","handle":"…","lobby":"…","password":"","create":false}
     // Same shape and defaults as fire (handle -> "player", lobby -> "court").
+
+#[wasm_bindgen] pub fn cancel_online()
+    // Queue cancellation while browsing, even during renderer startup.
+
+#[wasm_bindgen] pub fn retry_online(config_json: &str) -> Result<bool, JsValue>
+    // Same configuration as start_online. False outside a stopped web game.
+    // Validate before enqueueing. On acceptance publish an empty online
+    // Browsing HUD immediately, closing the window for a second submission.
 
 #[wasm_bindgen] pub fn proto_version() -> u16
     // kings_core::proto::PROTO_VERSION; the page shows it beside the server's.
