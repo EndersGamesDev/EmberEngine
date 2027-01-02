@@ -67,6 +67,7 @@ mod tests {
     use super::*;
     use ember_engine::PadState;
     use end_game_core::StrikeKind;
+    use end_game_core::enemies::{Enemy, EnemyAttack, EnemyKind};
 
     #[test]
     fn aim_marker_matches_renderer_projection_in_both_camera_modes() {
@@ -180,9 +181,63 @@ mod tests {
         assert_eq!(g.sim.position, paused_position);
     }
 
+    fn hud() -> serde_json::Value {
+        HUD.with(|hud| serde_json::from_str(&hud.borrow()).unwrap())
+    }
+
+    fn cut_into_windup(kind: EnemyKind, attack: EnemyAttack) -> serde_json::Value {
+        let mut g = combat_game();
+        g.sim.stage = 5;
+        g.sim.exit_open = 1.;
+        g.sim.position = glam::Vec3::new(0., 0., -30.);
+        let mut enemy = Enemy::new(0, kind, glam::Vec3::new(0., 0., -31.4));
+        enemy.alerted = true;
+        enemy.start_attack(g.sim.position);
+        enemy.attack = attack;
+        g.sim.enemies = vec![enemy];
+        g.update(&InputState::default(), 0.);
+        assert_eq!(hud()["enemy"]["unblockable"], !attack.guardable());
+        UI.with(|u| u.borrow_mut().attacks = 1);
+        for _ in 0..4 {
+            g.update(&InputState::default(), STEP * 6.);
+        }
+        hud()
+    }
+
+    #[test]
+    fn deflected_cut_reaches_the_shell_without_a_wound_or_surface() {
+        let state = cut_into_windup(EnemyKind::SwordSoldier, EnemyAttack::Slash);
+        let combat = &state["combat"];
+        assert_eq!(combat["impactKind"], "EnemyParry");
+        assert_eq!(combat.get("impactZone"), Some(&serde_json::Value::Null));
+        assert_eq!(combat.get("impactSurface"), Some(&serde_json::Value::Null));
+        assert_eq!(state["enemy"]["health"], state["enemy"]["maxHealth"]);
+        let events = state["castleEvents"].as_array().unwrap();
+        assert_eq!(events.last().unwrap()["kind"], "enemy_parry");
+    }
+
+    #[test]
+    fn castellan_parry_has_its_own_impact_and_keeps_the_slam_warning_cleared() {
+        let state = cut_into_windup(EnemyKind::Cyclops, EnemyAttack::Slam);
+        assert_eq!(state["combat"]["impactKind"], "EnemyParry");
+        assert_eq!(state["enemy"]["unblockable"], false);
+        assert_eq!(
+            state["enemy"]["cue"],
+            "Watch the weapon. Strike after its attack."
+        );
+    }
+
     #[test]
     fn castle_boss_contact_journal_and_ending_reach_the_shell() {
-        use end_game_core::enemies::{Enemy, EnemyAttack, EnemyKind};
+        fn check_slam(g: &mut Game, elapsed: f32, cue: &str) {
+            g.sim.enemies[0].elapsed = elapsed;
+            g.update(&InputState::default(), 0.);
+            let enemy = &hud()["enemy"];
+            assert_eq!(enemy["cue"], cue);
+            assert_eq!(enemy["unblockable"], true);
+            assert_eq!(enemy.get("blockCost"), Some(&serde_json::Value::Null));
+        }
+
         let mut g = game();
         g.sim.stage = 5;
         g.sim.exit_open = 1.0;
@@ -198,22 +253,40 @@ mod tests {
             enemy.attack = attack;
             g.sim.enemies = vec![enemy];
             g.update(&InputState::default(), STEP);
-            let state: serde_json::Value =
-                HUD.with(|hud| serde_json::from_str(&hud.borrow()).unwrap());
+            let state = hud();
             assert_eq!(state["enemy"]["blockCost"], cost);
+            assert_eq!(state["enemy"]["unblockable"], false);
         }
         let mut boss = Enemy::new(0, EnemyKind::Cyclops, glam::Vec3::new(0.0, 0.0, -44.0));
         boss.alerted = true;
         boss.start_attack(g.sim.position);
         boss.attack = EnemyAttack::Slam;
-        boss.elapsed = EnemyAttack::Slam.contact_time() - STEP;
         g.sim.enemies = vec![boss];
+        let windup = EnemyAttack::Slam.windup_time();
+        let prepare = "Unblockable slam · prepare to dodge";
+        let dodge = "Unblockable slam · dodge sideways now";
+        assert!(g.sim.enemies[0].can_parry());
+        check_slam(&mut g, 0., prepare);
+        g.sim.enemies[0].parry_cooldown = 1.;
+        check_slam(&mut g, 0., prepare);
+        g.sim.stamina = 24.;
+        check_slam(&mut g, 0., "Unblockable slam · winding up");
+        g.sim.stamina = 100.;
+        check_slam(&mut g, windup.next_down(), prepare);
+        check_slam(&mut g, windup, dodge);
+        g.sim.combat.hitstop_left = STEP;
+        check_slam(&mut g, windup, "Unblockable slam · maul falling");
+        g.sim.combat.hitstop_left = 0.;
+        check_slam(&mut g, EnemyAttack::Slam.contact_time() - STEP, dodge);
+
         g.sim.quest.inscription_read = true;
         g.sim.quest.sequence = 2;
         g.sim.quest.shrines_used = 5;
         g.update(&InputState::default(), STEP);
-        let state: serde_json::Value = HUD.with(|hud| serde_json::from_str(&hud.borrow()).unwrap());
+        let state = hud();
         assert_eq!(state["enemy"]["boss"], true);
+        assert_eq!(state["enemy"]["unblockable"], false);
+        assert_eq!(state["enemy"]["cue"], "Recovering — strike now");
         assert_eq!(state["enemy"]["maxHealth"], 360.0);
         assert!(state["enemy"]["blockCost"].is_null());
         assert_eq!(state["quest"]["shrinesUsed"], 2);
@@ -223,8 +296,7 @@ mod tests {
         assert!(g.feedback().rumbles.iter().any(|r| r.strong > 0.5));
         g.sim.quest.escaped = true;
         g.update(&InputState::default(), STEP);
-        let state: serde_json::Value = HUD.with(|hud| serde_json::from_str(&hud.borrow()).unwrap());
-        assert_eq!(state["finished"], true);
+        assert_eq!(hud()["finished"], true);
     }
 
     fn combat_game() -> Game {
@@ -1403,17 +1475,26 @@ impl EmberGame for Game {
             UI.with(|u| u.borrow_mut().held = 0);
         }
         let enemy = self.sim.focus_enemy().map(|enemy| {
-            use end_game_core::enemies::{EnemyKind, EnemyPhase};
-            let telegraph =
-                enemy.phase == EnemyPhase::Attacking && enemy.elapsed < enemy.attack.contact_time();
-            let cue = if enemy.can_parry() {
+            use end_game_core::enemies::{EnemyAttack, EnemyKind, EnemyPhase};
+            let telegraph = enemy.phase == EnemyPhase::Attacking
+                && !enemy.contact_done
+                && enemy.elapsed < enemy.attack.contact_time()
+                && !self.sim.finished();
+            let slam = telegraph && enemy.attack == EnemyAttack::Slam;
+            // A raised maul can turn a cut aside, but the incoming slam takes priority.
+            let cue = if slam {
+                let falling = enemy.elapsed >= enemy.attack.windup_time();
+                let ready = self.sim.dodge_ready() && self.sim.combat.hitstop_left == 0.0;
+                match (falling, ready) {
+                    (false, true) => "Unblockable slam · prepare to dodge",
+                    (false, false) => "Unblockable slam · winding up",
+                    (true, true) => "Unblockable slam · dodge sideways now",
+                    (true, false) => "Unblockable slam · maul falling",
+                }
+            } else if enemy.can_parry() {
                 "Blade up — it can turn a cut aside; strike after the swing"
             } else if telegraph {
-                if enemy.attack.guardable() {
-                    "Weapon raised — face it and guard, or dodge"
-                } else {
-                    "CRUSHING SLAM — dodge sideways; guard cannot stop it"
-                }
+                "Weapon raised — face it and guard, or dodge"
             } else if enemy.phase == EnemyPhase::Attacking {
                 "Recovering — strike now"
             } else if enemy.phase_two {
@@ -1423,7 +1504,7 @@ impl EmberGame for Game {
             };
             serde_json::json!({"name": enemy.kind.label(), "health": enemy.health,
                 "maxHealth": enemy.max_health, "boss": enemy.kind == EnemyKind::Cyclops,
-                "cue": cue, "unblockable": telegraph && !enemy.attack.guardable(),
+                "cue": cue, "unblockable": slam,
                 "blockCost": if telegraph && enemy.attack.guardable() { Some(enemy.attack.block_cost()) } else { None }})
         });
         let castle_hit = self

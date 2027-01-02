@@ -168,6 +168,35 @@ fn low_stamina_break_back_facing_and_boss_slam_are_distinct_from_a_block() {
     assert_eq!(s.guard.block_event, 0);
 }
 #[test]
+fn dodge_on_the_first_input_after_the_slam_windup_lasts_through_contact() {
+    let mut s = with_enemy(EnemyKind::Cyclops, EnemyAttack::Slam);
+    s.stamina = 24.;
+    assert!(!s.dodge_ready());
+    s.stamina = 24_f32.next_up();
+    assert!(s.dodge_ready());
+    s.stamina = 100.;
+
+    let windup = EnemyAttack::Slam.windup_time();
+    ticks(&mut s, 66, Controls::default());
+    assert!(s.enemies[0].elapsed < windup);
+    s.tick(Controls::default());
+    assert!(s.enemies[0].elapsed >= windup);
+    assert!(s.dodge_ready());
+    s.tick(Controls {
+        dodge: true,
+        movement: Vec2::X,
+        ..Controls::default()
+    });
+    assert!(!s.dodge_ready());
+    ticks(&mut s, 8, Controls::default());
+    assert!(!s.enemies[0].contact_done);
+    s.tick(Controls::default());
+    assert!(s.enemies[0].contact_done);
+    assert!(s.dodge_time > 0.);
+    assert_eq!(s.health, 100.);
+}
+
+#[test]
 fn dodge_at_slam_contact_and_leaving_locked_thrust_direction_avoid_damage() {
     let mut s = with_enemy(EnemyKind::Cyclops, EnemyAttack::Slam);
     ticks(&mut s, 73, Controls::default());
@@ -703,6 +732,62 @@ fn a_spear_soldier_and_a_hollow_knight_never_parry() {
         e.start_attack(Vec3::new(0., 0., 2.));
         assert!(!e.can_parry(), "{kind:?} has no blade to turn a cut with");
     }
+}
+
+#[test]
+fn deflected_cut_through_the_full_sweep_has_no_wound() {
+    fn cut_to_contact(s: &mut Dungeon) {
+        s.tick(Controls {
+            attack: true,
+            ..Controls::default()
+        });
+        for _ in 1..(StrikeKind::Cut.duration() / STEP).ceil() as usize {
+            if s.combat.impact_event != 0 {
+                break;
+            }
+            s.tick(Controls::default());
+        }
+        assert_eq!(s.combat.impact_event, 1, "Cut must reach the soldier");
+    }
+
+    let mut s = with_enemy(EnemyKind::SwordSoldier, EnemyAttack::Slash);
+    let health = s.enemies[0].health;
+    let hits = s.enemies[0].hit_event;
+    cut_to_contact(&mut s);
+    assert_eq!(s.enemies[0].health, health);
+    assert_eq!(s.enemies[0].hit_event, hits);
+    assert!(s.enemies[0].reaction.is_none());
+    assert!(s.combat.impact_surface.is_none());
+    assert_eq!(
+        s.castle_events
+            .events()
+            .filter(|e| e.kind == CastleEventKind::EnemyParry)
+            .count(),
+        1
+    );
+    assert!(
+        !s.castle_events
+            .events()
+            .any(|e| e.kind == CastleEventKind::EnemyHit)
+    );
+    assert_eq!(s.combat.impact_zone, None);
+    assert_eq!(s.combat.impact_kind, Some(ImpactKind::EnemyParry));
+    assert!(s.combat.impact_frame.is_some());
+    assert_eq!(s.combat.hitstop_left, 0.06);
+    assert_eq!(s.combat.impact_left, 0.22);
+    ticks(&mut s, 60, Controls::default());
+    assert!(s.combat.finished());
+    assert_eq!(s.combat.impact_event, 1);
+    assert_eq!(s.enemies[0].health, health);
+
+    let mut s = with_enemy(EnemyKind::SwordSoldier, EnemyAttack::Slash);
+    s.enemies[0].parry_cooldown = enemies::ENEMY_PARRY_COOLDOWN;
+    cut_to_contact(&mut s);
+    assert_eq!(s.combat.impact_kind, Some(ImpactKind::Enemy));
+    let wound = s.enemies[0].reaction.unwrap();
+    assert_eq!(s.combat.impact_zone, Some(wound.zone));
+    assert_eq!(s.enemies[0].health, health - 28.);
+    assert_eq!(s.enemies[0].hit_event, hits + 1);
 }
 
 #[test]
