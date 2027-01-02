@@ -59,7 +59,7 @@ Builds run at minimum priority on the workstation. Measure and report wall time.
 
 | Game | Crates | Server | Notes |
 |---|---|---|---|
-| Arena Shooter | `arena` / `arena-core` | `arena-server` | 8-player FPS, three modes, seven guns; the live page is v20 |
+| Arena Shooter | `arena` / `arena-core` | `arena-server` | 8-player FPS with three modes and eight weapons. The [catalog](web/games.json) marks the live Arena slot with `"live": true`. |
 | Fire Racer | `fire` / `fire-core` | `fire-server` | drift racing; its own protocol number, on purpose |
 | Four Kings | `kings` / `kings-core` | `kings-server` | four-corner chess, 2–4 players, 15 s turns |
 | what is this? | `what-is-this` | — | the browser + hardware diagnostic |
