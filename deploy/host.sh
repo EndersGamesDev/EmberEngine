@@ -180,7 +180,7 @@ running_field() {
 # is needed would be found after the servers were stopped, with the host
 # already down and nothing to bring back up.
 require_prebuilt() {
-    local product field
+    local product field value
     [ -d "$EMBER_PREBUILT" ] || die "EMBER_PREBUILT='$EMBER_PREBUILT' is not a directory"
     [ -f "$EMBER_PREBUILT/stamp" ] || die "no stamp file in $EMBER_PREBUILT"
     for product in $PREBUILT_PRODUCTS; do
@@ -188,7 +188,11 @@ require_prebuilt() {
             || die "$EMBER_PREBUILT/$product is missing or not executable"
     done
     for field in version commit full_commit arena_proto fire_proto kings_proto league_proto; do
-        [ -n "$(stamp_field "$field")" ] || die "the stamp in $EMBER_PREBUILT has no $field"
+        value="$(stamp_field "$field")"
+        [ -n "$value" ] || die "the stamp in $EMBER_PREBUILT has no $field"
+        if [[ "$field" = *_proto && ! "$value" =~ ^[0-9]+$ ]]; then
+            die "the stamp in $EMBER_PREBUILT has an invalid $field"
+        fi
     done
 }
 
@@ -197,7 +201,8 @@ require_prebuilt() {
 # its bind address. The servers disagree about the flag, which is exactly
 # the kind of thing that must be stated once rather than remembered twice.
 #
-# The arena's names are read from the CHECKOUT rather than fixed here. It was
+# Build the package in the checkout, but look up its protocol in the
+# deployed revision. They can span the rename after a failed build. Arena was
 # called pong until it was renamed, and EMBER_REF is allowed to name a commit
 # older than that (§7) — every published arena build up to v11 is on the far
 # side of it. A fixed table meant such a ref could not be built at all:
@@ -214,9 +219,13 @@ game_port() {
     esac
 }
 arena_is_renamed() { [ -d "$SRC/crates/arena-core" ]; }
-game_crate() {
+game_crate() {  # <game> <source revision>
+    local arena
     case "$1" in
-        arena) if arena_is_renamed; then echo arena-core; else echo pong-core; fi ;;
+        arena)
+            arena="$(git -C "$SRC" ls-tree -d --name-only "$2" -- crates/arena-core)" || return 1
+            if [ -n "$arena" ]; then echo arena-core; else echo pong-core; fi
+            ;;
         fire)  echo fire-core ;;
         kings) echo kings-core ;;
         league) echo league-core ;;
@@ -267,17 +276,24 @@ probe_bin() {
     fi
 }
 
-# The protocol of what is RUNNING. build_entry_args calls this from `tunnels`
-# too, where no server was restarted, so answering from the shipped stamp
-# would publish a number the live binary does not speak.
-proto_of() {
+source_commit_available() {
+    [ -d "$SRC/.git" ] && [[ "$1" =~ ^[0-9a-fA-F]{40}$ ]] &&
+        git -C "$SRC" cat-file -e "$1^{commit}" 2>/dev/null
+}
+
+# Refreshing an entry can happen without restarting a server. The checkout
+# or shipped directory may already contain the next build.
+proto_of() {  # <game> <source revision or prebuilt commit>
+    local crate proto
     if prebuilt; then
-        running_field "$1_proto"
-        return 0
+        proto="$(running_field "$1_proto")" || return 1
+    else
+        crate="$(game_crate "$1" "$2")" || return 1
+        proto="$(git -C "$SRC" show "$2:crates/$crate/src/proto.rs" |
+            sed -nE 's/^[[:space:]]*(pub )?const PROTO_VERSION: u16 = ([0-9]+);.*$/\2/p')" || return 1
     fi
-    local crate; crate="$(game_crate "$1")"
-    grep -oE 'PROTO_VERSION: u16 = [0-9]+' "$SRC/crates/$crate/src/proto.rs" \
-        | grep -oE '[0-9]+$' | head -1
+    [[ "$proto" =~ ^[0-9]+$ ]] || return 1
+    echo "$proto"
 }
 
 # Speak the protocol, do not settle for a handshake. A listener with a dead
@@ -586,15 +602,14 @@ ensure_tunnels() {
     return 0
 }
 
-# The entry for what is running now: written locally always, published where
-# EMBER_PUBLISH says. Games named after the commit have no proven tunnel and
-# are DROPPED from the entry rather than left at a dead address - the book
-# must never name an address that does not answer. Returns publish-host.sh's
-# status.
+# Build the arguments for both the local entry and its publication.
+# Drop games without a proven tunnel so the book loses their dead addresses.
+# Return 1 if any listed protocol cannot be read. The caller must then
+# leave both entries untouched.
 ENTRY_ARGS=()
-build_entry_args() {  # <version> <commit> [missing game ids...] -> ENTRY_ARGS
-    local version="$1" commit="$2"; shift 2
-    local missing="$*" id proven=""
+build_entry_args() {  # <revision> <version> <short commit> [missing game ids...] -> ENTRY_ARGS
+    local rev="$1" version="$2" commit="$3"; shift 3
+    local missing="$*" id proto proven=""
     ENTRY_ARGS=()
     for id in $(game_ids); do
         case " $missing " in
@@ -602,7 +617,17 @@ build_entry_args() {  # <version> <commit> [missing game ids...] -> ENTRY_ARGS
         esac
         # no address on disk is the same thing as no proven tunnel
         if [ ! -s "$RUN/$id.url" ]; then ENTRY_ARGS+=(--drop-game "$id"); continue; fi
-        ENTRY_ARGS+=(--game "$id" --url "$(cat "$RUN/$id.url")" --proto "$(proto_of "$id")")
+        # Return through the caller before either write. Exiting here would
+        # lose status 3 for missing tunnels and defeat the timer's backoff.
+        if ! proto="$(proto_of "$id" "$rev")"; then
+            if prebuilt; then
+                echo "host.sh: cannot read $id protocol from the prebuilt stamp (${id}_proto)" >&2
+            else
+                echo "host.sh: cannot read $id protocol from proto.rs at deployed revision $rev" >&2
+            fi
+            return 1
+        fi
+        ENTRY_ARGS+=(--game "$id" --url "$(cat "$RUN/$id.url")" --proto "$proto")
         proven="$proven $id"
     done
     if [ -n "$proven" ]; then
@@ -612,9 +637,9 @@ build_entry_args() {  # <version> <commit> [missing game ids...] -> ENTRY_ARGS
     ENTRY_ARGS+=(--by "$(id -un)@$(hostname 2>/dev/null || uname -n)")
 }
 
-publish_current() {  # <name> <version> <commit> [missing game ids...]
+publish_current() {  # <name> <revision> <version> <short commit> [missing game ids...]
     local name="$1"; shift
-    build_entry_args "$@"
+    build_entry_args "$@" || return 1
     write_local_entry "$name" "${ENTRY_ARGS[@]}"
     publish_entry "$name" "${ENTRY_ARGS[@]}"
 }
@@ -639,7 +664,8 @@ publish_entry() {
                 --file host.json "${args[@]}"
             ;;
         *)
-            die "EMBER_PUBLISH='$pub' is not none or <git url>#<branch>"
+            echo "host.sh: EMBER_PUBLISH='$pub' is not none or <git url>#<branch>" >&2
+            return 1
             ;;
     esac
 }
@@ -735,7 +761,7 @@ cmd_up() {
     local name; name="$(bash "$(helper host-name.sh)")"
     say "host $name"
 
-    local rev version commit
+    local rev version commit id
     if prebuilt; then
         # Nothing to fetch and nothing to compile: the identity of what will
         # run is a fact of the directory, checked before anything is stopped.
@@ -788,12 +814,18 @@ cmd_up() {
         set -e
         [ "$build_status" -eq 0 ] || die "build failed"
         echo "   built in $(( $(date +%s) - tb ))s"
+        # A build can succeed even when a protocol has moved or changed
+        # declaration. Check all four before disconnecting any players.
+        for id in $(game_ids); do
+            proto_of "$id" "$rev" >/dev/null ||
+                die "cannot read $id protocol from proto.rs at candidate revision $rev"
+        done
     fi
 
     say "stopping the servers (live tunnels are kept)"
     stop_servers
 
-    local id port bin bind ts
+    local port bin bind ts
     ts="$(date +%s)"
     for id in $(game_ids); do
         port="$(game_port "$id")"
@@ -858,7 +890,7 @@ cmd_up() {
         say "servers UP as $name ($version · $commit) in $(( $(date +%s) - t0 ))s, but not every tunnel is proven:$urls"
         say "publishing the proven games only (dropping: $TUNNELS_MISSING)"
         # shellcheck disable=SC2086
-        publish_current "$name" "$version" "$commit" $TUNNELS_MISSING || true
+        publish_current "$name" "$rev" "$version" "$commit" $TUNNELS_MISSING || true
         echo "host.sh: 'host.sh tunnels' finishes the job once tunnels can be minted" >&2
         return 3
     fi
@@ -869,11 +901,11 @@ cmd_up() {
     # Loud and non-zero, but not fatal to the record above: a host absent
     # from the book IS a failure and a wrapper must see it, while `update` must
     # not mistake an unpublished host for an undeployed one.
-    publish_current "$name" "$version" "$commit" || pubrc=$?
+    publish_current "$name" "$rev" "$version" "$commit" || pubrc=$?
     if [ "$pubrc" -ne 0 ]; then
         echo "host.sh: the servers are UP at$urls but publishing FAILED;" >&2
         echo "         players will not find this host until it publishes." >&2
-        echo "         Fix EMBER_PUBLISH (currently '$EMBER_PUBLISH') and re-run." >&2
+        echo "         Correct the error above and re-run 'host.sh tunnels' to publish." >&2
         return "$pubrc"
     fi
 }
@@ -884,8 +916,9 @@ cmd_up() {
 cmd_tunnels() {
     [ -x "$EMBER_TUNNEL_BIN" ] || die "no tunnel binary at $EMBER_TUNNEL_BIN (set EMBER_TUNNEL_BIN)"
     [ -n "$PY" ] || die "need a working python3 (or python) on PATH to publish the entry"
-    prebuilt || [ -d "$SRC/.git" ] || die "nothing deployed yet; run host.sh up"
-    local id
+    local id rev name version commit trc=0
+    rev="$(cat "$RUN/deployed" 2>/dev/null || true)"
+    [ -n "$rev" ] || die "nothing deployed yet; run host.sh up"
     for id in $(game_ids); do
         alive "server-$id" || die "the $id server is not running; run host.sh up"
     done
@@ -894,14 +927,12 @@ cmd_tunnels() {
     # server for its commit. A prebuilt host has no checkout to ask and the same gap to
     # avoid — a shipper may have left a newer directory beside these live
     # servers — so it answers from the stamp recorded when they were started.
-    local rev name version commit trc=0
-    rev="$(cat "$RUN/deployed" 2>/dev/null || true)"
-    [ -n "$rev" ] || die "nothing deployed yet; run host.sh up"
     name="$(bash "$(helper host-name.sh)")"
     if prebuilt; then
         version="$(running_field version)"
         commit="$(running_field commit)"
     else
+        source_commit_available "$rev" || die "deployed revision $rev is unavailable"
         version="r$(git -C "$SRC" rev-list --count "$rev")"
         commit="$(git -C "$SRC" rev-parse --short "$rev")"
     fi
@@ -909,11 +940,11 @@ cmd_tunnels() {
     if [ "$trc" -ne 0 ]; then
         say "publishing the proven games only (dropping: $TUNNELS_MISSING)"
         # shellcheck disable=SC2086
-        publish_current "$name" "$version" "$commit" $TUNNELS_MISSING || true
+        publish_current "$name" "$rev" "$version" "$commit" $TUNNELS_MISSING || true
         return 3
     fi
     say "publishing"
-    publish_current "$name" "$version" "$commit"
+    publish_current "$name" "$rev" "$version" "$commit"
 }
 
 cmd_update() {
@@ -944,7 +975,7 @@ cmd_update() {
         fi
         # A game whose tunnel is missing is dropped from the local entry rather
         # than written at an empty address (which publish-host.sh refuses).
-        build_entry_args "$version" "$commit"
+        build_entry_args "$deployed" "$version" "$commit" || return 1
         write_local_entry "$name" "${ENTRY_ARGS[@]}"
         echo "up to date at ${rev:0:7} and all four servers are running; nothing to do"
         return 0
@@ -974,10 +1005,25 @@ cmd_status() {
         if [ -s "$DEPLOYED_STAMP" ]; then
             echo "running:   $(running_field commit) ($(running_field version))"
         fi
-    elif [ -d "$SRC/.git" ]; then
-        echo "ref:       $EMBER_REF -> $(git -C "$SRC" rev-parse --short HEAD) (r$(git -C "$SRC" rev-list --count HEAD))"
     else
-        echo "ref:       $EMBER_REF (never checked out)"
+        local checkout count deployed
+        if [ ! -d "$SRC/.git" ]; then
+            echo "ref:       $EMBER_REF (never checked out)"
+        elif checkout="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null)" &&
+             count="$(git -C "$SRC" rev-list --count HEAD 2>/dev/null)"; then
+            echo "ref:       $EMBER_REF -> $checkout (r$count)"
+        else
+            echo "ref:       $EMBER_REF (checkout revision unavailable)"
+        fi
+        if [ ! -e "$RUN/deployed" ]; then
+            echo "deployed:  none recorded"
+        elif ! deployed="$(cat "$RUN/deployed")" || [ -z "$deployed" ]; then
+            echo "deployed:  empty or unreadable record"
+        elif source_commit_available "$deployed"; then
+            echo "deployed:  $deployed"
+        else
+            echo "deployed:  $deployed (object unavailable)"
+        fi
     fi
     local id
     for id in $(game_ids); do

@@ -66,9 +66,9 @@ write_prebuilt() {
     chmod +x "$TMP/prebuilt"/*
     cat > "$TMP/prebuilt/stamp" <<STAMP
 version=r1490
-commit=$SHORT
+commit=${3:-$SHORT}
 full_commit=$full
-arena_proto=22
+arena_proto=${2:-22}
 fire_proto=1
 kings_proto=1
 league_proto=2
@@ -130,6 +130,12 @@ is "$(find "$EMBER_HOME/run" -name '*.pid' -type f 2>/dev/null | wc -l | tr -d '
 # diagnosing the refusal has nothing else to ask.
 bash "$DEPLOY/host.sh" status > "$TMP/status-stamp.log" 2>&1 || bad "status failed on an incomplete stamp"
 contains "$(cat "$TMP/status-stamp.log")" "prebuilt:  $TMP/prebuilt -> $SHORT" "status still names the directory and its commit"
+echo 'league_proto=invalid' >> "$TMP/prebuilt/stamp"
+if bash "$DEPLOY/host.sh" up > "$TMP/refuse-stamp.log" 2>&1; then
+    bad "up accepted a nonnumeric protocol"
+else
+    contains "$(cat "$TMP/refuse-stamp.log")" "has an invalid league_proto" "up checks the candidate stamp before starting"
+fi
 write_prebuilt "$FULL"
 
 echo "== prebuilt up =="
@@ -235,7 +241,7 @@ KINGS_TUNNEL="$(pidof_file "$EMBER_HOME/run/tunnel-kings.pid")"
 kill -9 "$(pidof_file "$EMBER_HOME/run/tunnel-arena.pid")" 2>/dev/null || true
 # A shipper leaves a NEWER directory beside the running servers. What gets
 # republished must be what is answering, not what is waiting to be deployed.
-write_prebuilt "aaaa1111000000000000000000000000000000ff"
+write_prebuilt "aaaa1111000000000000000000000000000000ff" 23 aaaa1111
 bash "$DEPLOY/host.sh" tunnels > "$TMP/tunnels.log" 2>&1 || bad "tunnels failed"
 is "$(pidof_file "$EMBER_HOME/run/server-arena.pid")" "$SERVER_BEFORE" "no server was restarted"
 is "$(pidof_file "$EMBER_HOME/run/tunnel-kings.pid")" "$KINGS_TUNNEL" "the healthy Kings tunnel was kept"
@@ -245,6 +251,21 @@ else
     bad "the dead arena tunnel was not replaced"
 fi
 is "$(jget "$LOCAL" 'd["commit"]')" "$SHORT" "the republished entry names the RUNNING build, not the shipped one"
+is "$(jget "$LOCAL" 'd["proto"]')" 22 "tunnels kept the running protocol after the shipped stamp changed to 23"
+echo "== a damaged running stamp cannot refresh an entry =="
+stamp="$EMBER_HOME/run/deployed-stamp"
+cp "$stamp" "$TMP/running"
+cp "$LOCAL" "$TMP/previous.json"
+for fault in missing nonnumeric; do
+    grep -v '^league_proto=' "$TMP/running" > "$stamp"
+    if [ "$fault" = nonnumeric ]; then echo 'league_proto=invalid' >> "$stamp"; fi
+    rc=0
+    bash "$DEPLOY/host.sh" tunnels > "$TMP/stamp.log" 2>&1 || rc=$?
+    is "$rc" 1 "tunnels refused a $fault protocol"
+    contains "$(cat "$TMP/stamp.log")" "cannot read league protocol from the prebuilt stamp (league_proto)" "the stamp and field are named"
+    if cmp -s "$LOCAL" "$TMP/previous.json"; then ok "the previous entry survived"; else bad "entry changed with a $fault protocol"; fi
+done
+mv "$TMP/running" "$stamp"
 is "$(grep -cE '^(git|cargo) ' "$SHIM_LOG")" "0" "tunnels asked no git either, with no checkout to ask"
 
 echo "== EMBER_NO_MINT refuses to mint, and leaves the servers alone =="
@@ -255,6 +276,9 @@ EMBER_NO_MINT=1 bash "$DEPLOY/host.sh" tunnels > "$TMP/nomint.log" 2>&1
 NOMINT_RC=$?
 set -e
 is "$NOMINT_RC" "3" "a tunnel it may not mint is exit 3"
+is "$(jget "$LOCAL" 'd["commit"]')" "$SHORT" "partial publication retained the running commit"
+is "$(jget "$LOCAL" 'd["version"]')" r1490 "partial publication retained the running version"
+is "$(jget "$LOCAL" 'd["proto"]')" 22 "partial publication retained the running protocol"
 contains "$(cat "$TMP/nomint.log")" "EMBER_NO_MINT is set; not minting one" "and it says why"
 is "$(pidof_file "$EMBER_HOME/run/server-fire.pid")" "$SERVER_BEFORE" "the fire server was not restarted for a tunnel"
 if [ -e "$EMBER_HOME/run/fire.url" ]; then bad "a dead tunnel kept its address"; else ok "the dead tunnel's address was dropped"; fi
