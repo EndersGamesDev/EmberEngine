@@ -707,7 +707,7 @@ Verified at the source: 47 core tests and all-target core Clippy, all twenty abi
 
 ### v2 — 2027-01-02
 
-proto 2 · stamp — · source `918e19947e01c021d6f97b2db454818d7cf05577` · tag `fire-1.2.0` (pending)
+proto 2 · stamp r2614 · source `388c7cedc7b407fa97281b7d8b65187d3dc288ed` · tag `fire-1.2.0`
 
 Steering in the chase view now follows the requested direction: while driving forward, A or Left turns the nose left and D or Right turns it right; in reverse the tail follows the steering direction. The fix is in the page's key and stick mapping; the car simulation, AI, server and protocol 2 are unchanged, so an open 1.1.0 page keeps its old steering until it is reloaded (`b034da998459b05075857f2273aaed0cfc569cea`). A staged build of `73041b56b14e5cee3612d5baab8146d7301af7b6` checked in Chromium Practice on 2027-01-01 saw synthetic A turn left and D turn right, where the published build turned right for A. Stick input, reverse, a physical keyboard, online play and other browsers were not checked in that browser run.
 
@@ -775,7 +775,7 @@ The first publication, `070e4cd9`, was stamped r583 `b9ae7bb1` — a commit that
 
 ### v1 — 2027-01-02
 
-no proto · stamp — · source `918e19947e01c021d6f97b2db454818d7cf05577` · tag `julibrot-1.5.0` (pending)
+no proto · stamp r2614 · source `388c7cedc7b407fa97281b7d8b65187d3dc288ed` · tag `julibrot-1.5.0`
 
 The status names the picture actually displayed, including a held scene or a clear view. Perspective dragging keeps a grabbed point under the pointer and retains a readable horizon refusal until the next successful edit. Presentation and frame copies now bind to the warp actually drawn; the control page and driver refuse an older lab module before startup; and page faults or wasm traps reach the failure status. The worker and page use module and wire ABI 4 together; only the version number changes on the worker wire (`3a5ff5f948b4b3523726bc662d7ace6f7b6aadf8`, `979c9e3a1ba80972ff6867e226d7d6a5be25d646`, `711f1fe830e88eb93ddbeaab77c33a292852569e`, `008ec204223942dd61513ee39bb891a33c09868c`). Staged Chromium checks on 2027-01-01 saw the displayed-picture status, a real perspective drag ending about 0.15 CSS pixel from the pointer after beginning about 0.16 from the grabbed point, and the later build's horizon explanation persisting through scene replacement. Other browsers, touch, device loss and direct surface copying were not checked.
 
@@ -841,11 +841,13 @@ The launcher lists the lab as a game, but it is a lab and its page is live, so e
 
 ### 1.3.0 — 2027-01-02
 
-no proto · stamp — · source `918e19947e01c021d6f97b2db454818d7cf05577` · tag `ember-1.3.0` (pending)
+no proto · stamp r2614 · source `388c7cedc7b407fa97281b7d8b65187d3dc288ed` · tag `ember-1.3.0`
 
 Ember 1.3.0 publishes the whole site with Fire Racer's corrected steering and Julibrot's displayed-picture status, pointer-following drag and covered-relief measurements. The Fire and Julibrot pages retain their v2 and v1 slots, and all four online games retain their protocols (`b034da998459b05075857f2273aaed0cfc569cea`, `008ec204223942dd61513ee39bb891a33c09868c`, `8d34beb04c7d5b5dcf7a5c2f2c67d861da459b88`). The staged browser evidence above covers Fire Practice and Julibrot in one Chromium environment; no other live page was loaded from this source, and an online Fire race and other browsers were not checked.
 
 For source hosts, a failed build now stops before disconnecting players, and the deployed marker and tunnel publication take their protocol numbers from the recorded deployment rather than from a newer checkout. Status reports the published book as unreachable if temporary setup fails, instead of adding a remote or shortening the visible history. A failed build can still leave an advanced checkout and partial build products (`0d5047510b7352d6479cf33e6622544c50658b46`, `5ebbe13718659e2982c5d5b302f146f8c70295e3`, `116e2c617014950fa978264c5547a29b237b0004`). A source host crosses to this release while its previous update script is running; these repairs protect updates after that first crossing. The source fixtures checked these paths; a live host update was not verified here.
+
+After the Fire 1.2.0 publication, a check of the published r2614 `388c7ced` Fire page at about 10:23Z on 2027-01-02 used one Chromium 156 browser in Practice with synthetic keys, a timer-backed animation callback and doubles for pointer lock, fullscreen and audio. With W held the car reached 57 km/h; holding A for 1.2 seconds turned it left into the fence, where the previous published build had turned right by the same procedure. No page error or unhandled rejection was seen. WebSocket construction was blocked after load; no lobby was listed, created or joined. D, stick, reverse, a physical keyboard, online play, every other live or retained page and other browsers were not checked. The final Ember release's Pages run succeeded and the live stamp remained r2614, but page interactions were not repeated after it.
 
 ### 1.2.0 — 2027-01-01
 
