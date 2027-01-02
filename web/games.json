@@ -280,10 +280,10 @@
       "versions": [
         {
           "v": "v12",
-          "version": "12.1.0",
+          "version": "12.1.1",
           "path": "games/end-game/v12/",
           "live": true,
-          "note": "End Game now uses WebGL2 only, with a clear startup refusal when it is unavailable; the v12 parry and castle chapter remain."
+          "note": "You’ll see “Cut turned aside” when an enemy deflects your blade. The Castellan’s slam warning now tells you when to get ready and when to dodge sideways."
         },
         {
           "v": "v11",
