@@ -412,16 +412,16 @@
       "id": "fire",
       "title": "Fire Racer",
       "tag": "V2 · 3 machines · 5 power-ups · local + online",
-      "desc": "GT circuit racing with a tactical twist. Choose a balanced GT, agile lightweight or powerful muscle car, then race seven opponents through the castle circuit. Collect mystery boxes for Nitro, Shield, Pulse, Oil and Grip. Build drift boosts, trade paint, and fight for the finish over three laps. WASD drives, Space drifts, Shift boosts, E uses your item, R recovers.",
+      "desc": "Choose a balanced GT, agile lightweight or powerful muscle car and race seven opponents around the castle circuit. Practise solo or create a race and wait for friends on the grid. Collect Nitro, Shield, Pulse, Oil and Grip, build drift boosts and fight for the finish over three laps. WASD drives, Space drifts, Shift boosts, E uses your item, R recovers.",
       "versions": [
         {
           "v": "v2",
-          "version": "1.2.0",
+          "version": "1.2.1",
           "path": "games/fire/v2/",
           "live": true,
           "proto": 2,
           "handover": true,
-          "note": "Steering left with the keys or stick now turns the nose left in the chase view when driving forward. In reverse, the tail follows the steering direction."
+          "note": "The online grid shows who has joined. The creator chooses Ready to start, even when racing alone. If the creator leaves, the countdown can start for the other drivers."
         },
         {
           "v": "v1",
