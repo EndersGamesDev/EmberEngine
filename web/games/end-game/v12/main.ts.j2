@@ -284,6 +284,7 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 let api: EndGameApi | undefined;
 let started = false, paused = false, ended = false, loading = false;
 let lastEvent = -1, lastSteps = 0, lastMessageAt = 0, lastTime = performance.now(), lastHudAt = 0;
+let lastUnblockableCue: string | null = null;
 let movement: [number, number] = [0, 0], look: [number, number] = [0, 0];
 let held = 0, volume = 0.55, audioContext: AudioContext | undefined;
 let padPrevious: boolean[] = [];
@@ -1056,8 +1057,11 @@ function loop(now: number) {
       }
     }
   }
-  if (now - lastHudAt < 80) return;
+  // The normal HUD interval can consume nearly half the maul's downswing.
+  const unblockableCue = !state.finished && state.enemy?.unblockable ? state.enemy.cue : null;
+  if (now - lastHudAt < 80 && unblockableCue === lastUnblockableCue) return;
   lastHudAt = now;
+  lastUnblockableCue = unblockableCue;
   queryElement(document, '.top-actions .version', HTMLElement).textContent = `VERSION ${state.version}`;
   if (!$('boot').hidden) { $('boot').hidden = true; $('hud').hidden = false; $('touch').hidden = !coarse || paused || ended; renderEntryStatus(); }
   $('form').textContent = state.form.toUpperCase(); $('health').value = state.health; $('health-value').textContent = String(Math.ceil(state.health)); $('stamina').value = state.stamina;
@@ -1085,17 +1089,25 @@ function loop(now: number) {
     $('guard-status').hidden = state.stage < 4 || state.finished;
     const parried = now < parryFlashUntil, parryOpen = now < parryOpenUntil;
     $('guard-status').dataset['state'] = guard.brokenLeft > 0 ? 'broken' : parried || parryOpen ? 'parry' : guard.ready ? 'ready' : 'idle';
-    $('guard-label').textContent = guard.brokenLeft > 0 ? 'Guard broken' : parried ? 'Parried' : parryOpen ? 'Parry window open' : guard.impactLeft > 0 ? 'Strike blocked' : guard.ready ? 'Guard ready' : guard.amount > 0 ? 'Raising / lowering guard' : 'Guard down';
+    const guardLabel = guard.brokenLeft > 0 ? 'Guard broken'
+      : parried ? 'Parried'
+      : parryOpen ? 'Parry window open'
+      : guard.impactLeft > 0 ? 'Strike blocked'
+      : guard.ready ? 'Guard ready'
+      : guard.amount > 0 ? 'Raising / lowering guard' : 'Guard down';
+    if ($('guard-label').textContent !== guardLabel) $('guard-label').textContent = guardLabel;
     const blockCost = state.enemy?.blockCost ?? 28;
     const guardKey = state.pad ? 'L2' : coarse ? 'Guard' : 'right mouse / F';
-    const readyCue = state.enemy?.unblockable ? 'Crushing slam — dodge sideways' : state.stamina < blockCost ? `Low stamina — this strike needs ${blockCost} to block` : `Tap ${guardKey} as it lands to parry · hold to block`;
-    $('guard-cue').textContent = guard.brokenLeft > 0 ? 'Recover — dodge or step away'
+    const readyCue = state.stamina < blockCost ? `Low stamina — this strike needs ${blockCost} to block` : `Tap ${guardKey} as it lands to parry · hold to block`;
+    const guardCue = unblockableCue !== null ? 'No block or parry · move clear of the arc'
+      : guard.brokenLeft > 0 ? 'Recover — dodge or step away'
       : parried ? 'Deflected — counter now'
       : parryOpen && state.stamina >= (guard.parryCost ?? 22) ? `Deflecting — ${Math.round(guard.parryCost ?? 22)} stamina`
       : guard.parryCooldown > 0 ? `Parry spent — guard returns in ${guard.parryCooldown.toFixed(1)}s`
       : guard.ready ? readyCue
       : combat?.active ? 'Guard waits for committed swings'
       : `Tap ${guardKey} to parry · hold to guard`;
+    if ($('guard-cue').textContent !== guardCue) $('guard-cue').textContent = guardCue;
   }
   $('message').style.opacity = now - lastMessageAt < 6000 ? '1' : '0';
   if (state.footsteps !== lastSteps) { lastSteps = state.footsteps; if (!state.crouched) sound(); }

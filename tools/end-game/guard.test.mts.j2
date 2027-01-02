@@ -997,7 +997,7 @@ test('block and break events are consumed every frame before the HUD throttle',(
   assert.deepEqual(f.calls.filter(c=>c[0]==='metal').map(c=>c[1]),[false,true]);
 });
 
-test('ready guard uses the visible strike cost and warns separately for unblockable slams',()=>{
+test('ready guard uses the visible strike cost or the default without a target',()=>{
   const f=fixture();
   const show=(stamina: number,enemy: unknown)=>{
     f.run(`lastHudAt=0;api.state_json=()=>JSON.stringify(__state({version:'10.0.0',time:2,stage:5,stamina:${stamina},objective:'Face the weapon',location:'Great hall',guard:{amount:1,ready:true},enemy:${JSON.stringify(enemy)}}));loop(100);`);
@@ -1007,9 +1007,81 @@ test('ready guard uses the visible strike cost and warns separately for unblocka
     assert.match(show(cost-1,{blockCost:cost,unblockable:false}),new RegExp(`Low stamina.*${cost}`));
     assert.doesNotMatch(show(cost,{blockCost:cost,unblockable:false}),/Low stamina/);
   }
-  assert.match(show(100,{blockCost:null,unblockable:true}),/Crushing slam.*dodge/);
   assert.match(show(27,null),/Low stamina.*28/);
   assert.doesNotMatch(show(28,null),/Low stamina/);
+});
+
+const slam=(cue: string)=>({boss:true,blockCost:null,unblockable:true,cue});
+const prepareSlam='Unblockable slam · prepare to dodge';
+const dodgeSlam='Unblockable slam · dodge sideways now';
+const clearArc='No block or parry · move clear of the arc';
+
+test('slam changes reach both panels between refreshes without hiding guard state',()=>{
+  for (const {guard,active,label,ordinary} of [
+    {guard:{ready:false},active:null,label:'Guard down',ordinary:/Tap/},
+    {guard:{ready:true,amount:1},active:null,label:'Guard ready',ordinary:/Tap/},
+    {guard:{ready:false,amount:.5},active:null,label:'Raising / lowering guard',ordinary:/Tap/},
+    {guard:{parryWindowLeft:.09},active:null,label:'Parry window open',ordinary:/Deflecting/},
+    {guard:{parryEvent:1},active:null,label:'Parried',ordinary:/counter now/},
+    {guard:{parryCooldown:.4},active:null,label:'Guard ready',ordinary:/Parry spent/},
+    {guard:{ready:false,brokenLeft:.5},active:null,label:'Guard broken',ordinary:/Recover/},
+    {guard:{ready:false},active:{kind:'Cut',elapsed:.12,windup:.24},label:'Guard down',ordinary:/committed swings/},
+  ]) {
+    const f=fixture();
+    const state={stage:5,guard,combat:{active}};
+    frame(f,state,100);
+    assert.match(f.get('guard-cue').textContent,ordinary);
+    const cueWrites=f.get('guard-cue').textWrites;
+    const labelWrites=f.get('guard-label').textWrites;
+    for (const [now,cue] of [[110,prepareSlam],[120,dodgeSlam],[130,'Unblockable slam · maul falling']] as const) {
+      frame(f,{...state,enemy:slam(cue)},now);
+      assert.equal(f.get('enemy-status').hidden,false);
+      assert.equal(f.get('enemy-status').dataset['danger'],'true');
+      assert.equal(f.get('enemy-cue').textContent,cue);
+      assert.equal(f.get('guard-label').textContent,label);
+      assert.equal(f.get('guard-cue').textContent,clearArc);
+      assert.equal(f.get('guard-cue').textWrites,cueWrites+1);
+      assert.equal(f.get('guard-label').textWrites,labelWrites);
+    }
+    frame(f,state,140);
+    assert.equal(f.get('enemy-status').hidden,true);
+    assert.match(f.get('guard-cue').textContent,ordinary);
+    frame(f,{...state,enemy:slam(dodgeSlam)},150);
+    assert.equal(f.get('enemy-cue').textContent,dodgeSlam);
+    assert.equal(f.get('enemy-status').hidden,false);
+  }
+});
+
+test('a paused slam resumes in phase and a missed downswing or cancelled slam never replays',()=>{
+  const f=fixture();
+  const state={stage:5,guard:{ready:true,amount:1}};
+  const preparing={...state,enemy:slam(prepareSlam)};
+  frame(f,preparing,100);
+  f.run('setPause(true)');
+  frame(f,preparing,600);
+  f.run('setPause(false)');
+  frame(f,preparing,610);
+  assert.equal(f.get('enemy-cue').textContent,prepareSlam);
+  assert.equal(f.run('lastHudAt'),600);
+  const recovery='Recovering — strike now';
+  frame(f,{...state,enemy:{cue:recovery,unblockable:false}},620);
+  assert.equal(f.get('enemy-cue').textContent,recovery);
+  assert.equal(f.get('enemy-status').dataset['danger'],'false');
+  assert.match(f.get('guard-cue').textContent,/Tap/);
+  frame(f,preparing,630);
+  frame(f,{
+    ...shellState({impactKind:'EnemyParry',impactEvent:1,impactLeft:.22}),
+    guard:{ready:false},enemy:{cue:'Watch the weapon.',unblockable:false},
+  },640);
+  assert.equal(f.get('impact-feedback').textContent,'Cut turned aside');
+  assert.equal(f.get('enemy-cue').textContent,'Watch the weapon.');
+  assert.equal(f.get('enemy-status').dataset['danger'],'false');
+  assert.match(f.get('guard-cue').textContent,/Tap/);
+  frame(f,preparing,650);
+  frame(f,{...preparing,finished:true},660);
+  assert.equal(f.get('enemy-status').hidden,true);
+  assert.equal(f.get('guard-status').hidden,true);
+  assert.equal(f.get('complete').hidden,false);
 });
 
 test('castle exploration keeps controls active and shows location after escape',()=>{

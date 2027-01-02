@@ -382,6 +382,10 @@ impl Dungeon {
     pub fn escaped(&self) -> bool {
         self.stage >= 5
     }
+    /// Whether stamina and the current dodge timer allow a dodge at this instant.
+    pub fn dodge_ready(&self) -> bool {
+        self.stamina > 24.0 && self.dodge_time == 0.0
+    }
     pub fn location(&self) -> &'static str {
         if self.position.z >= -7. {
             "Basement"
@@ -843,7 +847,7 @@ impl Dungeon {
             && !input.crouch
             && !guarding
             && movement.length() > 0.1;
-        if input.dodge && self.stamina > 24.0 && self.dodge_time == 0.0 {
+        if input.dodge && self.dodge_ready() {
             self.dodge_time = 0.22;
             self.stamina -= 24.0;
         }

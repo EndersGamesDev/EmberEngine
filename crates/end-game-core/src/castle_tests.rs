@@ -168,6 +168,35 @@ fn low_stamina_break_back_facing_and_boss_slam_are_distinct_from_a_block() {
     assert_eq!(s.guard.block_event, 0);
 }
 #[test]
+fn dodge_on_the_first_input_after_the_slam_windup_lasts_through_contact() {
+    let mut s = with_enemy(EnemyKind::Cyclops, EnemyAttack::Slam);
+    s.stamina = 24.;
+    assert!(!s.dodge_ready());
+    s.stamina = 24_f32.next_up();
+    assert!(s.dodge_ready());
+    s.stamina = 100.;
+
+    let windup = EnemyAttack::Slam.windup_time();
+    ticks(&mut s, 66, Controls::default());
+    assert!(s.enemies[0].elapsed < windup);
+    s.tick(Controls::default());
+    assert!(s.enemies[0].elapsed >= windup);
+    assert!(s.dodge_ready());
+    s.tick(Controls {
+        dodge: true,
+        movement: Vec2::X,
+        ..Controls::default()
+    });
+    assert!(!s.dodge_ready());
+    ticks(&mut s, 8, Controls::default());
+    assert!(!s.enemies[0].contact_done);
+    s.tick(Controls::default());
+    assert!(s.enemies[0].contact_done);
+    assert!(s.dodge_time > 0.);
+    assert_eq!(s.health, 100.);
+}
+
+#[test]
 fn dodge_at_slam_contact_and_leaving_locked_thrust_direction_avoid_damage() {
     let mut s = with_enemy(EnemyKind::Cyclops, EnemyAttack::Slam);
     ticks(&mut s, 73, Controls::default());
