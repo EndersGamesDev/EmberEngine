@@ -416,7 +416,7 @@
       "versions": [
         {
           "v": "v2",
-          "version": "1.1.1",
+          "version": "1.2.0",
           "path": "games/fire/v2/",
           "live": true,
           "proto": 2,
@@ -472,10 +472,10 @@
       "versions": [
         {
           "v": "v1",
-          "version": "1.4.2",
+          "version": "1.5.0",
           "path": "labs/julibrot/",
           "live": true,
-          "note": "Julibrot's slice viewer now needs only WebGL2 and says so when it is unavailable; deep navigation and relief zoom remain."
+          "note": "The status says which picture is on screen, including a held or cleared view. Dragging keeps the point you grabbed under the pointer, and a drag that reaches the horizon now says so under the picture until your next change."
         }
       ]
     }
