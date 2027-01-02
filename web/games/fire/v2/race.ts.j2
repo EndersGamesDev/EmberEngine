@@ -1,14 +1,14 @@
     import { chooseHost, listLobbies, probeHost, rankHosts, renderChip }
       from '../../../hosts.js';
     import type { HostView } from '../../../hosts.js';
-    import { vehicles, selectedVehicle, formatTime, EngineAudio } from './garage.js';
-    import type { HudSnapshot } from './garage.js';
+    import { vehicles, selectedVehicle, formatTime, EngineAudio, showGo } from './garage.js';
+    import type { HudSnapshot, WaitingGrid } from './garage.js';
 
     type UnknownRecord = Record<string, unknown>;
     type LoaderModule = typeof import('../../../loader.js');
     type FireWasm = Pick<typeof import('../../../wasm/fire/fire.js'),
       'hud_json' | 'online_status' | 'package_version' | 'proto_version'
-      | 'restart_local' | 'start_local_vehicle' | 'start_online'>
+      | 'restart_local' | 'start_local_vehicle' | 'start_online' | 'ready_online'>
       & { ember_renderer_ready(): Promise<unknown> };
     export type FireProtocolBoundary = C2SOutput | S2CInput;
 
@@ -48,13 +48,39 @@
       }
       for (const name of [
         'hud_json', 'online_status', 'package_version', 'proto_version',
-        'restart_local', 'start_local_vehicle', 'start_online', 'ember_renderer_ready',
+        'restart_local', 'start_local_vehicle', 'start_online', 'ready_online', 'ember_renderer_ready',
       ] as const) {
         if (typeof Reflect.get(value, name) !== 'function') {
           throw new Error(`the Fire wasm module has no ${name} function`);
         }
       }
       return value as FireWasm;
+    };
+    const onlineFrom = (value: unknown, capacity: unknown): value is HudSnapshot['online'] => {
+      if (value === null) return true;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+      const view = value as UnknownRecord;
+      switch (view['phase']) {
+        case 'joining': case 'countdown': case 'finished': case 'failed': return true;
+        case 'racing': return typeof view['live_start'] === 'boolean';
+        case 'waiting': break;
+        default: return false;
+      }
+      const roster = view['roster'];
+      const local = view['slot'];
+      if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 1 || capacity > 8
+          || typeof view['lobby'] !== 'string' || typeof view['creator'] !== 'boolean'
+          || (view['action'] !== null && !(view['creator'] && view['action'] === 'start'))
+          || typeof local !== 'number' || !Array.isArray(roster) || roster.length > capacity) return false;
+      const slots = new Set<number>();
+      for (const driver of roster as unknown[]) {
+        if (!driver || typeof driver !== 'object' || Array.isArray(driver)) return false;
+        const { slot, handle } = driver as UnknownRecord;
+        if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= capacity
+            || slots.has(slot) || typeof handle !== 'string') return false;
+        slots.add(slot);
+      }
+      return slots.has(local);
     };
     const hudFrom = (value: unknown): value is HudSnapshot => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -68,7 +94,7 @@
       for (const key of ['boosting', 'drifting', 'finished'] as const) {
         if (typeof hud[key] !== 'boolean') return false;
       }
-      return true;
+      return onlineFrom(hud['online'], hud['racers']);
     };
     const lobbyFrom = (value: unknown): LobbyInfoInput | null => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -128,6 +154,7 @@
     window.addEventListener('unhandledrejection', (e) => fail(e.reason));
     // Stop the arrow keys and space scrolling the page out from under the race.
     addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === ' ' && e.target === $('grid-ready')) return;
       const tagName = e.target instanceof HTMLElement ? e.target.tagName : '';
       if (!['INPUT','TEXTAREA'].includes(tagName) && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key) && !$('stage').classList.contains('hidden')) e.preventDefault();
     }, { passive: false });
@@ -318,6 +345,8 @@
     const pollOff = (): void => { if (lobbyPoll !== null) { clearInterval(lobbyPoll); lobbyPoll = null; } };
     const rendererRefusal = (error: unknown): void => {
       rendererRefused = true;
+      button('grid-ready').disabled = true;
+      $('grid').classList.add('hidden');
       pollOff();
       const refusal = error && typeof error === 'object' && !(error instanceof Error) ? error : null;
       const code: unknown = refusal ? Reflect.get(refusal, 'code') : null;
@@ -417,6 +446,7 @@
 
       showStage();
       practice = false;
+      showGrid('Joining the grid…');
       $('btn-rematch').textContent = 'Find another race ↗';
       try {
         wasm.start_online(JSON.stringify({
@@ -426,6 +456,7 @@
         }));
       } catch (e) {
         launched = false;
+        hideGrid();
         $('stage').classList.add('hidden');
         $('start').classList.remove('hidden');
         $('session-toolbar').classList.add('hidden');
@@ -525,63 +556,142 @@
       pips.forEach((p, i) => p.classList.toggle('on', i < n));
     };
 
+    const grid = $('grid');
+    const ready = button('grid-ready');
+    const drivers = $('grid-drivers');
+    let startRequested = false;
+    let rosterKey = '';
+    const setText = (el: HTMLElement, value: string): void => {
+      if (el.textContent !== value) el.textContent = value;
+    };
+    const showGrid = (message: string, waiting?: WaitingGrid, capacity?: number): void => {
+      $('hud').classList.remove('live');
+      $('hud').setAttribute('aria-hidden', 'true');
+      $('stage').classList.add('assembling');
+      grid.classList.remove('hidden');
+      setText($('grid-status'), message);
+      setText($('grid-name'), waiting?.lobby ?? '');
+      setText($('grid-count'), waiting ? `${waiting.roster.length} of ${capacity} drivers` : '');
+      $('grid-fill').classList.toggle('hidden', !waiting);
+      drivers.classList.toggle('hidden', !waiting);
+      ready.classList.toggle('hidden', !waiting?.creator);
+      ready.disabled = startRequested || waiting?.action !== 'start';
+      if (!waiting) return;
+      const sorted = [...waiting.roster].sort((a, b) => a.slot - b.slot);
+      const key = JSON.stringify([waiting.slot, sorted]);
+      if (key === rosterKey) return;
+      rosterKey = key;
+      drivers.replaceChildren(...sorted.map(({ slot, handle }) => {
+        const row = document.createElement('li');
+        const position = document.createElement('span');
+        position.className = 'slot';
+        position.textContent = String(slot + 1).padStart(2, '0');
+        const name = document.createElement('bdi');
+        name.textContent = handle;
+        row.append(position, name);
+        if (slot === waiting.slot) {
+          const you = document.createElement('span');
+          you.className = 'micro you';
+          you.textContent = 'You';
+          row.append(you);
+        }
+        return row;
+      }));
+    };
+    const hideGrid = (): void => {
+      if (grid.classList.contains('hidden')) return;
+      ready.disabled = true;
+      startRequested = false;
+      grid.classList.add('hidden');
+      $('stage').classList.remove('assembling');
+      $('hud').setAttribute('aria-hidden', 'false');
+      document.querySelector<HTMLElement>('#ember-root canvas')?.focus();
+    };
+    ready.onclick = () => {
+      if (ready.disabled || rendererRefused || startRequested) return;
+      ready.disabled = true;
+      startRequested = true;
+      wasm.ready_online();
+    };
+
+    export const paintHud = (local: boolean): void => {
+      if (rendererRefused) return;
+      try {
+        const parsed: unknown = JSON.parse(wasm.hud_json());
+        if (!hudFrom(parsed) || local !== (parsed.online === null)) {
+          throw new Error('the Fire wasm returned an invalid HUD snapshot');
+        }
+        const h = parsed;
+        const online = h.online;
+        if (online?.phase === 'joining') {
+          startRequested = false;
+          return showGrid('Joining the grid…');
+        }
+        if (online?.phase === 'failed') return showGrid(wasm.online_status() || 'Connection lost.');
+        if (online?.phase === 'waiting') {
+          const message = online.action === 'start' && !startRequested
+            ? 'Leaving can start the race for the others.'
+            : 'Waiting for the race to start. Every driver needs to keep the race page open and active.';
+          return showGrid(message, online, h.racers);
+        }
+        if (online?.phase === 'finished' && !h.finished) return showGrid('Waiting for results…');
+        hideGrid();
+        if(awaitingRestart) {
+          if(h.finished) return;
+          awaitingRestart = false;
+        }
+        if(!h.finished && resultsShown) {
+          resultsShown = false;
+          $('results').classList.add('hidden');
+        }
+        $('hud').classList.add('live');
+        speedEl.textContent = String(Math.round(h.speed));
+        lapEl.textContent = `${Math.min(h.lap + 1, h.laps)}/${h.laps}`;
+        placeEl.textContent = `${h.place}/${h.racers}`;
+        setPips(h.boost);
+        $('gear').textContent = String(h.gear === 0 ? 'R' : h.gear || '1');
+        $('hud-car').textContent = vehicles[h.vehicle || 0]?.name || 'GT-01';
+        $('race-time').textContent = formatTime(h.race_time);
+        const item = items[h.item] || items[0];
+        $('item-symbol').textContent = item[0];
+        $('item-name').textContent = item[1];
+        $('item-use').textContent = item[2];
+        if(h.item === 3 && h.place === 1) $('item-use').textContent = 'NO TARGET AHEAD';
+        $('item').style.borderColor = h.item ? '#9ddbc280' : '#d7e6e72a';
+        const charge = Math.max(0, Math.min(1, h.drift_charge || 0));
+        driftEl.style.display = h.drifting || charge > .02 ? 'block' : 'none';
+        $('drift-label').textContent = charge >= .65 ? 'RELEASE TO BOOST' : 'BUILD YOUR DRIFT';
+        const driftMeter = document.querySelector<HTMLElement>('#drift-meter i');
+        if (!driftMeter) throw new Error('the Fire HUD is missing its drift meter');
+        driftMeter.style.width = `${charge * 100}%`;
+        const network = !local ? wasm.online_status() : '';
+        $('effect').textContent = network || (h.hit > .1 ? 'IMPACT · RECOVERING' : h.shield > .1 ? 'SHIELD ACTIVE' : h.grip > .1 ? 'GRIP ACTIVE' : h.boosting ? 'BOOST ACTIVE' : '');
+        sound.update(h);
+        if ((!online || online.phase === 'countdown') && h.countdown > 0.01) {
+          stateEl.style.display = 'block';
+          stateEl.textContent = String(Math.ceil(h.countdown));
+        } else if (h.finished) {
+          stateEl.style.display = 'none';
+          if(!resultsShown) {
+            resultsShown = true;
+            $('result-title').textContent = h.place===1 ? 'VICTORY.' : 'RACE COMPLETE.';
+            $('result-place').textContent = `P${h.place} / ${h.racers}`;
+            $('result-time').textContent = formatTime(h.race_time);
+            $('results').classList.remove('hidden');
+            $('session-note').textContent = local ? 'Try a different line. Save an item for the final lap.' : 'Race classified. Return to the garage to join or host the next race.';
+            sound.cue(h.place===1 ? 1046 : 659, .7);
+          }
+        } else {
+          stateEl.style.display = showGo(h) ? 'block' : 'none';
+          stateEl.textContent = 'GO';
+        }
+      } catch {
+        showGrid('Race data unavailable. Return to the garage to try again.');
+      }
+    };
     const pollHud = (): void => {
-      const hud = $('hud');
       const tick = (): void => {
-        try {
-          const parsed: unknown = JSON.parse(wasm.hud_json());
-          if (!hudFrom(parsed)) throw new Error('the Fire wasm returned an invalid HUD snapshot');
-          const h = parsed;
-          if(awaitingRestart) {
-            if(h.finished) { requestAnimationFrame(tick); return; }
-            awaitingRestart = false;
-          }
-          if(!h.finished && resultsShown) {
-            resultsShown = false;
-            $('results').classList.add('hidden');
-          }
-          hud.classList.add('live');
-          speedEl.textContent = String(Math.round(h.speed));
-          lapEl.textContent = `${Math.min(h.lap + 1, h.laps)}/${h.laps}`;
-          placeEl.textContent = `${h.place}/${h.racers}`;
-          setPips(h.boost);
-          $('gear').textContent = String(h.gear === 0 ? 'R' : h.gear || '1');
-          $('hud-car').textContent = vehicles[h.vehicle || 0]?.name || 'GT-01';
-          $('race-time').textContent = formatTime(h.race_time);
-          const item = items[h.item] || items[0];
-          $('item-symbol').textContent = item[0];
-          $('item-name').textContent = item[1];
-          $('item-use').textContent = item[2];
-          if(h.item === 3 && h.place === 1) $('item-use').textContent = 'NO TARGET AHEAD';
-          $('item').style.borderColor = h.item ? '#9ddbc280' : '#d7e6e72a';
-          const charge = Math.max(0, Math.min(1, h.drift_charge || 0));
-          driftEl.style.display = h.drifting || charge > .02 ? 'block' : 'none';
-          $('drift-label').textContent = charge >= .65 ? 'RELEASE TO BOOST' : 'BUILD YOUR DRIFT';
-          const driftMeter = document.querySelector<HTMLElement>('#drift-meter i');
-          if (!driftMeter) throw new Error('the Fire HUD is missing its drift meter');
-          driftMeter.style.width = `${charge * 100}%`;
-          const network = !practice ? wasm.online_status() : '';
-          $('effect').textContent = network || (h.hit > .1 ? 'IMPACT · RECOVERING' : h.shield > .1 ? 'SHIELD ACTIVE' : h.grip > .1 ? 'GRIP ACTIVE' : h.boosting ? 'BOOST ACTIVE' : '');
-          sound.update(h);
-          if (h.countdown > 0.01) {
-            stateEl.style.display = 'block';
-            stateEl.textContent = String(Math.ceil(h.countdown));
-          } else if (h.finished) {
-            stateEl.style.display = 'none';
-            if(!resultsShown) {
-              resultsShown = true;
-              $('result-title').textContent = h.place===1 ? 'VICTORY.' : 'RACE COMPLETE.';
-              $('result-place').textContent = `P${h.place} / ${h.racers}`;
-              $('result-time').textContent = formatTime(h.race_time);
-              $('results').classList.remove('hidden');
-              $('session-note').textContent = practice ? 'Try a different line. Save an item for the final lap.' : 'Race classified. Return to the garage to join or host the next race.';
-              sound.cue(h.place===1 ? 1046 : 659, .7);
-            }
-          } else {
-            stateEl.style.display = h.race_time > 0 && h.race_time < .65 ? 'block' : 'none';
-            stateEl.textContent = 'GO';
-          }
-        } catch {}
+        paintHud(practice);
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);

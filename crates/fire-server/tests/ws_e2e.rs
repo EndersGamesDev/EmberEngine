@@ -145,6 +145,26 @@ fn drive_until_progress(
     (saw_racing, moved_a, moved_b)
 }
 
+fn select_cars_and_release(a: &mut Client, b: &mut Client, a_slot: u8, b_slot: u8) {
+    let timeout = Duration::from_secs(2);
+    send(a, &C2S::SelectVehicle { vehicle: 2 });
+    send(b, &C2S::SelectVehicle { vehicle: 0 });
+    send(b, &C2S::Ready { ready: true });
+    for socket in [&mut *a, &mut *b] {
+        assert!(pump(socket, timeout, |m| {
+            matches!(m, S2C::State { cars, elapsed, .. } if elapsed == 0.0
+                && cars.iter().any(|c| c.id == a_slot && c.vehicle == 2)
+                && cars.iter().any(|c| c.id == b_slot && c.vehicle == 0))
+        }));
+    }
+    send(b, &C2S::ListLobbies);
+    assert!(pump(b, timeout, |m| {
+        matches!(m, S2C::Lobbies { lobbies } if lobbies.iter().any(|l|
+            l.name == "castle" && l.players == 2 && !l.racing))
+    }));
+    send(a, &C2S::Ready { ready: true });
+}
+
 #[test]
 fn two_players_join_a_lobby_and_race() {
     let port = start_server();
@@ -228,9 +248,7 @@ fn two_players_join_a_lobby_and_race() {
         "the host was not told someone joined"
     );
 
-    // Both ready up; the countdown should start.
-    send(&mut a, &C2S::Ready { ready: true });
-    send(&mut b, &C2S::Ready { ready: true });
+    select_cars_and_release(&mut a, &mut b, a_slot, b_slot);
     assert!(
         pump(&mut a, Duration::from_secs(3), |m| {
             matches!(

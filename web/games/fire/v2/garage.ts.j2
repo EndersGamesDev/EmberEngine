@@ -10,7 +10,18 @@ interface Vehicle {
   brief: string;
 }
 
+export interface WaitingGrid {
+  phase: 'waiting';
+  lobby: string;
+  slot: number;
+  creator: boolean;
+  roster: Array<{ slot: number; handle: string }>;
+  action: 'start' | null;
+}
+
 export interface HudSnapshot {
+  online: WaitingGrid | { phase: 'racing'; live_start: boolean }
+    | { phase: 'joining' | 'countdown' | 'finished' | 'failed' } | null;
   speed: number;
   lap: number;
   laps: number;
@@ -106,6 +117,22 @@ export const formatTime = (seconds: unknown): string => {
   return `${String(Math.floor(ticks/6000)).padStart(2,'0')}:${String(Math.floor(ticks/100)%60).padStart(2,'0')}.${String(ticks%100).padStart(2,'0')}`;
 };
 
+export function showGo(h: HudSnapshot): boolean {
+  if (h.finished || h.race_time >= .65) return false;
+  return h.online === null ? h.race_time > 0
+    : h.online.phase === 'racing' && h.online.live_start;
+}
+
+export function startCue(h: HudSnapshot, previous: Partial<HudSnapshot>): 'count' | 'go' | null {
+  const before = previous.countdown ?? 0;
+  if ((!h.online || h.online.phase === 'countdown') && h.countdown > 0
+      && Math.ceil(h.countdown) !== Math.ceil(before)) return 'count';
+  if (!h.online) return h.countdown === 0 && before > 0 ? 'go' : null;
+  // The client may observe both phases between two page frames. Its live
+  // flag already excludes direct joins, overflow and snapshot recovery.
+  return showGo(h) && previous.online?.phase !== 'racing' ? 'go' : null;
+}
+
 export class EngineAudio {
   enabled: boolean;
   ctx: AudioContext | null;
@@ -150,8 +177,9 @@ export class EngineAudio {
     this.tyres.gain.setTargetAtTime(h.finished?0:Math.min(.12,h.speed*.0004)+(h.drifting?.20:0),t,.1);
     if(h.item && h.item!==this.previous.item)this.cue(880,.22);
     if(h.hit>.1 && !((this.previous.hit ?? 0)>.1))this.cue(95,.28);
-    if(h.countdown>0 && Math.ceil(h.countdown)!==Math.ceil(this.previous.countdown||0))this.cue(440,.13);
-    if(h.countdown===0 && (this.previous.countdown ?? 0)>0)this.cue(880,.4);
+    const cue = startCue(h, this.previous);
+    if(cue === 'count')this.cue(440,.13);
+    if(cue === 'go')this.cue(880,.4);
     this.previous=h;
   }
 }

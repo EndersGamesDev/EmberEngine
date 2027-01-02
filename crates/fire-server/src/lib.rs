@@ -1082,6 +1082,54 @@ mod tests {
     }
 
     #[test]
+    fn grid_waits_for_the_creator_even_when_full() {
+        let cfg = ServerConfig::default();
+        for size in [1, 2, MAX_PLAYERS] {
+            let (mut conns, mut lobbies, _rx) = connected_lobby();
+            let members: Vec<_> = (7..7 + u64::from(size)).collect();
+            let mut lobby = lobby_with(&members);
+            lobby.ready.extend(members.iter().skip(1).copied());
+            let positions = |l: &Lobby| l.race.racers.iter().map(|r| r.car.pos).collect::<Vec<_>>();
+            let start = positions(&lobby);
+            lobbies.insert("t".into(), lobby);
+            for _ in 0..240 {
+                tick_lobbies(&mut lobbies, &conns, &cfg);
+            }
+            assert_eq!(lobbies["t"].phase(), Phase::Waiting);
+            assert_eq!(lobbies["t"].race.elapsed, 0.0);
+            assert_eq!(positions(&lobbies["t"]), start);
+            leave_lobby(7, &mut conns, &mut lobbies);
+            tick_lobbies(&mut lobbies, &conns, &cfg);
+            if size == 1 {
+                assert!(lobbies.is_empty());
+            } else {
+                assert_eq!(lobbies["t"].phase(), Phase::Countdown);
+            }
+        }
+    }
+
+    #[test]
+    fn grid_waits_for_an_admitted_joiner_to_vote_or_leave() {
+        let cfg = ServerConfig::default();
+        for leave in [false, true] {
+            let (mut conns, mut lobbies, _rx) = connected_lobby();
+            let mut lobby = lobby_with(&[8, 7]);
+            lobby.ready.insert(8);
+            lobbies.insert("t".into(), lobby);
+            tick_lobbies(&mut lobbies, &conns, &cfg);
+            assert_eq!(lobbies["t"].phase(), Phase::Waiting);
+            let action = if leave {
+                C2S::LeaveLobby
+            } else {
+                C2S::Ready { ready: true }
+            };
+            handle_msg(7, action, &mut conns, &mut lobbies, &cfg);
+            tick_lobbies(&mut lobbies, &conns, &cfg);
+            assert_eq!(lobbies["t"].phase(), Phase::Countdown);
+        }
+    }
+
+    #[test]
     fn vehicle_selection_is_authoritative_and_locked_after_waiting() {
         let (mut conns, mut lobbies, _rx) = connected_lobby();
         let cfg = ServerConfig::default();

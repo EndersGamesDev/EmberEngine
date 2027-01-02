@@ -220,6 +220,30 @@ fn a_client_joins_races_and_its_prediction_converges() {
     );
 }
 
+fn assemble_grid(a: &mut Peer, b: &mut Peer, a_slot: u8, b_slot: u8) {
+    let timeout = Duration::from_secs(5);
+    a.net.send(&C2S::SelectVehicle { vehicle: 2 });
+    b.net.send(&C2S::SelectVehicle { vehicle: 0 });
+    b.net.send(&C2S::Ready { ready: true });
+    b.net.send(&C2S::ListLobbies);
+    let selected = |g: &Online| {
+        g.phase == Phase::Waiting
+            && g.roster.len() == 2
+            && g.race.racers[usize::from(a_slot)].car.vehicle == 2
+            && g.race.racers[usize::from(b_slot)].car.vehicle == 0
+    };
+    assert!(a.wait_for(timeout, selected));
+    assert!(b.wait_for(timeout, |g| {
+        selected(g)
+            && g.lobbies
+                .iter()
+                .any(|l| l.name == "shared" && l.players == 2 && !l.racing)
+    }));
+    a.net.send(&C2S::Ready { ready: true });
+    assert!(a.wait_for(timeout, |g| g.phase == Phase::Countdown));
+    assert!(b.wait_for(timeout, |g| g.phase == Phase::Countdown));
+}
+
 #[test]
 fn two_clients_see_each_other_move() {
     let port = start_server(3);
@@ -262,8 +286,7 @@ fn two_clients_see_each_other_move() {
         a.game.roster,
     );
 
-    a.net.send(&C2S::Ready { ready: true });
-    b.net.send(&C2S::Ready { ready: true });
+    assemble_grid(&mut a, &mut b, a_slot, b_slot);
     if !a.wait_for(Duration::from_secs(10), |g| g.phase == Phase::Racing) {
         // Either a Ready never reached the server, or a Phase never came back.
         b.pump();

@@ -127,13 +127,22 @@ impl Net {
 
     /// Encodes and queues one exact Fire client message.
     pub fn send(&self, message: &C2S) {
+        self.try_send(message);
+    }
+
+    pub(crate) fn try_send(&self, message: &C2S) -> bool {
         match self.codec.encode_inner(message) {
             Ok(frame) => {
                 if let Err(error) = self.connection.send(frame) {
                     tracing::warn!(?error, "fire net: outbound frame was not queued");
+                    return false;
                 }
+                true
             }
-            Err(error) => tracing::warn!(%error, "fire net: outbound frame was not encoded"),
+            Err(error) => {
+                tracing::warn!(%error, "fire net: outbound frame was not encoded");
+                false
+            }
         }
     }
 
