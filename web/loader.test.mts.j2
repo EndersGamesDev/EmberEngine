@@ -927,7 +927,8 @@ test('all multiplayer pages connect late host events to their online controls', 
   assert.ok(arena.includes("if (typeof e.proto === 'number') PROTO = e.proto;"));
   assert.ok(fire.includes('chosen = e.host || null;') && fire.includes("button('btn-online').disabled = false;"));
   assert.ok(fire.includes("if (typeof e.proto === 'number') PROTO = e.proto;"));
-  assert.ok(kings.includes('chosen = event.host || null;') && kings.includes("const kingsWs = (): string => chosen?.url || '';"));
+  assert.ok(kings.includes('chosen = tableHost(event.host ?? null, event.candidates ?? []);'));
+  assert.ok(kings.includes("const kingsWs = (): string => chosen?.url || '';"));
   assert.ok(league.includes('adoptHosts({') && league.includes("for (const id of ['btn-create', 'btn-quick'] as const)"));
   assert.ok(league.includes("if (typeof e.proto === 'number') PROTO = e.proto;"));
 });

@@ -250,7 +250,11 @@ Structure is fire-server's: a thread per connection owning its socket (5 ms read
 
 `ui.rs` is a pure `Selection` machine over `rules::targets`: Idle, click an own piece (or, while Waiting, an own Legend or Epic piece) to Selected, click a target to emit `Move { turn, from, to }` (or, while Waiting, a second own piece of the same class to emit `SetFormation` with the two tiles swapped), anything else clears; `pending` is set until the next `State` or `Rejected`. Keyboard: arrows and WASD move the cursor in the local seat's frame (Right is `+u`, forward, and Up is `+v`, left: the pure rotation that puts the local corner bottom-left on screen, which is also how the page draws its 2D board), rising-edge latched like fire's boost; Enter or Space clicks, Esc clears.
 
-`online.rs` is pure client state (`welcomed, screen, my_seat, creator, phase, winner, end, state: Option<State>, roster, lobbies, notice, pending, can_start`) with `apply(S2C)` and `tick(dt)` for the countdown; `online_game.rs` wires `Net`, drains `UiCmd`s, publishes the HUD, and calls `scene()`; `Net` itself sends `Hello` on open and `Ping` every `CLIENT_PING_SECS` off the frame loop (a JS interval on the web, the reader thread natively), so a hidden tab keeps its seat.
+`Online::apply` tracks the connection's replies and `Online::tick` counts down between clock messages. In `online_game.rs`, `OnlineGame` samples the transport before draining replies so that a final refusal or admission can take effect before a close. It sends a single request after Welcome. Only Joined establishes membership. A queued Joined or refusal takes precedence over Cancel. Start and board input wait for a seat and board and cannot carry over from browsing. A refusal at the table clears the selection and pending action without ending membership.
+
+`Net` sends Hello on open and Ping every five seconds off the frame loop. The server watches client traffic. In the other direction the browser starts a monotonic timer on open and resets it on receipt of each decoded message, including Pong, even between frames. The ping interval and each status sample check for more than 30 seconds of silence. Expiry closes the socket and stops pings. A suspended browser can delay detection until it runs again. The server's turn deadlines continue.
+
+On refusal before admission, cancellation or loss, the web game drops the socket and its callbacks, clears pending input and stops the displayed clock. Its disconnected HUD carries a lasting notice and the last screen. A fresh choice replaces the online state and connection at the next update, retaining the meshes and renderer. Closing cannot undo a Create already processed. The name may remain taken until the host removes the last member.
 
 ### 4.5 Wire protocol (`kings-core/src/proto.rs`)
 
@@ -554,6 +558,14 @@ pub enum S2C {
     // {"ws":"wss://…","handle":"…","lobby":"…","password":"","create":false}
     // Same shape and defaults as fire (handle -> "player", lobby -> "court").
 
+#[wasm_bindgen] pub fn cancel_online()
+    // Queue cancellation while browsing, even during renderer startup.
+
+#[wasm_bindgen] pub fn retry_online(config_json: &str) -> Result<bool, JsValue>
+    // Same configuration as start_online. False outside a stopped web game.
+    // Validate before enqueueing. On acceptance publish an empty online
+    // Browsing HUD immediately, closing the window for a second submission.
+
 #[wasm_bindgen] pub fn proto_version() -> u16
     // kings_core::proto::PROTO_VERSION; the page shows it beside the server's.
 
@@ -596,14 +608,14 @@ pub enum S2C {
 
 ### 4.7 Page contract
 
-The [shell](../web/games/kings/v1/index.html) imports the module at line 297. The [typed source](../web/games/kings/v1/main.ts.j2) owns the following behaviour. Line references below are to that template. See [typed web](plans/typed-web-study.md#current-surfaces) for its generated inputs and the scope of its exhaustive checks.
+The [shell](../web/games/kings/v1/index.html) imports the generated page module. Its [typed source](../web/games/kings/v1/main.ts.j2) reads the [generated inputs](plans/typed-web-study.md#current-surfaces) and the Kings wasm declarations.
 
-1. The [shared loader](../web/README.md#loading-a-live-game) supplies a host and protocol and can deliver later host events. If loading fails the page can still ask for a host without filtering by protocol. It uses the chosen URL, including for a pending lobby, so a saved action, lobby and password alone cannot pin a particular host (lines 720–769,994–1011,1048–1061).
-2. A short-lived listing socket sends `hello` with handle `browser` and the selected protocol, then `list_lobbies`. The fallback is the bundle protocol or zero. Rows show name, lock, occupancy, host and playing status. Join is disabled during play or without wasm. Join and Create call `start_online` with JSON including lobby and optional password. Practice calls `start_local`. Both wait for renderer readiness before polling the HUD (lines 765–769,829–842,852–883,911–926,977–1041).
-3. The 10×10 button grid rotates each tile to put the local seat's corner at bottom left, using seat zero for a null seat. Clicks send absolute coordinates to `click_tile`. The grid shows seat colours, corner blocks, chess glyphs, J for a joker and H for a hero, marking awakened heroes and garrisons separately. It marks selection, targets by kind, last move, cursor and each joker's capture tile (lines 373–457,553–599 and `index.html:162–171,268–269`).
-4. Each animation frame reads `state_json()`. The HUD shows phase, turn, the timer and bar from `left_ms`, four seat panels with presence, garrisons, elimination, own turns, next joker placement, timeouts and captures, the no-progress counter, last action and notices. A finished game shows a winner or draw and end reason. The constants set five turns between joker placements, three timeouts and 100 turns without progress (lines 378–388,601–659,685–710,961–973).
-5. While waiting online, only the creator sees Start. `can_start` enables it and the handler calls `start_game()`. Other players see whom they are waiting for. The shell explains within-class card swaps (lines 659–670,1042–1046 and `index.html:257`).
-6. Outside text inputs the page prevents arrow and space scrolling and focuses the canvas on pointer down. Escape and a click on the board background clear selection. Tile picking belongs to the grid (lines 353–369,426–441).
+1. The [shared loader](../web/README.md#loading-a-live-game) supplies a host and protocol. A pending action, name and password are consumed once using the page's chosen host. Refresh and recovery repeat discovery with the game protocol. They prefer the server of the last Create or Join whenever it answers again, then the last listed server, then the highest ranked candidate. The address book name identifies a server across address changes. Unnamed entries match by URL. The page names the server above the rows, warns when the list moves to another server and drops the warning on return to the requested server. A change of server or URL clears any draft password. A table with the same name there may belong to a different group. A short-lived listing socket sends `hello` as `browser` and `list_lobbies`. Rows show name, lock, occupancy, creator and playing status. Join is bound to the listing's URL and disabled for full or playing tables and without wasm. A new listing invalidates previous rows and callbacks.
+2. Hotseat calls `start_local`. The first online choice calls `start_online`. The page waits for renderer readiness and installs one animation-frame poll of `state_json`. A terminal WebGL2 refusal stays separate from a connection failure. While browsing, Cancel can retire an unanswered choice. After Joined the page waits for a seat and board before enabling input. Reload leaves the table if either fails to arrive. In Waiting the creator's Start button calls `start_game` when `can_start` permits. The grid explains formation swaps.
+3. Before admission a stopped attempt returns directly to the form. Its reason stays above the list through refresh and cancelled prompts. The player supplies a new password on retry. Only a fresh submission calls `retry_online`. The stage can be hidden while the form is open. The same mounted canvas and poll serve the next game. Reload to switch modes or recover with a cached bundle missing the necessary export.
+4. After admission, loss hides the clock and live seat controls and labels any retained view as the last received position. A confirmed result remains visible. Browse tables carries the loss reason into the form for a new choice. A lost playing seat cannot be resumed.
+5. In play the 10×10 grid sits with the clock, active seat's directions and action help. Hotseat uses seat zero's grid while the camera turns to the mover. Online the local corner stays at bottom left. The caption rotates by the difference between mover and viewer. The grid distinguishes selection, keyboard cursor and focus. A dashed line marks both ends of the last move. The Joker dot indicates facing. A disc, ×, diamond, P, S and W identify move, capture, teleport, place, swap and wake respectively. An off-turn selection is a preview. An eliminated player sees that their seat is out. The seat panels, last action and progress counts sit outside the turn controls.
+6. Buttons send absolute coordinates to `click_tile`. When play begins, the canvas takes focus without scrolling if focus is on the page body, Start or a control that is no longer displayed. A pointer click on the grid also returns focus to the canvas without scrolling. With canvas focus arrows move the cursor and Enter clicks. Focused buttons keep native activation. Escape and a click on the board background clear selection.
 
 ### 4.8 Hosting on this PC
 

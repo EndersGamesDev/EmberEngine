@@ -153,7 +153,7 @@ impl EmberGame for Hotseat {
                 }
                 UiCmd::Clear => self.clear(),
                 // There is no lobby in hotseat: the game is always started.
-                UiCmd::Start => {}
+                UiCmd::Start | UiCmd::CancelOnline | UiCmd::RetryOnline(_) => {}
             }
         }
         match self.cursor.step(CursorKeys::read(input), CURSOR_SEAT) {

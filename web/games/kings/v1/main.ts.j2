@@ -16,7 +16,8 @@ type KingsWasm = Pick<typeof import('../../../wasm/kings/kings.js'),
   | 'start_game'
   | 'start_local'
   | 'start_online'
-  | 'state_json'> & { ember_renderer_ready(): Promise<unknown> };
+  | 'state_json'> & Partial<Pick<typeof import('../../../wasm/kings/kings.js'),
+  'cancel_online' | 'retry_online'>> & { ember_renderer_ready(): Promise<unknown> };
 type HostChoice = NonNullable<Awaited<ReturnType<typeof chooseHost>>['chosen']>;
 type PageBook = HostBook & UnknownRecord;
 type SocketTag = S2CInput['t'];
@@ -35,13 +36,28 @@ const { emberLoad } = loaderFrom(await import(loaderSpecifier));
 
 interface PageEvent extends EventOutput {
   host?: HostChoice | null;
+  candidates?: HostChoice[];
   proto?: number | null;
+}
+
+const ACTIONS = {
+  move: { mark: '●', label: 'move' },
+  capture: { mark: '×', label: 'capture' },
+  teleport: { mark: '◇', label: 'teleport' },
+  place: { mark: 'P', label: 'place' },
+  swap: { mark: 'S', label: 'swap' },
+  wake: { mark: 'W', label: 'wake here' },
+} as const;
+type TargetKind = keyof typeof ACTIONS;
+
+function targetKind(value: string): TargetKind | null {
+  return Object.hasOwn(ACTIONS, value) ? value as TargetKind : null;
 }
 
 interface HudTarget {
   x: number;
   y: number;
-  k: string;
+  k: TargetKind | null;
 }
 
 interface HudState extends UnknownRecord {
@@ -131,6 +147,11 @@ function kingsWasmFrom(value: unknown): KingsWasm {
   if (!methods.every((method) => typeof value[method] === 'function')) {
     throw new Error('the Kings wasm module is missing a page entry point');
   }
+  for (const method of ['cancel_online', 'retry_online']) {
+    if (value[method] !== undefined && typeof value[method] !== 'function') {
+      throw new Error('invalid Kings recovery entry point');
+    }
+  }
   return value as KingsWasm;
 }
 
@@ -202,7 +223,7 @@ function hudFrom(value: unknown): HudState {
     if (!isRecord(candidate) || typeof candidate['k'] !== 'string') {
       throw new Error('a Kings HUD target is invalid');
     }
-    return { x: number(candidate['x']), y: number(candidate['y']), k: candidate['k'] };
+    return { x: number(candidate['x']), y: number(candidate['y']), k: targetKind(candidate['k']) };
   };
   const phase = (candidate: unknown): Phase => {
     switch (candidate) {
@@ -346,27 +367,22 @@ window.addEventListener('error', (event) => fail(event.message));
 window.addEventListener('unhandledrejection', (event) => fail(event.reason));
 
 // ---- keyboard hygiene --------------------------------------------------
-// Arrows and space drive the cursor in the wasm; keep them off the page.
-// Esc clears the selection. Typing in the lobby inputs is left alone.
+// Only the canvas consumes game keys. Buttons keep native keyboard activation.
 let wasm: KingsWasm | null = null;
 let launched = false;
 let rendererRefused = false;
-const typing = (event: globalThis.Event): boolean => (
-  event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
-);
+let boardActive = false;
 addEventListener('keydown', (event) => {
-  if (typing(event)) return;
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
-    event.preventDefault();
-  }
-  if (event.key === 'Escape' && launched && wasm) {
-    try { wasm.clear_selection(); } catch {}
+  if (!launched || !boardActive || !wasm) return;
+  if (event.target instanceof HTMLCanvasElement) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
+      event.preventDefault();
+    }
+  } else if (event.key === 'Escape' && event.target instanceof HTMLButtonElement
+      && boardEl.contains(event.target)) {
+    wasm.clear_selection();
   }
 }, { passive: false });
-document.addEventListener('pointerdown', (event) => {
-  if (typing(event)) return;
-  document.querySelector<HTMLCanvasElement>('#ember-root canvas')?.focus();
-});
 
 // ---- constants shared with the rules of record -------------------------
 const SEAT_NAME = ['gold', 'crimson', 'azure', 'emerald'];
@@ -409,10 +425,30 @@ const blockOf = (x: number, y: number): number => {
 // ---- the board: 100 buttons, created once, restyled in place ------------
 const boardEl = element('board');
 const cells: HTMLButtonElement[] = [];
+const marks: HTMLSpanElement[] = [];
+const legend = element('legend');
+for (const [kind, { mark, label }] of Object.entries(ACTIONS)) {
+  const item = document.createElement('span');
+  item.className = 't-' + kind;
+  const symbol = document.createElement('b');
+  symbol.className = 'mark';
+  symbol.textContent = mark;
+  item.append(symbol, label);
+  legend.append(item);
+}
+const lastMoveKey = document.createElement('span');
+lastMoveKey.className = 'last-move';
+lastMoveKey.textContent = 'last move';
+legend.append(lastMoveKey, 'Corner dot = Joker facing');
+
+function focusCanvas(): void {
+  document.querySelector<HTMLCanvasElement>('#ember-root canvas')?.focus({ preventScroll: true });
+}
 for (let y = 0; y < 10; y += 1) {
   for (let x = 0; x < 10; x += 1) {
     const cell = document.createElement('button');
     cell.type = 'button';
+    cell.disabled = true;
     cell.className = `cell${((x + y) & 1) ? '' : ' dark'}`;
     const block = blockOf(x, y);
     if (block >= 0) cell.classList.add(`block${block}`);
@@ -422,10 +458,14 @@ for (let y = 0; y < 10; y += 1) {
     glyph.className = 'g';
     const dot = document.createElement('span');
     dot.className = 'd';
-    cell.append(glyph, dot);
+    const mark = document.createElement('span');
+    mark.className = 'mark';
+    marks.push(mark);
+    cell.append(glyph, dot, mark);
     cell.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (launched && wasm) {
+      if (launched && boardActive && wasm) {
+        if (event.detail > 0) focusCanvas();
         try { wasm.click_tile(x, y); } catch (error) { console.error(error); }
       }
     });
@@ -434,8 +474,9 @@ for (let y = 0; y < 10; y += 1) {
   }
 }
 // A click on the board's gaps (not a tile) clears the selection.
-boardEl.addEventListener('click', () => {
-  if (launched && wasm) {
+boardEl.addEventListener('click', (event) => {
+  if (launched && boardActive && wasm) {
+    if (event.detail > 0) focusCanvas();
     try { wasm.clear_selection(); } catch {}
   }
 });
@@ -491,7 +532,7 @@ const seatingEl = element('seating');
 const timerEl = element('timer');
 const CELL_DYN = [
   'own0', 'own1', 'own2', 'own3', 'garrison', 'awake', 'has', 'sel', 'cursor',
-  'last-from', 'last-to', 't-move', 't-capture', 't-teleport', 't-place',
+  'last-from', 'last-to', 'target', 't-move', 't-capture', 't-teleport', 't-place',
   't-swap', 't-wake', 'jfl0', 'jfl1', 'jfl2', 'jfl3',
 ];
 let noticeText: string | null = null;
@@ -550,8 +591,148 @@ const nextPlacement = (
   return `joker placement on own turn ${next}`;
 };
 
+const directions = [
+  'bottom left · pawns → ↑ · Joker ↗',
+  'bottom right · pawns ↑ ← · Joker ↖',
+  'top right · pawns ← ↓ · Joker ↙',
+  'top left · pawns ↓ → · Joker ↘',
+];
+
+function guidance(hud: HudState, piece: PieceState | null, targets: Map<number, TargetKind>): string {
+  if (hud.phase === 'finished') return '';
+  if (hud.pending) return 'Sending…';
+  if (!boardActive) return '';
+  if (hud.targets.some(target => target.k === null)) {
+    return 'Unknown action from this game build. Reload to update the board.';
+  }
+  if (hud.phase === 'waiting') {
+    return 'Swap two legends or two epics in your corner. Bishops must stay on opposite colours.';
+  }
+  if (hud.mode === 'online' && hud.me !== null && hud.seats[hud.me]?.alive === false) {
+    return 'Your seat has been eliminated. You can watch the remaining turns.';
+  }
+  const preview = hud.mode === 'online' && !hud.my_turn;
+  if (!piece) return preview ? 'Select your piece to preview its actions.' : 'Select a piece to see its actions.';
+  const name = kindName(piece.kind);
+  const title = preview
+    ? 'Preview · ' + SEAT_NAME[piece.owner] + ' ' + name
+    : name.charAt(0).toUpperCase() + name.slice(1);
+  if (!targets.size) return title + ' · no targets. Choose another piece.';
+  const counts = new Map<TargetKind, number>();
+  for (const kind of targets.values()) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  if (counts.has('swap')) {
+    const n = counts.get('swap');
+    return title + ' · ' + n + (n === 1 ? ' swap.' : ' swaps.') + ' Spend a marked pawn to wake on its square. Turn ends.';
+  }
+  if (counts.has('wake')) return title + ' · Select again to wake here. Turn ends.';
+  const choices = Array.from(counts, ([kind, count]) =>
+    ACTIONS[kind].mark + ' ' + ACTIONS[kind].label + ' ' + count);
+  return title + ' · ' + choices.join('   ') + (counts.has('place') ? ' · Place on empty P. Only × captures.' : '');
+}
+
+type OnlineScreen = 'idle' | 'entering' | 'cancelling' | 'admitted' | 'lost' | 'tables';
+let onlineScreen: OnlineScreen = 'idle';
+let displayedEntry: OnlineScreen | null = null;
+let creating = false;
+let inPlay = false;
+
+function resultText(hud: HudState): string {
+  const why = hud.end ? END_TEXT[hud.end] : '';
+  return hud.winner !== null
+    ? `${seatLabel(hud, hud.winner)} wins: ${why}`
+    : `draw${why ? `: ${why}` : ''}`;
+}
+
+// The running canvas stays mounted. Until the board and our seat agree,
+// and after a loss, no play control should still describe a live seat.
+function showEntry(message: string): void {
+  const status = element('entry-text');
+  if (status.textContent !== message) status.textContent = message;
+  if (displayedEntry === onlineScreen) return;
+  displayedEntry = onlineScreen;
+  if (boardActive) cells.forEach(cell => { cell.disabled = true; });
+  boardActive = false;
+  inPlay = false;
+  startBtn.disabled = true;
+  noticeText = null;
+  noticeEl.textContent = '';
+  quietEl.textContent = '';
+  for (const id of ['side', 'seats', 'lastact', 'quiet', 'waiting', 'timer']) {
+    element(id).classList.add('hidden');
+  }
+  element('entry').classList.remove('hidden');
+  const entering = onlineScreen === 'entering' || onlineScreen === 'cancelling';
+  const cancel = button('btn-cancel');
+  cancel.classList.toggle('hidden', !entering || !wasm?.cancel_online);
+  cancel.disabled = onlineScreen === 'cancelling';
+  button('btn-browse').classList.toggle('hidden', onlineScreen !== 'lost' || !wasm?.retry_online);
+  const reload = button('btn-reload');
+  const waitingForBoard = onlineScreen === 'admitted';
+  reload.textContent = waitingForBoard ? 'Reload and leave table' : 'Reload to play again';
+  reload.classList.toggle('hidden', !(waitingForBoard || (entering && !wasm?.cancel_online)
+    || (onlineScreen === 'lost' && !wasm?.retry_online)));
+}
+
+function showTables(reason: string): void {
+  onlineScreen = 'tables';
+  displayedEntry = null;
+  element('stage').classList.add('hidden');
+  for (const id of ['start', 'online-panel', 'btn-modes']) element(id).classList.remove('hidden');
+  element('modes').classList.add('hidden');
+  const explanation = element('online-note');
+  explanation.textContent = reason;
+  explanation.focus();
+  void listLobbies(true);
+}
+
+function showLoss(reason: string, message = reason): void {
+  onlineScreen = 'lost';
+  showEntry(message);
+  button('btn-browse').onclick = () => {
+    if (onlineScreen === 'lost' && wasm?.retry_online) showTables(reason);
+  };
+  button(wasm?.retry_online ? 'btn-browse' : 'btn-reload').focus();
+}
+
+function atTable(hud: HudState): boolean {
+  if (onlineScreen === 'idle') return true; // Hotseat or the standalone grid preview.
+  if (hud.mode !== 'online' || onlineScreen === 'tables' || onlineScreen === 'lost') return false;
+  if (hud.screen === 'browsing') {
+    // Older bundles can keep an open socket after an admission refusal.
+    if (hud.notice) {
+      if (!hud.connected && wasm?.retry_online) showTables(hud.notice);
+      else showLoss(hud.notice);
+    } else {
+      showEntry(onlineScreen === 'cancelling' ? 'Cancelling…'
+        : !hud.connected ? 'Connecting…' : creating ? 'Creating…' : 'Joining…');
+    }
+    return false;
+  }
+  if (!hud.connected) {
+    const reason = hud.notice || (hud.phase === 'playing'
+      ? 'Connection lost. This seat cannot be resumed.' : 'Connection to the table ended.');
+    const result = hud.phase === 'finished' ? resultText(hud) + '. ' : '';
+    showLoss(reason, result + reason + (hud.seats.length ? ' Last received position.' : ''));
+    return false;
+  }
+  onlineScreen = 'admitted';
+  if (hud.me === null || !hud.seats.length) {
+    showEntry('Joined. Waiting for the seats and board…');
+    return false;
+  }
+  if (displayedEntry !== null) {
+    displayedEntry = null;
+    element('entry').classList.add('hidden');
+    for (const id of ['side', 'seats', 'lastact', 'quiet']) element(id).classList.remove('hidden');
+  }
+  return true;
+}
+
 function render(hud: HudState): void {
-  const me = hud.me === null ? 0 : hud.me;
+  if (!atTable(hud)) return;
+  const me = hud.mode === 'local' ? 0 : hud.me ?? 0;
+  boardActive = hud.phase !== 'finished' && (hud.mode === 'local'
+    || (hud.connected && hud.screen === 'lobby' && hud.me !== null && hud.seats.length > 0));
   placeCells(me);
 
   const byTile: Array<PieceState | null> = new Array<PieceState | null>(100).fill(null);
@@ -560,9 +741,18 @@ function render(hud: HudState): void {
     byTile[piece.y * 10 + piece.x] = piece;
     if (piece.kind === 'joker') jokerOf[piece.owner] = true;
   }
-  const targets = new Map<number, string>();
-  for (const target of hud.targets) targets.set(target.y * 10 + target.x, target.k);
+  const targets = new Map<number, TargetKind>();
+  for (const target of hud.targets) {
+    if (target.k !== null) targets.set(target.y * 10 + target.x, target.k);
+  }
   const selected = hud.sel ? hud.sel[1] * 10 + hud.sel[0] : -1;
+  const help = element('action-help');
+  const message = guidance(hud, byTile[selected] ?? null, targets);
+  if (help.textContent !== message) help.textContent = message;
+  const cap = element('board-cap');
+  const playing = hud.phase === 'playing' && boardActive;
+  const caption = playing ? SEAT_NAME[hud.seat] + ' · ' + directions[(hud.seat + 4 - me) % 4] : '';
+  if (cap.textContent !== caption) cap.textContent = caption;
   const cursor = hud.cursor ? hud.cursor[1] * 10 + hud.cursor[0] : -1;
   const last = hud.last;
   const lastMoves = !!last && last.kind !== 'pass' && last.kind !== 'timeout';
@@ -589,7 +779,15 @@ function render(hud: HudState): void {
       cell.title = tile(index % 10, (index / 10) | 0);
     }
     const target = targets.get(index);
-    if (target) cell.classList.add(`t-${target}`);
+    if (target) cell.classList.add('target', 't-' + target);
+    const mark = marks[index]!;
+    const symbol = target ? ACTIONS[target].mark : '';
+    if (mark.textContent !== symbol) mark.textContent = symbol;
+    const label = [cell.title, target && ACTIONS[target].label,
+      index === selected && 'selected', index === cursor && 'cursor',
+      index === from && 'last move from', index === to && 'last move to'].filter(Boolean).join(', ');
+    if (cell.ariaLabel !== label) cell.ariaLabel = label;
+    if (cell.disabled === boardActive) cell.disabled = !boardActive;
     if (index === selected) cell.classList.add('sel');
     if (index === cursor) cell.classList.add('cursor');
     if (index === from) cell.classList.add('last-from');
@@ -602,10 +800,7 @@ function render(hud: HudState): void {
   switch (hud.phase) {
     case 'finished': {
       bannerEl.classList.add('win');
-      const why = hud.end ? END_TEXT[hud.end] : '';
-      bannerEl.textContent = hud.winner !== null
-        ? `${seatLabel(hud, hud.winner)} wins: ${why}`
-        : `draw${why ? `: ${why}` : ''}`;
+      bannerEl.textContent = resultText(hud);
       whoseEl.textContent = '';
       whoseEl.classList.remove('mine');
       break;
@@ -616,24 +811,18 @@ function render(hud: HudState): void {
         whoseEl.textContent = 'your turn';
         whoseEl.classList.add('mine');
       } else {
-        whoseEl.textContent = `${seatLabel(hud, hud.seat)} (seat ${hud.seat}) to move`;
+        whoseEl.textContent = SEAT_NAME[hud.seat] + ' to move';
         whoseEl.classList.remove('mine');
       }
       break;
     case 'waiting':
-      bannerEl.textContent = hud.mode === 'online' && !hud.connected
-        ? 'connecting…'
-        : hud.screen === 'browsing' ? 'joining the lobby…' : 'waiting for players';
+      bannerEl.textContent = 'waiting for players';
       whoseEl.textContent = '';
       whoseEl.classList.remove('mine');
       break;
     default: assertNever(hud.phase);
   }
-  if (hud.mode === 'online' && !hud.connected && hud.phase !== 'waiting') {
-    whoseEl.textContent = 'connection lost';
-  }
 
-  const playing = hud.phase === 'playing';
   timerEl.classList.toggle('hidden', !playing);
   if (playing) {
     const milliseconds = Math.max(0, Math.min(TURN_MS, hud.left_ms | 0));
@@ -657,6 +846,7 @@ function render(hud: HudState): void {
     : '';
 
   const waiting = hud.phase === 'waiting' && hud.mode === 'online';
+  if (!waiting) startBtn.disabled = true;
   waitingEl.classList.toggle('hidden', !waiting);
   if (waiting) {
     const creatorSeat = hud.roster.find((player) => player.id === hud.creator)?.seat ?? 0;
@@ -709,19 +899,54 @@ function render(hud: HudState): void {
       ? `captured: ${state.captured.map(kindName).join(', ')}`
       : '';
   }
+  if (playing && !inPlay) {
+    // A browser may still report a button in the now hidden lobby form.
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused === startBtn || !focused.getClientRects().length) {
+      focusCanvas();
+    }
+    const top = element('turn-info').getBoundingClientRect().top;
+    if (top < 0 || boardEl.getBoundingClientRect().bottom > window.innerHeight) {
+      element('stage').scrollIntoView({ block: 'start' });
+    }
+  }
+  inPlay = playing;
 }
-Reflect.set(window, '__kingsRender', render);
+Reflect.set(window, '__kingsRender', (value: unknown) => render(hudFrom(value)));
 
 // ---- the bundle and the server -----------------------------------------
 const ROOT = new URL('../../../', location.href);
 let cfg: PageBook = {};
 let chosen: HostChoice | null = null;
+// A temporary fallback list must not replace the player's last choice.
+let attemptedHost: HostChoice | null = null;
+let listedHost: HostChoice | null = null;
+let changedServer = false;
+function sameServer(a: HostChoice, b: HostChoice): boolean {
+  // A named server can move to a new address. Legacy entries have only a URL.
+  return a.bookName || b.bookName ? a.bookName === b.bookName : a.url === b.url;
+}
+function tableHost(best: HostChoice | null, candidates: HostChoice[]): HostChoice | null {
+  const match = (previous: HostChoice | null): HostChoice | undefined =>
+    previous ? candidates.find(host => sameServer(host, previous)) : undefined;
+  return match(attemptedHost) ?? match(listedHost) ?? best;
+}
+
+const serverName = (): string => chosen?.bookName || chosen?.name || 'unnamed server';
 let catalogProto: number | null = null;
+let incompatible = false;
+let refreshed = false;
+let listing = 0;
+let closeListing: (() => void) | null = null;
 function paint(event: PageEvent): void {
   if (event.phase === 'host') {
-    if (event.status !== 'begin') {
-      chosen = event.host || null;
+    if (event.status !== 'begin' && !refreshed) {
+      const previous = chosen;
+      chosen = tableHost(event.host ?? null, event.candidates ?? []);
       catalogProto = event.proto ?? null;
+      incompatible = event.reason === 'wrong-protocol';
+      if (listing > 0 && !launched && (previous?.url !== chosen?.url || previous?.bookName !== chosen?.bookName)
+          && !element('online-panel').classList.contains('hidden')) void listLobbies();
     }
     return;
   }
@@ -742,6 +967,7 @@ try {
   });
   wasm = kingsWasmFrom(loaded.exports);
   chosen = loaded.host;
+  incompatible = loaded.wrongProto.length > 0;
   cfg = pageBookFrom(loaded.book);
   catalogProto = loaded.proto;
   const fullVersion = loaded.version || wasm.package_version();
@@ -821,7 +1047,7 @@ const send = (socket: WebSocket, message: C2SOutput): void => {
   socket.send(JSON.stringify(message));
 };
 
-function showLobbies(rows: HTMLElement, lobbies: LobbyInfoInput[]): void {
+function showLobbies(rows: HTMLElement, lobbies: LobbyInfoInput[], url: string, current: number): void {
   if (lobbies.length === 0) {
     note(rows, 'no lobbies yet, create one below');
     return;
@@ -836,13 +1062,15 @@ function showLobbies(rows: HTMLElement, lobbies: LobbyInfoInput[]): void {
     meta.className = 'meta';
     meta.textContent = `${lobby.players}/${lobby.cap} · host ${lobby.host}${lobby.playing ? ' · playing' : ''}`;
     const join = document.createElement('button');
-    join.textContent = lobby.playing ? 'In play' : 'Join';
-    join.disabled = !!lobby.playing || !wasm;
+    const full = lobby.players >= lobby.cap;
+    join.textContent = lobby.playing ? 'In play' : full ? 'Full' : 'Join';
+    join.disabled = !!lobby.playing || full || !wasm;
     join.title = lobby.playing ? 'no joining once the game has started' : '';
     join.onclick = () => {
-      const password = lobby.has_password ? prompt(`Password for "${lobby.name}"`) : null;
+      if (join.disabled || current !== listing || url !== kingsWs()) return;
+      const password = lobby.has_password ? prompt(`Password for "${lobby.name}" on ${serverName()}`) : null;
       if (lobby.has_password && password === null) return;
-      launchOnline(lobby.name, password, false);
+      if (current === listing && url === kingsWs()) launchOnline(lobby.name, password, false);
     };
     row.append(name, meta, join);
     return row;
@@ -853,6 +1081,8 @@ function handleSocketMessage(
   rows: HTMLElement,
   value: unknown,
   finish: (text: string, bad: boolean) => void,
+  url: string,
+  current: number,
 ): SocketTag | null {
   if (!isRecord(value)) return null;
   const tag = socketTagFrom(value['t']);
@@ -866,7 +1096,7 @@ function handleSocketMessage(
     case 'lobbies': {
       const message = lobbiesMessageFrom(value);
       if (!message) return null;
-      showLobbies(rows, message.lobbies);
+      showLobbies(rows, message.lobbies, url, current);
       return tag;
     }
     case 'welcome':
@@ -887,48 +1117,87 @@ function handleSocketMessage(
 // ---- lobby browser -----------------------------------------------------
 // Its own short-lived socket, as in fire: listing is ungated on the server,
 // so it works even without the bundle (proto 0, like the hub).
-const listLobbies = (): void => {
-  const rows = element('lobby-rows');
-  const url = kingsWs();
-  if (!url) {
-    note(rows, 'no online server is published right now, hotseat still works');
+const rows = element('lobby-rows');
+function retireListing(): void {
+  listing += 1;
+  closeListing?.();
+  closeListing = null;
+}
+
+async function listLobbies(rediscover = false): Promise<void> {
+  retireListing();
+  const current = listing;
+  const server = element('server-note');
+  server.textContent = '';
+  note(rows, 'looking for lobbies…');
+  if (rediscover) {
+    // An explicit refresh supersedes even a late loader discovery.
+    refreshed = true;
+    chosen = null;
+    incompatible = false;
+    button('btn-create').disabled = true;
+    try {
+      const result = await chooseHost(ROOT.href, { game: 'kings', proto: wasm ? proto() : null });
+      if (listing !== current) return;
+      chosen = tableHost(result.chosen, result.candidates);
+      incompatible = result.wrongProto.length > 0;
+    } catch {
+      if (listing !== current) return;
+    }
+  }
+
+  const host = chosen;
+  button('btn-create').disabled = !host?.url || !wasm;
+  if (!host?.url) {
+    note(rows, incompatible
+      ? `No compatible server for protocol v${proto()}. Refresh to check again.`
+      : 'No server available. Refresh to try again.', true);
     return;
   }
-  note(rows, 'looking for lobbies…');
-
-  let done = false;
+  const url = host.url;
+  if (listedHost) {
+    const switched = !sameServer(listedHost, host);
+    if (switched || listedHost.url !== url) input('newpass').value = '';
+    if (switched) changedServer = !attemptedHost || !sameServer(attemptedHost, host);
+  }
+  listedHost = host;
+  server.classList.toggle('changed', changedServer);
+  server.textContent = changedServer
+    ? `These tables are on another server (${serverName()}). Check the server before entering a password.`
+    : `Server · ${serverName()}`;
   let socket: WebSocket;
   try {
     socket = new WebSocket(url);
-  } catch (error) {
-    const message = isRecord(error) && typeof error['message'] === 'string'
-      ? error['message']
-      : String(error);
-    note(rows, `bad server url: ${message}`, true);
+  } catch {
+    note(rows, 'Could not open the server address. Refresh to try again.', true);
     return;
   }
+  let done = false;
   const finish = (message: string, bad: boolean): void => {
     if (done) return;
     done = true;
+    clearTimeout(timer);
+    closeListing = null;
     if (message) note(rows, message, bad);
     socket.close();
   };
-  setTimeout(() => finish('server did not answer', true), 6000);
+  const timer = setTimeout(() => finish('server did not answer', true), 6000);
+  closeListing = () => finish('', false);
   socket.onerror = () => finish('server not reachable', true);
+  socket.onclose = () => finish('server closed before listing the tables', true);
   socket.onopen = () => {
+    if (done) return;
     send(socket, { t: 'hello', proto: proto(), handle: 'browser' });
     send(socket, { t: 'list_lobbies' });
   };
   socket.onmessage = (event: MessageEvent<unknown>) => {
+    if (done) return;
     let parsed: unknown;
     try { parsed = JSON.parse(String(event.data)); } catch { return; }
-    const tag = handleSocketMessage(rows, parsed, finish);
-    if (tag === 'lobbies') {
-      done = true;
-      socket.close();
-    }
+    const tag = handleSocketMessage(rows, parsed, finish, url, current);
+    if (tag === 'lobbies') finish('', false);
   };
-};
+}
 
 // ---- launching ---------------------------------------------------------
 const showStage = (): void => {
@@ -975,6 +1244,7 @@ const pollHud = (): void => {
 
 const launchLocal = async (): Promise<void> => {
   if (launched || rendererRefused || !wasm) return;
+  retireListing();
   launched = true;
   showStage();
   try { wasm.start_local(); }
@@ -986,76 +1256,111 @@ const launchLocal = async (): Promise<void> => {
     fail('This game could not start or continue.');
     return;
   }
-  try { await wasm.ember_renderer_ready(); }
-  catch (error) { rendererRefusal(error); return; }
-  pollHud();
+  await waitForRenderer(wasm);
 };
 
-const launchOnline = async (lobby: string, password: string | null, create: boolean): Promise<void> => {
-  if (launched || rendererRefused || !wasm) return;
-  const url = kingsWs();
-  if (!url) {
-    element('online-note').className = 'note bad';
-    element('online-note').textContent = 'no server published';
+function launchOnline(lobby: string, password: string | null, create: boolean): void {
+  const retry = onlineScreen === 'tables';
+  if ((!retry && launched) || rendererRefused || !wasm) return;
+  input('newpass').value = '';
+  if (create) input('newlobby').value = lobby;
+  const host = chosen;
+  if (!host?.url) {
+    void listLobbies(true);
     return;
   }
-  launched = true;
+  const config = JSON.stringify({ ws: host.url, handle: handleValue(), lobby, password: password || '', create });
+  if (retry) {
+    try {
+      if (!wasm.retry_online?.(config)) {
+        note(rows, 'Could not retry. Refresh the tables or reload to play again.', true);
+        return;
+      }
+    } catch {
+      note(rows, 'Check the table details and try again.', true);
+      return;
+    }
+  } else {
+    showStage();
+    try { wasm.start_online(config); }
+    catch {
+      element('stage').classList.add('hidden');
+      element('start').classList.remove('hidden');
+      element('online-panel').classList.remove('hidden');
+      element('online-note').textContent = 'Could not open a connection. Refresh the tables and try again.';
+      element('online-note').focus();
+      return;
+    }
+    launched = true;
+  }
+  retireListing();
+  attemptedHost = host;
+  listedHost = host;
+  changedServer = false;
+  creating = create;
+  onlineScreen = 'entering';
+  element('online-note').textContent = '';
   showStage();
-  try {
-    wasm.start_online(JSON.stringify({
-      ws: url,
-      handle: handleValue(),
-      lobby,
-      password: password || '',
-      create,
-    }));
-  } catch (error) {
-    launched = false;
-    element('stage').classList.add('hidden');
-    element('start').classList.remove('hidden');
-    element('online-note').className = 'note bad';
-    element('online-note').textContent = String(error);
-    return;
-  }
-  try { await wasm.ember_renderer_ready(); }
+  showEntry('Connecting…');
+  element('entry').scrollIntoView({ block: 'nearest' });
+  if (!retry) void waitForRenderer(wasm);
+}
+
+async function waitForRenderer(game: KingsWasm): Promise<void> {
+  try { await game.ember_renderer_ready(); }
   catch (error) { rendererRefusal(error); return; }
   pollHud();
+}
+
+button('btn-cancel').onclick = () => {
+  if (onlineScreen !== 'entering' || !wasm?.cancel_online) return;
+  onlineScreen = 'cancelling';
+  showEntry('Cancelling…');
+  wasm.cancel_online();
 };
+button('btn-modes').onclick = button('btn-reload').onclick = () => location.reload();
 
 button('btn-practice').onclick = launchLocal;
 button('btn-online').onclick = () => {
+  if (launched || rendererRefused) return;
   element('online-panel').classList.toggle('hidden');
   button('btn-online').classList.add('primary');
   button('btn-practice').classList.remove('primary');
-  if (!element('online-panel').classList.contains('hidden')) listLobbies();
+  if (!element('online-panel').classList.contains('hidden')) void listLobbies();
+  else retireListing();
 };
-button('btn-refresh').onclick = listLobbies;
+button('btn-refresh').onclick = () => { void listLobbies(true); };
 button('btn-create').onclick = () => {
   const name = input('newlobby').value.trim();
   if (!name) {
-    element('online-note').className = 'note bad';
-    element('online-note').textContent = 'give the lobby a name';
+    const field = input('newlobby');
+    field.setCustomValidity('Give the lobby a name.');
+    field.reportValidity();
+    field.setCustomValidity('');
     return;
   }
   launchOnline(name, input('newpass').value.trim(), true);
 };
 startBtn.onclick = () => {
-  if (launched && wasm) {
+  if (launched && boardActive && !startBtn.disabled && wasm) {
     try { wasm.start_game(); } catch (error) { console.error(error); }
   }
 };
 
 // ---- pending join handed over from the hub -----------------------------
-let pending: PendingJoin | null = null;
-try {
-  pending = pendingJoinFrom(JSON.parse(sessionStorage.getItem('ember-pending') || 'null'));
-} catch {}
-sessionStorage.removeItem('ember-pending');
-if (pending) {
+function consumePending(): void {
+  let pending: PendingJoin | null = null;
+  try {
+    const raw = sessionStorage.getItem('ember-pending');
+    sessionStorage.removeItem('ember-pending');
+    pending = pendingJoinFrom(JSON.parse(raw || 'null'));
+  } catch { return; }
+  if (!pending) return;
   element('online-panel').classList.remove('hidden');
   button('btn-online').classList.add('primary');
   button('btn-practice').classList.remove('primary');
   const password = typeof pending['password'] === 'string' ? pending['password'] : null;
   if (wasm) launchOnline(pending.lobby, password, pending['action'] === 'create');
-  else listLobbies();
+  else void listLobbies();
 }
+consumePending();

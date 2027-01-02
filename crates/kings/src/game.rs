@@ -411,7 +411,7 @@ pub fn state_json() -> String {
 
 /// What the page (or the keyboard) asks the game to do, queued for the next
 /// update so a JS call between frames never races the game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum UiCmd {
     /// A click on the absolute tile `(x, y)`.
     Click(u8, u8),
@@ -419,6 +419,10 @@ pub enum UiCmd {
     Start,
     /// Esc, or a click beside the board.
     Clear,
+    /// Cancel an outstanding admission on this connection.
+    CancelOnline,
+    /// Replace a stopped connection at the next update.
+    RetryOnline(crate::online_game::Config),
 }
 
 /// Queue a command for the next update.
@@ -563,6 +567,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    /// Consume key levels without replaying held keys on entry to a table.
+    pub const fn sync(&mut self, keys: CursorKeys) {
+        self.was = keys;
+    }
+
     /// A cursor on `seat`'s home elbow, local `(3, 3)`.
     #[must_use]
     pub fn new(seat: u8) -> Self {
